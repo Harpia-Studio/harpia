@@ -20,3 +20,11 @@ docker run -d --name harpia-collab \
   harpia-collab-server
 docker logs harpia-collab
 ```
+
+## OTA Updates
+
+Set `HARPIA_COLLAB_OTA_ENABLED=1` and `HARPIA_COLLAB_OTA_INSTALL_DIR=/opt/harpia-collab` to enable periodic SHA-256 verified OTA updates from GitHub Releases (`collab-server-latest`).
+
+- `GET /health` includes `version` and `sha`.
+- `GET /v1/admin/ota`, `POST /v1/admin/ota/check`, and `POST /v1/admin/ota/update` expose OTA status and on-demand updates to Admin identities.
+- Run `node current/src/bin.ts ota-preflight --install-dir /opt/harpia-collab` in `ExecStartPre` to automatically roll back to `previous` if a new release fails to become healthy.

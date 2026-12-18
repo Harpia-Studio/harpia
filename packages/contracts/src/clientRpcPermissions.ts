@@ -194,6 +194,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.aiMemorySetProjectLink]: AuthProvidersManageScope,
   [WS_METHODS.collabConnect]: AuthProvidersManageScope,
   [WS_METHODS.collabDisconnect]: AuthProvidersManageScope,
+  [WS_METHODS.collabExportBackupKey]: AuthProvidersManageScope,
+  [WS_METHODS.collabRestoreBackupKey]: AuthProvidersManageScope,
   [WS_METHODS.collabCreateInvite]: AuthProvidersManageScope,
   [WS_METHODS.collabRevokeInvite]: AuthProvidersManageScope,
   [WS_METHODS.collabRevokeMember]: AuthProvidersManageScope,

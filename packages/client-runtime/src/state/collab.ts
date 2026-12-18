@@ -92,6 +92,15 @@ export function createCollabEnvironmentAtoms<R, E>(
       tag: WS_METHODS.collabDisconnect,
       onSuccess: ({ environmentId }, registry) => refreshStatus(registry, environmentId),
     }),
+    exportBackupKey: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:collab:export-backup-key",
+      tag: WS_METHODS.collabExportBackupKey,
+    }),
+    restoreBackupKey: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:collab:restore-backup-key",
+      tag: WS_METHODS.collabRestoreBackupKey,
+      onSuccess: ({ environmentId }, registry) => refreshStatus(registry, environmentId),
+    }),
     createInvite: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:collab:create-invite",
       tag: WS_METHODS.collabCreateInvite,

@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 
+import { CollabOtaManager, type OtaManagerOptions } from "./ota.ts";
 import { CollabSqliteStore, type CollabUserRecord } from "./store.ts";
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024; // 8 MB for encrypted UI Studio multi-variant revisions
@@ -15,6 +16,7 @@ export interface CollabServerOptions {
   readonly bootstrapToken?: string;
   readonly forceRotateBootstrapIfNoUsers?: boolean;
   readonly onLog?: (line: string) => void;
+  readonly ota?: OtaManagerOptions;
 }
 
 export interface RunningCollabServer {
@@ -22,6 +24,7 @@ export interface RunningCollabServer {
   readonly port: number;
   readonly bootstrapToken: string | null;
   readonly store: CollabSqliteStore;
+  readonly ota: CollabOtaManager;
   readonly close: () => Promise<void>;
 }
 
@@ -97,6 +100,10 @@ export async function startCollabServer(
   options: CollabServerOptions,
 ): Promise<RunningCollabServer> {
   const store = new CollabSqliteStore(options.dbPath);
+  const ota = new CollabOtaManager({
+    ...options.ota,
+    ...(options.onLog && !options.ota?.onLog ? { onLog: options.onLog } : {}),
+  });
   const bootstrap = store.ensureBootstrapToken(
     options.bootstrapToken,
     options.forceRotateBootstrapIfNoUsers ? { forceRotateIfNoUsers: true } : undefined,
@@ -139,10 +146,13 @@ export async function startCollabServer(
       const pathname = parsedUrl.pathname;
 
       if (method === "GET" && pathname === "/health") {
+        const build = ota.getBuildInfo();
         sendJson(res, 200, {
           ok: true,
           service: "harpia-collab-server",
           protocol: "pqc-e2e-v1",
+          version: build.version,
+          sha: build.shortSha,
           hasUsers: store.listUsers().length > 0,
         });
         return;
@@ -313,6 +323,28 @@ export async function startCollabServer(
         if (method === "DELETE" && revokeInviteMatch?.[1]) {
           const ok = store.revokeInvite(decodeURIComponent(revokeInviteMatch[1]));
           sendJson(res, ok ? 200 : 404, { ok });
+          return;
+        }
+        if (method === "GET" && pathname === "/v1/admin/ota") {
+          sendJson(res, 200, { ota: ota.getStatus() });
+          return;
+        }
+        if (method === "POST" && pathname === "/v1/admin/ota/check") {
+          const status = await ota.checkForUpdate();
+          sendJson(res, 200, { ota: status });
+          return;
+        }
+        if (method === "POST" && pathname === "/v1/admin/ota/update") {
+          const body = await readJsonBody(req);
+          try {
+            const status = await ota.applyLatestUpdate({ force: body.force === true });
+            sendJson(res, status.state === "restarting" ? 202 : 200, { ota: status });
+          } catch (error) {
+            sendJson(res, 400, {
+              error: error instanceof Error ? error.message : String(error),
+              ota: ota.getStatus(),
+            });
+          }
           return;
         }
         const revokeMemberMatch = /^\/v1\/admin\/members\/([^/]+)$/.exec(pathname);
@@ -623,6 +655,8 @@ export async function startCollabServer(
     throw err;
   }
 
+  ota.start();
+
   const addr = server.address();
   const actualPort = typeof addr === "object" && addr ? addr.port : (options.port ?? 4773);
   const urlHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
@@ -632,7 +666,9 @@ export async function startCollabServer(
     port: actualPort,
     bootstrapToken: bootstrap.token,
     store,
+    ota,
     close: async () => {
+      ota.stop();
       for (const set of socketsByUser.values()) {
         for (const ws of set) ws.close();
       }

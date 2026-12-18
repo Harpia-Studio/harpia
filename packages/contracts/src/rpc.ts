@@ -54,6 +54,7 @@ import {
 } from "./aiMemory.ts";
 import {
   CollabAddMemberInput,
+  CollabBackupKeyExportResult,
   CollabConnectInput,
   CollabCreateInviteInput,
   CollabCreateInviteResult,
@@ -63,6 +64,7 @@ import {
   CollabMember,
   CollabMessage,
   CollabPublishRevisionInput,
+  CollabRestoreBackupKeyInput,
   CollabRealtimeEvent,
   CollabReplyPinInput,
   CollabRevision,
@@ -959,6 +961,8 @@ export const WS_METHODS = {
   collabStatus: "collab.status",
   collabConnect: "collab.connect",
   collabDisconnect: "collab.disconnect",
+  collabExportBackupKey: "collab.exportBackupKey",
+  collabRestoreBackupKey: "collab.restoreBackupKey",
   collabListMembers: "collab.listMembers",
   collabCreateInvite: "collab.createInvite",
   collabListInvites: "collab.listInvites",
@@ -2037,6 +2041,18 @@ const WsCollabConnectRpc = Rpc.make(WS_METHODS.collabConnect, {
 
 const WsCollabDisconnectRpc = Rpc.make(WS_METHODS.collabDisconnect, {
   payload: Schema.Struct({}),
+  success: CollabStatusSnapshot,
+  error: CollabRpcFailure,
+});
+
+const WsCollabExportBackupKeyRpc = Rpc.make(WS_METHODS.collabExportBackupKey, {
+  payload: Schema.Struct({}),
+  success: CollabBackupKeyExportResult,
+  error: CollabRpcFailure,
+});
+
+const WsCollabRestoreBackupKeyRpc = Rpc.make(WS_METHODS.collabRestoreBackupKey, {
+  payload: CollabRestoreBackupKeyInput,
   success: CollabStatusSnapshot,
   error: CollabRpcFailure,
 });
@@ -3947,6 +3963,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsCollabStatusRpc,
   WsCollabConnectRpc,
   WsCollabDisconnectRpc,
+  WsCollabExportBackupKeyRpc,
+  WsCollabRestoreBackupKeyRpc,
   WsCollabListMembersRpc,
   WsCollabCreateInviteRpc,
   WsCollabListInvitesRpc,

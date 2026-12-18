@@ -1,30 +1,49 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@harpia/client-runtime/state/runtime";
-import type { CollabHostExposure, EnvironmentId } from "@harpia/contracts";
+import type {
+  CollabBackupKeyExportResult,
+  CollabHostExposure,
+  EnvironmentId,
+} from "@harpia/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT } from "gt-react";
 import {
   AlertTriangleIcon,
   CheckIcon,
   CopyIcon,
+  DownloadIcon,
+  EyeIcon,
+  EyeOffIcon,
   KeyRoundIcon,
   Link2Icon,
   PlayIcon,
   RefreshCwIcon,
   ServerIcon,
+  ShieldCheckIcon,
   SquareIcon,
   TerminalIcon,
   Trash2Icon,
+  UploadIcon,
   UserPlusIcon,
   UsersIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { appAtomRegistry } from "../../../rpc/atomRegistry";
 import { collabEnvironment } from "../../../state/collab";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../../ui/dialog";
 import { Input } from "../../ui/input";
+import { Textarea } from "../../ui/textarea";
 
 type CollabTab = "host" | "team" | "remote";
 
@@ -40,6 +59,11 @@ export function CollabSettingsPanel(props: { readonly environmentId: Environment
     runAtomCommand(appAtomRegistry, collabEnvironment.connect, args);
   const runDisconnect = (args: Parameters<typeof collabEnvironment.disconnect.run>[1]) =>
     runAtomCommand(appAtomRegistry, collabEnvironment.disconnect, args);
+  const runExportBackupKey = (args: Parameters<typeof collabEnvironment.exportBackupKey.run>[1]) =>
+    runAtomCommand(appAtomRegistry, collabEnvironment.exportBackupKey, args);
+  const runRestoreBackupKey = (
+    args: Parameters<typeof collabEnvironment.restoreBackupKey.run>[1],
+  ) => runAtomCommand(appAtomRegistry, collabEnvironment.restoreBackupKey, args);
   const runRevokeMember = (args: Parameters<typeof collabEnvironment.revokeMember.run>[1]) =>
     runAtomCommand(appAtomRegistry, collabEnvironment.revokeMember, args);
   const runHostStart = (args: Parameters<typeof collabEnvironment.hostStart.run>[1]) =>
@@ -73,12 +97,22 @@ export function CollabSettingsPanel(props: { readonly environmentId: Environment
   const [hostError, setHostError] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  const [mode, setMode] = useState<"invite" | "bootstrap">("invite");
+  const [mode, setMode] = useState<"invite" | "bootstrap" | "restore">("invite");
   const [serverUrl, setServerUrl] = useState("http://127.0.0.1:4773");
   const [displayName, setDisplayName] = useState("");
   const [token, setToken] = useState("");
+  const [backupKeyInput, setBackupKeyInput] = useState("");
+  const [restoreServerOverride, setRestoreServerOverride] = useState("");
   const [connectBusy, setConnectBusy] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
+  const backupFileInputRef = useRef<HTMLInputElement>(null);
+
+  const [backupDialogOpen, setBackupDialogOpen] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupError, setBackupError] = useState<string | null>(null);
+  const [backupExport, setBackupExport] = useState<CollabBackupKeyExportResult | null>(null);
+  const [backupRevealed, setBackupRevealed] = useState(false);
+  const [copiedBackupKey, setCopiedBackupKey] = useState(false);
 
   const [copiedWizard, setCopiedWizard] = useState(false);
 
@@ -124,6 +158,26 @@ export function CollabSettingsPanel(props: { readonly environmentId: Environment
   const handleConnect = async () => {
     setConnectBusy(true);
     setConnectError(null);
+    if (mode === "restore") {
+      const exit = await runRestoreBackupKey({
+        environmentId,
+        input: {
+          backupKey: backupKeyInput.trim(),
+          ...(restoreServerOverride.trim()
+            ? { serverUrlOverride: restoreServerOverride.trim() }
+            : {}),
+        },
+      });
+      setConnectBusy(false);
+      if (exit._tag === "Failure") {
+        setConnectError(String(exit.cause));
+      } else {
+        setBackupKeyInput("");
+        setRestoreServerOverride("");
+        setTab("team");
+      }
+      return;
+    }
     const exit = await runConnect({
       environmentId,
       input: {
@@ -140,6 +194,44 @@ export function CollabSettingsPanel(props: { readonly environmentId: Environment
       setToken("");
       setTab("team");
     }
+  };
+
+  const handleOpenBackupModal = async () => {
+    setBackupDialogOpen(true);
+    setBackupBusy(true);
+    setBackupError(null);
+    setBackupRevealed(false);
+    setCopiedBackupKey(false);
+    const exit = await runExportBackupKey({ environmentId, input: {} });
+    setBackupBusy(false);
+    if (exit._tag === "Failure") {
+      setBackupError(String(exit.cause));
+    } else {
+      setBackupExport(exit.value);
+    }
+  };
+
+  const handleDownloadBackupFile = () => {
+    if (!backupExport) return;
+    const contents = [
+      "# Harpia Collab Backup Key (Zero-Knowledge PQC Identity)",
+      `# Identity: ${backupExport.displayName} (${backupExport.role})`,
+      `# Server: ${backupExport.serverUrl}`,
+      `# Key ID: ${backupExport.keyId}`,
+      `# Exported: ${backupExport.exportedAt}`,
+      "# Keep this file in a password manager or encrypted drive (e.g. ProtonDrive).",
+      "# Anyone with this key can act as your Collab identity and decrypt your threads.",
+      "",
+      backupExport.backupKey,
+      "",
+    ].join("\n");
+    const blob = new Blob([contents], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = backupExport.suggestedFilename;
+    anchor.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleTokenChange = (raw: string) => {
@@ -435,13 +527,19 @@ export function CollabSettingsPanel(props: { readonly environmentId: Environment
                     {status.serverUrl} · {status.keyId}
                   </div>
                 </div>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => void runDisconnect({ environmentId, input: {} })}
-                >
-                  <T>Disconnect</T>
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  <Button size="xs" variant="outline" onClick={() => void handleOpenBackupModal()}>
+                    <ShieldCheckIcon className="size-3.5" />
+                    <T>Backup Key</T>
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => void runDisconnect({ environmentId, input: {} })}
+                  >
+                    <T>Disconnect</T>
+                  </Button>
+                </div>
               </div>
 
               {sessionFailed ? (
@@ -522,11 +620,14 @@ export function CollabSettingsPanel(props: { readonly environmentId: Environment
       {tab === "remote" ? (
         <div className="space-y-4">
           <div className="space-y-3 rounded-xl border border-border bg-card p-4">
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 size="xs"
                 variant={mode === "invite" ? "secondary" : "ghost"}
-                onClick={() => setMode("invite")}
+                onClick={() => {
+                  setMode("invite");
+                  setConnectError(null);
+                }}
               >
                 <Link2Icon className="size-3.5" />
                 <T>Join with Invite</T>
@@ -534,38 +635,104 @@ export function CollabSettingsPanel(props: { readonly environmentId: Environment
               <Button
                 size="xs"
                 variant={mode === "bootstrap" ? "secondary" : "ghost"}
-                onClick={() => setMode("bootstrap")}
+                onClick={() => {
+                  setMode("bootstrap");
+                  setConnectError(null);
+                }}
               >
                 <ServerIcon className="size-3.5" />
                 <T>Admin Bootstrap</T>
               </Button>
+              <Button
+                size="xs"
+                variant={mode === "restore" ? "secondary" : "ghost"}
+                onClick={() => {
+                  setMode("restore");
+                  setConnectError(null);
+                }}
+              >
+                <KeyRoundIcon className="size-3.5" />
+                <T>Restore Backup Key</T>
+              </Button>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Input
-                size="sm"
-                value={serverUrl}
-                onChange={(e) => setServerUrl(e.target.value)}
-                placeholder={gt`Server URL (e.g. http://100.x.y.z:4773)`}
-              />
-              <Input
-                size="sm"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder={gt`Your name`}
-              />
-            </div>
+            {mode === "restore" ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>
+                    <T>
+                      Paste a saved Harpia Collab Backup Key or load a .harpia-collab-key file to
+                      restore your identity and thread decryption keys.
+                    </T>
+                  </span>
+                  <input
+                    ref={backupFileInputRef}
+                    type="file"
+                    accept=".harpia-collab-key,.txt,text/plain"
+                    className="hidden"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (!file) return;
+                      void file.text().then((text) => {
+                        setBackupKeyInput(text.trim());
+                        setConnectError(null);
+                      });
+                      event.target.value = "";
+                    }}
+                  />
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => backupFileInputRef.current?.click()}
+                  >
+                    <UploadIcon className="size-3.5" />
+                    <T>Load Key File</T>
+                  </Button>
+                </div>
 
-            <Input
-              size="sm"
-              value={token}
-              onChange={(e) => handleTokenChange(e.target.value)}
-              placeholder={
-                mode === "bootstrap"
-                  ? gt`Paste first-boot bootstrap token`
-                  : gt`Paste harpia-collab://invite?... link`
-              }
-            />
+                <Textarea
+                  rows={3}
+                  value={backupKeyInput}
+                  onChange={(e) => setBackupKeyInput(e.target.value)}
+                  placeholder={gt`Paste hcb_backup_v1_... key here`}
+                />
+
+                <Input
+                  size="sm"
+                  value={restoreServerOverride}
+                  onChange={(e) => setRestoreServerOverride(e.target.value)}
+                  placeholder={gt`Server URL override (optional, defaults to URL inside backup key)`}
+                />
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Input
+                    size="sm"
+                    value={serverUrl}
+                    onChange={(e) => setServerUrl(e.target.value)}
+                    placeholder={gt`Server URL (e.g. http://100.x.y.z:4773)`}
+                  />
+                  <Input
+                    size="sm"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder={gt`Your name`}
+                  />
+                </div>
+
+                <Input
+                  size="sm"
+                  value={token}
+                  onChange={(e) => handleTokenChange(e.target.value)}
+                  placeholder={
+                    mode === "bootstrap"
+                      ? gt`Paste first-boot bootstrap token`
+                      : gt`Paste harpia-collab://invite?... link`
+                  }
+                />
+              </>
+            )}
 
             {connectError ? (
               <div className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
@@ -576,11 +743,20 @@ export function CollabSettingsPanel(props: { readonly environmentId: Environment
 
             <Button
               size="sm"
-              disabled={connectBusy || !serverUrl.trim() || !displayName.trim() || !token.trim()}
+              disabled={
+                connectBusy ||
+                (mode === "restore"
+                  ? !backupKeyInput.trim()
+                  : !serverUrl.trim() || !displayName.trim() || !token.trim())
+              }
               onClick={() => void handleConnect()}
             >
               <KeyRoundIcon className="size-3.5" />
-              {mode === "bootstrap" ? gt`Initialize Admin` : gt`Join Server`}
+              {mode === "restore"
+                ? gt`Restore & Connect`
+                : mode === "bootstrap"
+                  ? gt`Initialize Admin`
+                  : gt`Join Server`}
             </Button>
           </div>
 
@@ -615,6 +791,136 @@ export function CollabSettingsPanel(props: { readonly environmentId: Environment
           </div>
         </div>
       ) : null}
+
+      <Dialog
+        open={backupDialogOpen}
+        onOpenChange={(open) => {
+          setBackupDialogOpen(open);
+          if (!open) {
+            setBackupRevealed(false);
+            setCopiedBackupKey(false);
+          }
+        }}
+      >
+        <DialogPopup className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              <T>Save Your Collab Backup Key</T>
+            </DialogTitle>
+            <DialogDescription>
+              <T>
+                Harpia Collab is zero-knowledge end-to-end encrypted. Your private keys never leave
+                your device.
+              </T>
+            </DialogDescription>
+          </DialogHeader>
+
+          <DialogPanel>
+            <div className="flex items-start gap-2.5 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-foreground">
+              <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning" />
+              <div className="space-y-1">
+                <p className="font-semibold">
+                  <T>Store this key in a safe place right now</T>
+                </p>
+                <p className="text-muted-foreground">
+                  <T>
+                    If this machine is lost, wiped, or corrupted without this Backup Key, you cannot
+                    recover your Admin access or decrypt private threads. Save it in a password
+                    manager (1Password, Bitwarden, Proton Pass) or an encrypted drive (ProtonDrive).
+                    Never commit it to git or share it in chat.
+                  </T>
+                </p>
+              </div>
+            </div>
+
+            {backupError ? (
+              <div className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                <AlertTriangleIcon className="size-3.5 shrink-0" />
+                <span className="break-all">{backupError}</span>
+              </div>
+            ) : backupBusy || !backupExport ? (
+              <div className="py-4 text-center text-xs text-muted-foreground">
+                <T>Exporting encrypted identity bundle...</T>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-muted/20 p-3 text-xs">
+                  <div>
+                    <div className="text-2xs text-muted-foreground">
+                      <T>Identity</T>
+                    </div>
+                    <div className="font-medium text-foreground">
+                      {backupExport.displayName} ({backupExport.role})
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-2xs text-muted-foreground">
+                      <T>Server</T>
+                    </div>
+                    <div className="truncate font-mono text-2xs text-foreground">
+                      {backupExport.serverUrl}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-foreground">
+                      <T>Backup Key</T>
+                    </span>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setBackupRevealed((prev) => !prev)}
+                    >
+                      {backupRevealed ? (
+                        <EyeOffIcon className="size-3.5" />
+                      ) : (
+                        <EyeIcon className="size-3.5" />
+                      )}
+                      {backupRevealed ? <T>Hide</T> : <T>Reveal</T>}
+                    </Button>
+                  </div>
+                  <div className="max-h-28 overflow-auto rounded-md border border-border bg-muted/40 p-2.5 font-mono text-2xs break-all text-foreground select-all">
+                    {backupRevealed
+                      ? backupExport.backupKey
+                      : `${backupExport.backupKey.slice(0, 22)}${"•".repeat(48)}`}
+                  </div>
+                </div>
+              </div>
+            )}
+          </DialogPanel>
+
+          <DialogFooter>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!backupExport}
+              onClick={handleDownloadBackupFile}
+            >
+              <DownloadIcon className="size-3.5" />
+              <T>Download Key File</T>
+            </Button>
+            <Button
+              size="sm"
+              disabled={!backupExport}
+              onClick={() => {
+                if (!backupExport) return;
+                void navigator.clipboard.writeText(backupExport.backupKey);
+                setCopiedBackupKey(true);
+                setTimeout(() => setCopiedBackupKey(false), 1800);
+              }}
+            >
+              {copiedBackupKey ? (
+                <CheckIcon className="size-3.5 text-success" />
+              ) : (
+                <CopyIcon className="size-3.5" />
+              )}
+              {copiedBackupKey ? <T>Copied</T> : <T>Copy Backup Key</T>}
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
     </div>
   );
 }

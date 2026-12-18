@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   type CollabAddMemberInput,
+  type CollabBackupKeyExportResult,
   type CollabConnectInput,
   type CollabCreateInviteInput,
   type CollabCreateInviteResult,
@@ -17,6 +18,7 @@ import {
   type CollabPublishRevisionInput,
   type CollabRealtimeEvent,
   type CollabReplyPinInput,
+  type CollabRestoreBackupKeyInput,
   type CollabRevision,
   type CollabRole,
   type CollabSendMessageInput,
@@ -58,6 +60,68 @@ import {
 } from "../security/HarpiaCrypto.ts";
 
 const COLLAB_SECRET_KEY = "harpia.collab.connection.v1";
+const COLLAB_BACKUP_KEY_PREFIX = "hcb_backup_v1_";
+
+interface CollabBackupPayloadV1 {
+  readonly v: 1;
+  readonly serverUrl: string;
+  readonly userId: string;
+  readonly displayName: string;
+  readonly role: CollabRole;
+  readonly keyBundle: SerializedHybridKeyBundle;
+}
+
+export function encodeCollabBackupKey(state: Omit<StoredCollabState, "sessionToken">): string {
+  const payload: CollabBackupPayloadV1 = {
+    v: 1,
+    serverUrl: state.serverUrl,
+    userId: state.userId,
+    displayName: state.displayName,
+    role: state.role,
+    keyBundle: state.keyBundle,
+  };
+  return `${COLLAB_BACKUP_KEY_PREFIX}${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}`;
+}
+
+export function decodeCollabBackupKey(raw: string): CollabBackupPayloadV1 {
+  const tokenLine = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0 && !line.startsWith("#"));
+  if (!tokenLine || !tokenLine.startsWith(COLLAB_BACKUP_KEY_PREFIX)) {
+    throw new Error(
+      `Invalid backup key format. Expected a key starting with "${COLLAB_BACKUP_KEY_PREFIX}".`,
+    );
+  }
+  const encoded = tokenLine.slice(COLLAB_BACKUP_KEY_PREFIX.length).trim();
+  const parsed: unknown = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error("Backup key payload is malformed.");
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (obj.v !== 1) {
+    throw new Error(`Unsupported backup key version: ${String(obj.v)}`);
+  }
+  const kb = obj.keyBundle as Record<string, unknown> | undefined;
+  if (
+    typeof obj.serverUrl !== "string" ||
+    typeof obj.userId !== "string" ||
+    typeof obj.displayName !== "string" ||
+    (obj.role !== "admin" && obj.role !== "member") ||
+    typeof kb !== "object" ||
+    kb === null ||
+    typeof kb.keyId !== "string" ||
+    typeof kb.ed25519PublicKeyDer !== "string" ||
+    typeof kb.ed25519PrivateKeyDer !== "string" ||
+    typeof kb.x25519PublicKeyDer !== "string" ||
+    typeof kb.x25519PrivateKeyDer !== "string" ||
+    typeof kb.mlKem768PublicKeyDer !== "string" ||
+    typeof kb.mlKem768PrivateKeyDer !== "string"
+  ) {
+    throw new Error("Backup key is missing required identity or cryptographic key fields.");
+  }
+  return obj as unknown as CollabBackupPayloadV1;
+}
 
 export class CollabClientError extends Schema.TaggedError<CollabClientError>()(
   "CollabClientError",
@@ -192,6 +256,10 @@ export interface CollabClientServiceShape {
     input: CollabConnectInput,
   ) => Effect.Effect<CollabStatusSnapshot, CollabClientError>;
   readonly disconnect: () => Effect.Effect<CollabStatusSnapshot, CollabClientError>;
+  readonly exportBackupKey: () => Effect.Effect<CollabBackupKeyExportResult, CollabClientError>;
+  readonly restoreBackupKey: (
+    input: CollabRestoreBackupKeyInput,
+  ) => Effect.Effect<CollabStatusSnapshot, CollabClientError>;
   readonly updateServerUrl: (
     nextUrl: string,
   ) => Effect.Effect<CollabStatusSnapshot, CollabClientError>;
@@ -661,6 +729,106 @@ const make = Effect.gen(function* () {
         ),
       );
     return toSnapshot(null);
+  });
+
+  const exportBackupKey = Effect.fn("CollabClientService.exportBackupKey")(function* () {
+    const state = yield* requireState();
+    const exportedAt = DateTime.formatIso(yield* DateTime.now);
+    const slug =
+      state.displayName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "identity";
+    return {
+      backupKey: encodeCollabBackupKey(state),
+      serverUrl: state.serverUrl,
+      userId: state.userId,
+      displayName: state.displayName,
+      role: state.role,
+      keyId: state.keyBundle.keyId,
+      exportedAt,
+      suggestedFilename: `harpia-collab-backup-${slug}-${state.role}.harpia-collab-key`,
+    };
+  });
+
+  const restoreBackupKey = Effect.fn("CollabClientService.restoreBackupKey")(function* (
+    input: CollabRestoreBackupKeyInput,
+  ) {
+    const payload = yield* Effect.try({
+      try: () => decodeCollabBackupKey(input.backupKey),
+      catch: (cause) =>
+        new CollabClientError({
+          code: "invalid_request",
+          detail: cause instanceof Error ? cause.message : String(cause),
+        }),
+    });
+    const serverUrl = normalizeServerUrl(
+      input.serverUrlOverride?.trim() ? input.serverUrlOverride : payload.serverUrl,
+    );
+
+    const candidateState: StoredCollabState = {
+      serverUrl,
+      userId: payload.userId,
+      displayName: payload.displayName,
+      role: payload.role,
+      sessionToken: "",
+      keyBundle: payload.keyBundle,
+    };
+
+    const sessionToken = yield* Effect.tryPromise({
+      try: async () => {
+        const ch = await collabFetchJson<{ challengeId: string; nonce: string }>(
+          `${serverUrl}/v1/auth/challenge`,
+          {
+            method: "POST",
+            body: JSON.stringify({ userId: candidateState.userId }),
+          },
+        );
+        const sigs = signAuthChallenge(candidateState.keyBundle, candidateState.userId, ch.nonce);
+        const verified = await collabFetchJson<{ sessionToken: string }>(
+          `${serverUrl}/v1/auth/verify`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              challengeId: ch.challengeId,
+              ed25519Sig: sigs.ed25519Sig,
+              ...(sigs.mlDsa65Sig ? { mlDsa65Sig: sigs.mlDsa65Sig } : {}),
+            }),
+          },
+        );
+        return verified.sessionToken;
+      },
+      catch: (cause) =>
+        new CollabClientError({
+          code: "auth_error",
+          detail: cause instanceof Error ? cause.message : String(cause),
+        }),
+    });
+
+    const me = yield* Effect.tryPromise({
+      try: () =>
+        collabFetchJson<{ user: { userId: string; displayName: string; role: CollabRole } }>(
+          `${serverUrl}/v1/me`,
+          { method: "GET", bearer: sessionToken },
+        ),
+      catch: (cause) =>
+        new CollabClientError({
+          code: "auth_error",
+          detail: cause instanceof Error ? cause.message : String(cause),
+        }),
+    });
+
+    const restoredState: StoredCollabState = {
+      serverUrl,
+      userId: me.user.userId,
+      displayName: me.user.displayName,
+      role: me.user.role,
+      sessionToken,
+      keyBundle: payload.keyBundle,
+    };
+    yield* saveState(restoredState);
+    openRealtimeSocket(restoredState);
+    return toSnapshot(restoredState);
   });
 
   const listMembers = Effect.fn("CollabClientService.listMembers")(function* () {
@@ -1317,6 +1485,8 @@ const make = Effect.gen(function* () {
     status,
     connect,
     disconnect,
+    exportBackupKey,
+    restoreBackupKey,
     updateServerUrl,
     listMembers,
     createInvite,

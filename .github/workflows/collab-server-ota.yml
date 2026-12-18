@@ -1,0 +1,120 @@
+name: Publish Harpia Collab Server OTA
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - apps/collab-server/**
+      - .github/workflows/collab-server-ota.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collab-server-ota
+  cancel-in-progress: false
+
+jobs:
+  publish_ota:
+    name: Build and publish Collab Server OTA bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Package standalone Collab Server bundle
+        run: |
+          set -euo pipefail
+          STAGE="$(mktemp -d)"
+          OUT="${RUNNER_TEMP}/collab-ota"
+          mkdir -p "${OUT}"
+
+          cp -r apps/collab-server/src "${STAGE}/src"
+          rm -f "${STAGE}"/src/*.test.ts
+
+          WS_VER="$(node -e '
+            const fs = require("node:fs");
+            const txt = fs.readFileSync("pnpm-workspace.yaml", "utf8");
+            const m = txt.match(/^\s+"?ws"?:\s*([^\s#]+)/m);
+            if (!m) throw new Error("Could not resolve ws catalog version");
+            process.stdout.write(m[1]);
+          ')"
+
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("apps/collab-server/package.json", "utf8"));
+            pkg.dependencies = { ...pkg.dependencies, ws: process.argv[1] };
+            delete pkg.devDependencies;
+            fs.writeFileSync(process.argv[2], JSON.stringify(pkg, null, 2) + "\n");
+          ' "${WS_VER}" "${STAGE}/package.json"
+
+          VERSION="$(node -e 'process.stdout.write(require("./apps/collab-server/package.json").version)')"
+          SHA="${GITHUB_SHA}"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          BUILT_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          node -e '
+            const fs = require("node:fs");
+            const meta = {
+              version: process.argv[1],
+              sha: process.argv[2],
+              shortSha: process.argv[3],
+              builtAt: process.argv[4],
+            };
+            fs.writeFileSync(process.argv[5], JSON.stringify(meta, null, 2) + "\n");
+          ' "${VERSION}" "${SHA}" "${SHORT_SHA}" "${BUILT_AT}" "${STAGE}/ota-build.json"
+
+          (cd "${STAGE}" && npm install --omit=dev --no-audit --no-fund)
+          node --check "${STAGE}/src/bin.ts"
+
+          TARBALL="${OUT}/harpia-collab-server.tar.gz"
+          tar -czf "${TARBALL}" -C "${STAGE}" .
+          SHA256="$(sha256sum "${TARBALL}" | awk "{print \$1}")"
+          TARBALL_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/collab-server-latest/harpia-collab-server.tar.gz"
+
+          node -e '
+            const fs = require("node:fs");
+            const manifest = {
+              schemaVersion: 1,
+              version: process.argv[1],
+              sha: process.argv[2],
+              shortSha: process.argv[3],
+              builtAt: process.argv[4],
+              tarballUrl: process.argv[5],
+              sha256: process.argv[6],
+            };
+            fs.writeFileSync(process.argv[7], JSON.stringify(manifest, null, 2) + "\n");
+          ' "${VERSION}" "${SHA}" "${SHORT_SHA}" "${BUILT_AT}" "${TARBALL_URL}" "${SHA256}" "${OUT}/manifest.json"
+
+          cat "${OUT}/manifest.json"
+
+      - name: Publish rolling OTA GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/collab-ota"
+          TAG="collab-server-latest"
+          NOTES="Rolling OTA bundle for Harpia Collab Server built from \`${GITHUB_SHA}\`."
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              "${OUT}/harpia-collab-server.tar.gz" \
+              "${OUT}/manifest.json" \
+              --clobber
+            gh release edit "${TAG}" --notes "${NOTES}" --target "${GITHUB_SHA}"
+          else
+            gh release create "${TAG}" \
+              "${OUT}/harpia-collab-server.tar.gz" \
+              "${OUT}/manifest.json" \
+              --title "Harpia Collab Server (OTA Latest)" \
+              --notes "${NOTES}" \
+              --target "${GITHUB_SHA}"
+          fi

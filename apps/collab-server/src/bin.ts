@@ -3,6 +3,7 @@
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { rollbackIfPendingBootFailed } from "./ota.ts";
 import { startCollabServer } from "./server.ts";
 import { runCollabSetupWizard } from "./setup.ts";
 
@@ -49,12 +50,68 @@ if (cliArgs[0] === "setup") {
   await runCollabSetupWizard();
   process.exit(0);
 }
+if (cliArgs[0] === "ota-preflight") {
+  const dirFlagIdx = cliArgs.indexOf("--install-dir");
+  const installDir =
+    (dirFlagIdx >= 0 ? cliArgs[dirFlagIdx + 1] : undefined) ??
+    process.env.HARPIA_COLLAB_OTA_INSTALL_DIR;
+  if (installDir) {
+    const result = rollbackIfPendingBootFailed(installDir);
+    if (result.rolledBack) {
+      console.warn(
+        `[OTA] Previous release failed boot verification. Rolled back to ${result.restoredTarget}.`,
+      );
+    }
+  }
+  process.exit(0);
+}
 
 const config = parseArgs(cliArgs);
-const running = await startCollabServer(config);
+const otaEnabled =
+  process.env.HARPIA_COLLAB_OTA_ENABLED === "1" || process.env.HARPIA_COLLAB_OTA_ENABLED === "true";
+const otaAutoApply =
+  process.env.HARPIA_COLLAB_OTA_AUTO_APPLY !== "0" &&
+  process.env.HARPIA_COLLAB_OTA_AUTO_APPLY !== "false";
+const otaIntervalRaw = Number(process.env.HARPIA_COLLAB_OTA_INTERVAL_MS);
 
-console.log(`Harpia Collab Server listening on ${running.url}`);
+let closeServer: (() => Promise<void>) | null = null;
+const shutdown = () => {
+  if (!closeServer) {
+    process.exit(0);
+  }
+  void closeServer().finally(() => process.exit(0));
+};
+
+const running = await startCollabServer({
+  ...config,
+  onLog: (line) => console.log(line),
+  ota: {
+    enabled: otaEnabled,
+    autoApply: otaAutoApply,
+    ...(process.env.HARPIA_COLLAB_OTA_INSTALL_DIR
+      ? { installDir: process.env.HARPIA_COLLAB_OTA_INSTALL_DIR }
+      : {}),
+    ...(process.env.HARPIA_COLLAB_OTA_MANIFEST_URL
+      ? { manifestUrl: process.env.HARPIA_COLLAB_OTA_MANIFEST_URL }
+      : {}),
+    ...(Number.isFinite(otaIntervalRaw) && otaIntervalRaw > 0
+      ? { intervalMs: otaIntervalRaw }
+      : {}),
+    onRestartRequested: shutdown,
+  },
+});
+closeServer = running.close;
+
+const build = running.ota.getBuildInfo();
+console.log(
+  `Harpia Collab Server ${build.version} (${build.shortSha}) listening on ${running.url}`,
+);
 console.log(`SQLite database: ${config.dbPath}`);
+if (otaEnabled) {
+  console.log(
+    `OTA enabled (autoApply=${otaAutoApply}, manifest=${running.ota.getStatus().manifestUrl})`,
+  );
+}
 if (running.bootstrapToken) {
   console.log("");
   console.log("First-time Admin Bootstrap Token (paste in Harpia -> Settings -> Collab):");
@@ -62,8 +119,5 @@ if (running.bootstrapToken) {
   console.log("");
 }
 
-const shutdown = () => {
-  void running.close().finally(() => process.exit(0));
-};
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);

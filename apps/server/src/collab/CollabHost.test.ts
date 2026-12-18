@@ -109,6 +109,22 @@ describe("CollabHostService + CollabClientService E2E", () => {
             const refreshedMembers = yield* client.listMembers();
             expect(refreshedMembers.length).toBe(1);
 
+            // Export portable Backup Key, wipe local connection state, and restore Admin identity via PQC challenge
+            const exported = yield* client.exportBackupKey();
+            expect(exported.backupKey.startsWith("hcb_backup_v1_")).toBe(true);
+            expect(exported.role).toBe("admin");
+
+            const disconnected = yield* client.disconnect();
+            expect(disconnected.connected).toBe(false);
+
+            const restored = yield* client.restoreBackupKey({
+              backupKey: `# comment header\n${exported.backupKey}\n`,
+            });
+            expect(restored.connected).toBe(true);
+            expect(restored.role).toBe("admin");
+            expect(restored.userId).toBe(exported.userId);
+            expect((yield* client.listMembers()).length).toBe(1);
+
             // Path traversal rejection in publishRevision
             const thread = yield* client.createThread({ title: "Security Check" });
             const traversalExit = yield* Effect.exit(

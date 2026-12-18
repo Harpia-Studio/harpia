@@ -55,6 +55,24 @@ export const CollabConnectInput = Schema.Struct({
 });
 export type CollabConnectInput = typeof CollabConnectInput.Type;
 
+export const CollabBackupKeyExportResult = Schema.Struct({
+  backupKey: Schema.String,
+  serverUrl: Schema.String,
+  userId: Schema.String,
+  displayName: Schema.String,
+  role: CollabRole,
+  keyId: Schema.String,
+  exportedAt: Schema.String,
+  suggestedFilename: Schema.String,
+});
+export type CollabBackupKeyExportResult = typeof CollabBackupKeyExportResult.Type;
+
+export const CollabRestoreBackupKeyInput = Schema.Struct({
+  backupKey: Schema.String.check(Schema.isMinLength(1)),
+  serverUrlOverride: Schema.optional(Schema.String),
+});
+export type CollabRestoreBackupKeyInput = typeof CollabRestoreBackupKeyInput.Type;
+
 export const CollabCreateInviteInput = Schema.Struct({
   label: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80)),
   ttlHours: Schema.optional(Schema.Number),
