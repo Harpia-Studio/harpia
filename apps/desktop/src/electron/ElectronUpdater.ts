@@ -7,7 +7,14 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import { AppImageUpdater, autoUpdater, DebUpdater } from "electron-updater";
+import { AppImageUpdater, autoUpdater, DebUpdater, MacUpdater } from "electron-updater";
+
+import {
+  installUnsignedMacUpdate,
+  isMacAppUnsigned,
+  type MacUpdaterInternals,
+  resolveMacAppBundlePath,
+} from "./macUnsignedUpdater.ts";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -131,6 +138,31 @@ const installDebInBackground = async (
   } finally {
     delete (updater as Partial<DebUpdaterInternals>).doInstall;
   }
+};
+
+let cachedUnsignedMacBundlePath: string | null | undefined;
+let unsignedMacDownloadedZipPath: string | null = null;
+let unsignedMacPatchApplied = false;
+
+const ensureUnsignedMacUpdaterPatched = (): string | null => {
+  if (!(autoUpdater instanceof MacUpdater)) {
+    return null;
+  }
+  if (cachedUnsignedMacBundlePath === undefined) {
+    const bundlePath = resolveMacAppBundlePath(process.execPath);
+    cachedUnsignedMacBundlePath =
+      bundlePath !== null && isMacAppUnsigned(bundlePath) ? bundlePath : null;
+  }
+  if (cachedUnsignedMacBundlePath !== null && !unsignedMacPatchApplied) {
+    const updater = autoUpdater as unknown as MacUpdaterInternals;
+    updater.updateDownloaded = async function (_zipFileInfo, event) {
+      unsignedMacDownloadedZipPath = event.downloadedFile;
+      this.dispatchUpdateDownloaded(event);
+      return [];
+    };
+    unsignedMacPatchApplied = true;
+  }
+  return cachedUnsignedMacBundlePath;
 };
 
 export type ElectronUpdaterFeedUrl = Parameters<AutoUpdater["setFeedURL"]>[0];
@@ -262,6 +294,7 @@ export const make = ElectronUpdater.of({
   ),
   checkForUpdates: Effect.fn("ElectronUpdater.checkForUpdates")(function (manualInstall) {
     const channel = autoUpdater.channel;
+    ensureUnsignedMacUpdaterPatched();
     return Effect.tryPromise({
       try: () => {
         if (!manualInstall || !(autoUpdater instanceof AppImageUpdater))
@@ -281,6 +314,7 @@ export const make = ElectronUpdater.of({
   }),
   downloadUpdate: Effect.suspend(() => {
     const channel = autoUpdater.channel;
+    ensureUnsignedMacUpdaterPatched();
     return Effect.tryPromise({
       try: () => autoUpdater.downloadUpdate(),
       catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
@@ -297,6 +331,37 @@ export const make = ElectronUpdater.of({
         const updater = autoUpdater as unknown as DebUpdaterInternals;
         return Effect.tryPromise({
           try: () => installDebInBackground(updater, isSilent, isForceRunAfter),
+          catch: (cause) =>
+            new ElectronUpdaterQuitAndInstallError({
+              channel,
+              isSilent,
+              isForceRunAfter,
+              cause,
+            }),
+        });
+      }
+      const unsignedMacBundlePath = ensureUnsignedMacUpdaterPatched();
+      if (unsignedMacBundlePath !== null) {
+        const downloadedZipPath = unsignedMacDownloadedZipPath;
+        if (downloadedZipPath === null) {
+          return Effect.fail(
+            new ElectronUpdaterQuitAndInstallError({
+              channel,
+              isSilent,
+              isForceRunAfter,
+              cause: new Error("No downloaded macOS update archive available to install."),
+            }),
+          );
+        }
+        const updater = autoUpdater as unknown as MacUpdaterInternals;
+        return Effect.tryPromise({
+          try: () =>
+            installUnsignedMacUpdate({
+              updater,
+              downloadedZipPath,
+              appBundlePath: unsignedMacBundlePath,
+              isForceRunAfter,
+            }),
           catch: (cause) =>
             new ElectronUpdaterQuitAndInstallError({
               channel,
