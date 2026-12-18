@@ -14,6 +14,7 @@ Orchestrate, isolate, review, and ship with multiple autonomous AI coding agents
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-D9531E?style=flat-square&labelColor=0F1115)](./LICENSE)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Web%20%7C%20Mobile-E2E8F0?style=flat-square&labelColor=0F1115)](#architecture)
+[![Install](https://img.shields.io/badge/Install-macOS%20%7C%20Linux%20%7C%20Windows-22C55E?style=flat-square&labelColor=0F1115)](./HOW-TO-INSTALL.md)
 </div>
 
 ---
@@ -53,7 +54,9 @@ Orchestrate, isolate, review, and ship with multiple autonomous AI coding agents
 
 ## Getting Started
 
-Install [Vite+](https://viteplus.dev/guide/) (`vp`), then run:
+To install a prebuilt desktop app for macOS, Linux, or Windows, see [HOW-TO-INSTALL.md](./HOW-TO-INSTALL.md).
+
+To run from source, install [Vite+](https://viteplus.dev/guide/) (`vp`), then run:
 
 ```sh
 vp i
