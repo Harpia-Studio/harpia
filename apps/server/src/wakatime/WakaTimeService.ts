@@ -47,8 +47,11 @@ const MAX_QUEUED_HEARTBEATS = 1_000;
 const MAX_RECENT_HEARTBEATS = 20;
 const FLUSH_BATCH_SIZE = 25;
 const TODAY_CACHE_TTL_MS = 2 * 60_000;
-const WRITE_BURST_MS = 2_000;
-const DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30;
+const WRITE_BURST_MS = 15_000;
+const DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 120;
+const BASE_BACKOFF_MS = 30_000;
+const MAX_BACKOFF_MS = 15 * 60_000;
+const MAX_HEARTBEAT_AGE_MS = 7 * 24 * 60 * 60_000;
 const USER_AGENT = "harpia/0.1.16 harpia-wakatime/2.0";
 
 const QueuedHeartbeat = Schema.Struct({
@@ -178,9 +181,68 @@ function toWireHeartbeat(entry: QueuedHeartbeat): Record<string, unknown> {
   return payload;
 }
 
+function extractBulkItemReason(item: unknown): string | null {
+  if (!Array.isArray(item)) return null;
+  const itemBody = asRecord(item[0]);
+  const fromBody = asString(itemBody?.error) ?? asString(itemBody?.message);
+  if (fromBody && fromBody.trim().length > 0) {
+    return fromBody.trim();
+  }
+  const fromString = asString(item[0]);
+  return fromString && fromString.trim().length > 0 ? fromString.trim() : null;
+}
+
+function parseRetryAfterMs(headerValue: string | undefined, nowMs: number): number | null {
+  if (!headerValue) return null;
+  const trimmed = headerValue.trim();
+  if (trimmed.length === 0) return null;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(MAX_BACKOFF_MS, Math.round(seconds * 1000));
+  }
+  const parsedDateMs = Date.parse(trimmed);
+  if (Number.isFinite(parsedDateMs)) {
+    return Math.min(MAX_BACKOFF_MS, Math.max(0, parsedDateMs - nowMs));
+  }
+  return null;
+}
+
+/**
+ * Removes expired heartbeats and collapses redundant entries for the same entity/project/branch/category
+ * within the configured dedup window so retries never flood `heartbeats.bulk` with duplicates.
+ */
+function coalesceQueuedHeartbeats(
+  queue: ReadonlyArray<QueuedHeartbeat>,
+  intervalSeconds: number,
+  nowMs: number,
+): ReadonlyArray<QueuedHeartbeat> {
+  if (queue.length <= 1) {
+    const cutoffSec = (nowMs - MAX_HEARTBEAT_AGE_MS) / 1000;
+    return queue.filter((entry) => entry.time >= cutoffSec);
+  }
+  const cutoffSec = (nowMs - MAX_HEARTBEAT_AGE_MS) / 1000;
+  const intervalSec = Math.max(15, intervalSeconds);
+  const writeGapSec = WRITE_BURST_MS / 1000;
+  const lastKeptTimeByKey = new Map<string, number>();
+  const result: Array<QueuedHeartbeat> = [];
+
+  for (const entry of queue) {
+    if (entry.time < cutoffSec) continue;
+    const key = `${entry.entity}\0${entry.project ?? ""}\0${entry.branch ?? ""}\0${entry.category}\0${entry.is_write ? "w" : "r"}`;
+    const minGapSec = entry.is_write ? writeGapSec : intervalSec;
+    const prevTime = lastKeptTimeByKey.get(key);
+    if (prevTime !== undefined && Math.abs(entry.time - prevTime) < minGapSec) {
+      continue;
+    }
+    lastKeptTimeByKey.set(key, entry.time);
+    result.push(entry);
+  }
+  return result;
+}
+
 /**
  * Inspects WakaTime's `/users/current/heartbeats.bulk` response payload (`{ responses: [[body, code], ...] }`)
- * so individual 4xx invalid items are isolated while 429/5xx entries stay queued for retry.
+ * so individual 4xx invalid items are isolated while 429/5xx entries stay queued for retry with real error detail.
  */
 function partitionBulkResponses(
   batch: ReadonlyArray<QueuedHeartbeat>,
@@ -189,17 +251,19 @@ function partitionBulkResponses(
   readonly accepted: ReadonlyArray<QueuedHeartbeat>;
   readonly retryable: ReadonlyArray<QueuedHeartbeat>;
   readonly dropped: ReadonlyArray<QueuedHeartbeat>;
+  readonly rateLimited: boolean;
   readonly errorDetail: string | null;
 } {
   const root = asRecord(rawResponse);
   const responses = Array.isArray(root?.responses) ? root.responses : null;
   if (!responses || responses.length !== batch.length) {
-    return { accepted: batch, retryable: [], dropped: [], errorDetail: null };
+    return { accepted: batch, retryable: [], dropped: [], rateLimited: false, errorDetail: null };
   }
 
   const accepted: QueuedHeartbeat[] = [];
   const retryable: QueuedHeartbeat[] = [];
   const dropped: QueuedHeartbeat[] = [];
+  let rateLimited = false;
   let errorDetail: string | null = null;
 
   for (let idx = 0; idx < batch.length; idx += 1) {
@@ -209,17 +273,22 @@ function partitionBulkResponses(
     if (statusCode === null || (statusCode >= 200 && statusCode < 300)) {
       accepted.push(entry);
     } else if (statusCode === 429 || statusCode >= 500) {
+      if (statusCode === 429) {
+        rateLimited = true;
+      }
       retryable.push(entry);
-      errorDetail ??= `WakaTime returned HTTP ${statusCode} for a heartbeat (queued for retry).`;
+      const reason = extractBulkItemReason(item);
+      errorDetail ??= reason
+        ? `WakaTime returned HTTP ${statusCode}: ${reason.slice(0, 160)} (queued for retry).`
+        : `WakaTime returned HTTP ${statusCode} for a heartbeat (queued for retry).`;
     } else {
       dropped.push(entry);
-      const itemBody = Array.isArray(item) ? asRecord(item[0]) : null;
-      const reason = asString(itemBody?.error) ?? `HTTP ${statusCode}`;
-      errorDetail ??= `WakaTime rejected a heartbeat (${reason}).`;
+      const reason = extractBulkItemReason(item) ?? `HTTP ${statusCode}`;
+      errorDetail ??= `WakaTime rejected a heartbeat (${reason.slice(0, 160)}).`;
     }
   }
 
-  return { accepted, retryable, dropped, errorDetail };
+  return { accepted, retryable, dropped, rateLimited, errorDetail };
 }
 
 const toPublicConfig = (state: PersistedWakaTimeState): WakaTimeConfig => ({
@@ -253,8 +322,11 @@ export interface WakaTimeServiceShape {
   readonly testConnection: () => Effect.Effect<WakaTimeTestConnectionResult, WakaTimeError>;
   readonly recordHeartbeat: (
     input: WakaTimeRecordHeartbeatInput,
+    options?: { readonly flush?: boolean },
   ) => Effect.Effect<WakaTimeStatus, WakaTimeError>;
-  readonly flushQueue: () => Effect.Effect<WakaTimeFlushResult, WakaTimeError>;
+  readonly flushQueue: (options?: {
+    readonly force?: boolean;
+  }) => Effect.Effect<WakaTimeFlushResult, WakaTimeError>;
   readonly refreshToday: (
     input?: WakaTimeRefreshTodayInput,
   ) => Effect.Effect<WakaTimeStatus, WakaTimeError>;
@@ -279,9 +351,29 @@ const make = Effect.gen(function* () {
   let todayText: string | null = null;
   let todayFetchedAtMs: number | null = null;
   let sentCountSession = 0;
+  let backoffAttempts = 0;
+  let backoffUntilMs: number | null = null;
+  let lastRetryAfterMs: number | null = null;
   let activeContexts: ReadonlyArray<WakaTimeActiveProjectContext> = [];
   let recentHeartbeats: Array<WakaTimeRecentHeartbeat> = [];
   const lastDedupByKey = new Map<string, number>();
+
+  const resetBackoff = (): void => {
+    backoffAttempts = 0;
+    backoffUntilMs = null;
+    lastRetryAfterMs = null;
+  };
+
+  const scheduleBackoff = (nowMs: number, retryAfterMs?: number | null): number => {
+    backoffAttempts = Math.min(backoffAttempts + 1, 10);
+    const expDelayMs = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** (backoffAttempts - 1));
+    const delayMs =
+      retryAfterMs !== undefined && retryAfterMs !== null
+        ? Math.min(MAX_BACKOFF_MS, Math.max(expDelayMs, retryAfterMs))
+        : expDelayMs;
+    backoffUntilMs = nowMs + delayMs;
+    return delayMs;
+  };
 
   const pushRecentHeartbeat = (
     entry: QueuedHeartbeat,
@@ -477,6 +569,12 @@ const make = Effect.gen(function* () {
       });
     }
     const response = responseOption.value;
+    const nowMs = yield* Clock.currentTimeMillis;
+    const retryAfterHeader = response.headers["retry-after"];
+    lastRetryAfterMs =
+      response.status === 429 || response.status === 503
+        ? parseRetryAfterMs(retryAfterHeader, nowMs)
+        : null;
     if (response.status >= 300 && response.status < 400) {
       return yield* new WakaTimeError({
         code: "network_error",
@@ -500,9 +598,18 @@ const make = Effect.gen(function* () {
       });
     }
     if (response.status < 200 || response.status >= 300) {
+      const parsedErrorBody =
+        rawText.trim().length > 0
+          ? yield* decodeUnknownJson(rawText.trim()).pipe(Effect.orElseSucceed(() => null))
+          : null;
+      const errorRecord = asRecord(parsedErrorBody);
+      const extractedDetail =
+        asString(errorRecord?.error) ??
+        asString(errorRecord?.message) ??
+        (rawText.trim().length > 0 ? rawText.trim() : null);
       return yield* new WakaTimeError({
         code: "network_error",
-        detail: `WakaTime API returned HTTP ${response.status}${rawText ? `: ${rawText.slice(0, 160)}` : ""}`,
+        detail: `WakaTime API returned HTTP ${response.status}${extractedDetail ? `: ${extractedDetail.slice(0, 160)}` : ""}`,
       });
     }
     if (rawText.trim().length === 0) {
@@ -515,6 +622,7 @@ const make = Effect.gen(function* () {
 
   const flushUnlocked = Effect.fn("WakaTimeService.flushUnlocked")(function* (
     initialState: PersistedWakaTimeState,
+    options?: { readonly force?: boolean },
   ) {
     if (!initialState.enabled || initialState.queue.length === 0) {
       return {
@@ -523,10 +631,24 @@ const make = Effect.gen(function* () {
       };
     }
 
-    let remaining = [...initialState.queue];
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (options?.force !== true && backoffUntilMs !== null && nowMs < backoffUntilMs) {
+      return {
+        state: initialState,
+        sentCount: 0,
+      };
+    }
+
+    const coalescedQueue = coalesceQueuedHeartbeats(
+      initialState.queue,
+      initialState.heartbeatIntervalSeconds,
+      nowMs,
+    );
+    let remaining = [...coalescedQueue];
     let retryBuffer: Array<QueuedHeartbeat> = [];
     let sentCount = 0;
-    let queueChanged = false;
+    let queueChanged = coalescedQueue.length !== initialState.queue.length;
+    let hitRetryableError = false;
 
     while (remaining.length > 0) {
       const batch = remaining.slice(0, FLUSH_BATCH_SIZE);
@@ -551,6 +673,8 @@ const make = Effect.gen(function* () {
       if (outcome._tag === "Failure") {
         connected = false;
         lastError = outcome.failure.detail;
+        hitRetryableError = true;
+        scheduleBackoff(yield* Clock.currentTimeMillis, lastRetryAfterMs);
         for (const entry of batch) {
           pushRecentHeartbeat(entry, "queued");
         }
@@ -579,8 +703,14 @@ const make = Effect.gen(function* () {
         queueChanged = true;
       }
       if (partitioned.retryable.length > 0) {
+        hitRetryableError = true;
+        scheduleBackoff(yield* Clock.currentTimeMillis, lastRetryAfterMs);
         break;
       }
+    }
+
+    if (!hitRetryableError) {
+      resetBackoff();
     }
 
     const finalQueue = [...retryBuffer, ...remaining];
@@ -719,6 +849,7 @@ const make = Effect.gen(function* () {
           todaySeconds = null;
           todayText = null;
           todayFetchedAtMs = null;
+          resetBackoff();
         }
         const nowMs = yield* Clock.currentTimeMillis;
         return {
@@ -779,6 +910,7 @@ const make = Effect.gen(function* () {
 
   const recordHeartbeat = Effect.fn("WakaTimeService.recordHeartbeat")(function* (
     input: WakaTimeRecordHeartbeatInput,
+    options?: { readonly flush?: boolean },
   ) {
     return yield* lock.withPermits(1)(
       Effect.gen(function* () {
@@ -810,7 +942,11 @@ const make = Effect.gen(function* () {
         const lastSentMs = lastDedupByKey.get(dedupKey);
         const intervalMs = Math.max(15, state.heartbeatIntervalSeconds) * 1000;
         const minGapMs = input.isWrite === true ? WRITE_BURST_MS : intervalMs;
-        if (lastSentMs !== undefined && nowMs - lastSentMs < minGapMs) {
+        if (
+          input.source !== "manual" &&
+          lastSentMs !== undefined &&
+          nowMs - lastSentMs < minGapMs
+        ) {
           return buildStatus(state, nowMs);
         }
 
@@ -849,17 +985,23 @@ const make = Effect.gen(function* () {
         };
         yield* writeState(queuedState);
 
-        const flushed = yield* flushUnlocked(queuedState);
+        if (options?.flush === false) {
+          return buildStatus(queuedState, nowMs);
+        }
+
+        const flushed = yield* flushUnlocked(queuedState, { force: input.source === "manual" });
         return buildStatus(flushed.state, nowMs);
       }),
     );
   });
 
-  const flushQueue = Effect.fn("WakaTimeService.flushQueue")(function* () {
+  const flushQueue = Effect.fn("WakaTimeService.flushQueue")(function* (options?: {
+    readonly force?: boolean;
+  }) {
     return yield* lock.withPermits(1)(
       Effect.gen(function* () {
         const state = yield* readState();
-        const flushed = yield* flushUnlocked(state);
+        const flushed = yield* flushUnlocked(state, { force: options?.force ?? true });
         return {
           sentCount: flushed.sentCount,
           remainingQueueCount: flushed.state.queue.length,
@@ -877,6 +1019,9 @@ const make = Effect.gen(function* () {
         const state = yield* readState();
         const nowMs = yield* Clock.currentTimeMillis;
         if (!state.enabled) {
+          return buildStatus(state, nowMs);
+        }
+        if (input?.force !== true && backoffUntilMs !== null && nowMs < backoffUntilMs) {
           return buildStatus(state, nowMs);
         }
         if (

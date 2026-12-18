@@ -123,17 +123,20 @@ export const make = Effect.gen(function* () {
       );
     }
 
-    yield* wakatime.recordHeartbeat({
-      entity: target.entity,
-      project: target.project,
-      ...(target.workspaceProject !== null ? { workspaceProject: target.workspaceProject } : {}),
-      ...(target.projectRootCount !== null ? { projectRootCount: target.projectRootCount } : {}),
-      ...(thread.branch === null ? {} : { branch: thread.branch }),
-      ...(target.language === null ? {} : { language: target.language }),
-      ...(input.category === undefined ? {} : { category: input.category }),
-      isWrite: input.isWrite,
-      source: input.source,
-    });
+    yield* wakatime.recordHeartbeat(
+      {
+        entity: target.entity,
+        project: target.project,
+        ...(target.workspaceProject !== null ? { workspaceProject: target.workspaceProject } : {}),
+        ...(target.projectRootCount !== null ? { projectRootCount: target.projectRootCount } : {}),
+        ...(thread.branch === null ? {} : { branch: thread.branch }),
+        ...(target.language === null ? {} : { language: target.language }),
+        ...(input.category === undefined ? {} : { category: input.category }),
+        isWrite: input.isWrite,
+        source: input.source,
+      },
+      { flush: false },
+    );
   });
 
   const collectActiveOpenChats = Effect.fn("WakaTimeActivityWorker.collectActiveOpenChats")(
@@ -220,18 +223,7 @@ export const make = Effect.gen(function* () {
       return;
     }
 
-    // 1. Always retry any queued offline heartbeats on every 30s tick.
-    if (snapshot.status.pendingQueueCount > 0) {
-      yield* wakatime
-        .flushQueue()
-        .pipe(
-          Effect.catch((cause) =>
-            Effect.logDebug("WakaTime periodic queue flush skipped", { cause }),
-          ),
-        );
-    }
-
-    // 2. Refresh active open-chat contexts so priority suppression is always accurate.
+    // 1. Refresh active open-chat contexts first so priority suppression is always accurate.
     const openChats = yield* collectActiveOpenChats();
     const activeContexts: Array<WakaTimeActiveProjectContext> = openChats.map((chat) => ({
       project: chat.project,
@@ -239,7 +231,9 @@ export const make = Effect.gen(function* () {
     }));
     yield* wakatime.setActiveProjects(activeContexts);
 
-    // 3. Emit solid heartbeats for open, non-settled chats (filtered by active priority tier).
+    // 2. Enqueue solid heartbeats for open, non-settled chats (filtered by active priority tier)
+    //    without firing a separate HTTP request per chat.
+    let enqueuedOpenChat = false;
     if (snapshot.config.trackOpenChats) {
       const priorityRules = snapshot.config.priorityProjects;
       const priorityEval = evaluateActivePriority(priorityRules, activeContexts);
@@ -256,25 +250,45 @@ export const make = Effect.gen(function* () {
         const dedupTarget = `${chat.project}\0${chat.entity}`;
         if (seenTargets.has(dedupTarget)) continue;
         seenTargets.add(dedupTarget);
+        enqueuedOpenChat = true;
 
         yield* wakatime
-          .recordHeartbeat({
-            entity: chat.entity,
-            project: chat.project,
-            ...(chat.workspaceProject !== null ? { workspaceProject: chat.workspaceProject } : {}),
-            ...(chat.projectRootCount !== null ? { projectRootCount: chat.projectRootCount } : {}),
-            ...(chat.branch === null ? {} : { branch: chat.branch }),
-            ...(chat.language === null ? {} : { language: chat.language }),
-            category: "ai coding",
-            isWrite: false,
-            source: "active_chat",
-          })
+          .recordHeartbeat(
+            {
+              entity: chat.entity,
+              project: chat.project,
+              ...(chat.workspaceProject !== null
+                ? { workspaceProject: chat.workspaceProject }
+                : {}),
+              ...(chat.projectRootCount !== null
+                ? { projectRootCount: chat.projectRootCount }
+                : {}),
+              ...(chat.branch === null ? {} : { branch: chat.branch }),
+              ...(chat.language === null ? {} : { language: chat.language }),
+              category: "ai coding",
+              isWrite: false,
+              source: "active_chat",
+            },
+            { flush: false },
+          )
           .pipe(
             Effect.catch((cause) =>
               Effect.logDebug("WakaTime open-chat heartbeat skipped", { cause }),
             ),
           );
       }
+    }
+
+    // 3. Flush queued heartbeats (offline backlog + batched agent/chat events) in one bulk pass,
+    //    respecting WakaTime 429 exponential backoff.
+    if (snapshot.status.pendingQueueCount > 0 || enqueuedOpenChat) {
+      yield* wakatime
+        .flushQueue({ force: false })
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logDebug("WakaTime periodic queue flush skipped", { cause }),
+          ),
+        );
     }
 
     // 4. Periodically refresh today's coding total (service enforces 2-minute TTL cache).

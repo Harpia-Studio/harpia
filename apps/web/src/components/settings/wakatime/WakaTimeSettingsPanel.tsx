@@ -909,14 +909,14 @@ export function WakaTimeSettingsPanel({
           <>
             <SettingsRow
               title={gt`Heartbeat interval (seconds)`}
-              description={gt`Minimum gap (15 to 300 seconds, default 30s) between non-write heartbeats on the same entity.`}
+              description={gt`Minimum gap (15 to 300 seconds, default 120s) between non-write heartbeats on the same entity.`}
               control={
                 <Input
                   type="number"
                   min={15}
                   max={300}
                   className="w-24"
-                  value={intervalDraft ?? String(config?.heartbeatIntervalSeconds ?? 30)}
+                  value={intervalDraft ?? String(config?.heartbeatIntervalSeconds ?? 120)}
                   disabled={!canEdit || !config}
                   onChange={(event) => setIntervalDraft(event.target.value)}
                 />

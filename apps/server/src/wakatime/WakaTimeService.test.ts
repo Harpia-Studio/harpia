@@ -206,8 +206,9 @@ describe("WakaTimeService", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-wakatime-http-" });
-          let failMode: "offline" | "partial" | "ok" = "offline";
+          let failMode: "offline" | "partial" | "rate_limit" | "ok" = "offline";
           let todayCalls = 0;
+          let bulkPostCalls = 0;
           const receivedAuthHeaders: string[] = [];
           const receivedHeartbeats: Array<Record<string, unknown>> = [];
 
@@ -239,9 +240,16 @@ describe("WakaTimeService", () => {
                           return;
                         }
                         if (req.url === "/api/v1/users/current/heartbeats.bulk") {
+                          bulkPostCalls += 1;
                           if (failMode === "offline") {
                             res.statusCode = 503;
                             res.end(JSON.stringify({ error: "offline" }));
+                            return;
+                          }
+                          if (failMode === "rate_limit") {
+                            res.statusCode = 429;
+                            res.setHeader("retry-after", "60");
+                            res.end(JSON.stringify({ error: "Too many heartbeats" }));
                             return;
                           }
                           const batch = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Array<
@@ -310,7 +318,7 @@ describe("WakaTimeService", () => {
             });
             expect(saved.config.hasCredential).toBe(true);
             expect(saved.config.trackOpenChats).toBe(true);
-            expect(saved.config.heartbeatIntervalSeconds).toBe(30);
+            expect(saved.config.heartbeatIntervalSeconds).toBe(120);
             expect(JSON.stringify(saved.config)).not.toContain("waka_super_secret");
 
             // While backend returns 503, heartbeat remains durably queued.
@@ -345,15 +353,24 @@ describe("WakaTimeService", () => {
             });
             expect(secondStatus.pendingQueueCount).toBe(2);
 
-            // Partial bulk response: 1st accepted (201), 2nd rate-limited (429) stays queued!
+            // Partial bulk response: 1st accepted (201), 2nd rate-limited (429) stays queued with real error detail and enters backoff.
             failMode = "partial";
             const partialFlush = yield* service.flushQueue();
             expect(partialFlush.sentCount).toBe(1);
             expect(partialFlush.remainingQueueCount).toBe(1);
+            expect(partialFlush.lastError).toContain("HTTP 429");
+            expect(partialFlush.lastError).toContain("rate limited");
             expect(receivedHeartbeats[0]?.project).toBe("bidchex-backend");
             expect(receivedHeartbeats[0]?.source).toBeUndefined();
 
-            // Retry flushes the remaining heartbeat cleanly.
+            // Non-forced flush during 429 backoff must not hit WakaTime API again.
+            const postsBeforeBackoff = bulkPostCalls;
+            const skippedFlush = yield* service.flushQueue({ force: false });
+            expect(skippedFlush.sentCount).toBe(0);
+            expect(skippedFlush.remainingQueueCount).toBe(1);
+            expect(bulkPostCalls).toBe(postsBeforeBackoff);
+
+            // Forced flush (user clicking Flush) bypasses backoff and clears it on success.
             failMode = "ok";
             const finalFlush = yield* service.flushQueue();
             expect(finalFlush.sentCount).toBe(1);
@@ -362,9 +379,53 @@ describe("WakaTimeService", () => {
             expect(receivedHeartbeats.at(-1)?.project).toBe("bidchex-frontend");
             expect(receivedAuthHeaders[0]).toBe(`Basic ${encodeUtf8Base64("waka_super_secret")}`);
 
+            // Deferred batching ({ flush: false }) queues multiple heartbeats and sends them in a single bulk POST.
+            const postsBeforeBatch = bulkPostCalls;
+            yield* service.recordHeartbeat(
+              {
+                entity: "/repos/bidchex-repos/bidchex-backend/src/batch-a.ts",
+                project: "bidchex-backend",
+                branch: "main",
+                isWrite: true,
+                source: "file",
+              },
+              { flush: false },
+            );
+            yield* service.recordHeartbeat(
+              {
+                entity: "/repos/bidchex-repos/bidchex-frontend/src/batch-b.tsx",
+                project: "bidchex-frontend",
+                branch: "main",
+                isWrite: true,
+                source: "file",
+              },
+              { flush: false },
+            );
+            expect(bulkPostCalls).toBe(postsBeforeBatch);
+
+            // Top-level HTTP 429 with Retry-After surfaces JSON error and pauses automatic flushes & today polls.
+            failMode = "rate_limit";
+            const rateLimitedFlush = yield* service.flushQueue({ force: false });
+            expect(rateLimitedFlush.sentCount).toBe(0);
+            expect(rateLimitedFlush.remainingQueueCount).toBe(2);
+            expect(rateLimitedFlush.lastError).toContain("HTTP 429");
+            expect(rateLimitedFlush.lastError).toContain("Too many heartbeats");
+            expect(bulkPostCalls).toBe(postsBeforeBatch + 1);
+
+            const todayCallsBeforeBackoff = todayCalls;
+            yield* service.refreshToday({ force: false });
+            expect(todayCalls).toBe(todayCallsBeforeBackoff);
+
+            failMode = "ok";
+            const batchRecovered = yield* service.flushQueue();
+            expect(batchRecovered.sentCount).toBe(2);
+            expect(batchRecovered.remainingQueueCount).toBe(0);
+            expect(batchRecovered.lastError).toBeNull();
+            expect(bulkPostCalls).toBe(postsBeforeBatch + 2);
+
             const snapshotAfter = yield* service.getSnapshot();
-            expect(snapshotAfter.status.sentCountSession).toBe(2);
-            expect(snapshotAfter.status.recentHeartbeats.length).toBeGreaterThanOrEqual(2);
+            expect(snapshotAfter.status.sentCountSession).toBe(4);
+            expect(snapshotAfter.status.recentHeartbeats.length).toBeGreaterThanOrEqual(4);
             expect(snapshotAfter.status.recentHeartbeats[0]?.project).toBe("bidchex-frontend");
 
             // Dual credentials: API key sends heartbeats (Basic) while Personal OAuth token reads today's hours (Bearer).
@@ -432,7 +493,9 @@ describe("WakaTimeActivityWorker", () => {
             readonly project?: string;
             readonly entity: string;
             readonly source?: string;
+            readonly flush?: boolean;
           }> = [];
+          const flushCalls: Array<boolean | undefined> = [];
           let activeProjects: ReadonlyArray<string> = [];
 
           const stubWakaTime = WakaTimeService.WakaTimeService.of({
@@ -480,12 +543,13 @@ describe("WakaTimeActivityWorker", () => {
               }),
             updateConfig: () => Effect.die("unused"),
             testConnection: () => Effect.die("unused"),
-            recordHeartbeat: (input) =>
+            recordHeartbeat: (input, options) =>
               Effect.sync(() => {
                 recorded.push({
                   ...(input.project === undefined ? {} : { project: input.project }),
                   entity: input.entity,
                   ...(input.source === undefined ? {} : { source: input.source }),
+                  ...(options?.flush === undefined ? {} : { flush: options.flush }),
                 });
                 return {
                   enabled: true,
@@ -504,8 +568,11 @@ describe("WakaTimeActivityWorker", () => {
                   recentHeartbeats: [],
                 };
               }),
-            flushQueue: () =>
-              Effect.succeed({ sentCount: 0, remainingQueueCount: 0, lastError: null }),
+            flushQueue: (options) =>
+              Effect.sync(() => {
+                flushCalls.push(options?.force);
+                return { sentCount: 0, remainingQueueCount: 0, lastError: null };
+              }),
             refreshToday: () =>
               Effect.succeed({
                 enabled: true,
@@ -645,6 +712,8 @@ describe("WakaTimeActivityWorker", () => {
           expect(recorded).toHaveLength(1);
           expect(recorded[0]?.project).toBe("bidchex-repos");
           expect(recorded[0]?.source).toBe("active_chat");
+          expect(recorded[0]?.flush).toBe(false);
+          expect(flushCalls).toEqual([false]);
           expect(activeProjects).toEqual(["bidchex-repos"]);
 
           // 2. Agent edits a file inside child repo bidchex-backend -> resolves to "bidchex-backend"
@@ -670,12 +739,16 @@ describe("WakaTimeActivityWorker", () => {
           expect(recorded).toHaveLength(2);
           expect(recorded[1]?.project).toBe("bidchex-backend");
           expect(recorded[1]?.source).toBe("file");
+          expect(recorded[1]?.flush).toBe(false);
+          expect(flushCalls).toEqual([false]);
 
-          // 3. Next periodic tick remembers last active sub-repo ("bidchex-backend") on that open chat!
+          // 3. Next periodic tick remembers last active sub-repo ("bidchex-backend") on that open chat and flushes once!
           yield* worker.runPeriodicTick();
           expect(recorded).toHaveLength(3);
           expect(recorded[2]?.project).toBe("bidchex-backend");
           expect(recorded[2]?.source).toBe("active_chat");
+          expect(recorded[2]?.flush).toBe(false);
+          expect(flushCalls).toEqual([false, false]);
           expect(activeProjects).toEqual(["bidchex-backend"]);
         }).pipe(Effect.provide(NodeServices.layer)),
       ),

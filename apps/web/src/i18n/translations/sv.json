@@ -25916,7 +25916,7 @@
   "da094561bb8a449a": "Click Test heartbeat above or start chatting to see live repository heartbeats appear here.",
   "36de750598c81b08": "Custom Wakapi endpoint, heartbeat cadence, and Harpia Vault secret reference.",
   "530e70feb3d84401": "Heartbeat interval (seconds)",
-  "6a286f944305dc38": "Minimum gap (15 to 300 seconds, default 30s) between non-write heartbeats on the same entity.",
+  "b95125585dd96661": "Minimum gap (15 to 300 seconds, default 120s) between non-write heartbeats on the same entity.",
   "43f1e517b0d8f644": "API base URL",
   "aa35bc3c421ea0d1": "Default WakaTime API or a self-hosted Wakapi endpoint (http:// or https://).",
   "5b97837abc035660": "https://api.wakatime.com/api/v1",
