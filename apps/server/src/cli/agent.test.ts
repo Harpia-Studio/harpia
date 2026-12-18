@@ -4,7 +4,12 @@ import { vi } from "vite-plus/test";
 
 import { runCliCommand } from "../binMain.ts";
 import { AcpMcpBridgeError, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
-import { resolveAgentAuth, runAgentCli, type ResolvedAgentAuth } from "./agent.ts";
+import {
+  resolveAgentAuth,
+  resolvePassthroughSpawnSpec,
+  runAgentCli,
+  type ResolvedAgentAuth,
+} from "./agent.ts";
 
 interface RecordedCall {
   readonly tool: string;
@@ -785,6 +790,401 @@ describe("harpia-agent CLI", () => {
         taskId: "task-fast-1",
         status: "completed",
       });
+    });
+  });
+
+  describe("vault-shim routing and deterministic guards", () => {
+    it("transparently proxies single-profile vault CLIs with raw stdout/stderr, exact exitCode, and --help passthrough", async () => {
+      const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+      let stdoutText = "";
+      let stderrText = "";
+
+      const exitCode = await runAgentCli(
+        ["vault-shim", "--binary", "aws", "--shim-dir", "/tmp/shims", "--", "sts", "--help"],
+        {
+          env: {
+            PATH: "/tmp/shims:/usr/bin",
+            HARPIA_AGENT_ENDPOINT: "http://127.0.0.1:3773/mcp",
+            HARPIA_AGENT_TOKEN: "tok",
+          },
+          cwd: "/workspace/app",
+          stdout: { write: (chunk) => (stdoutText += chunk) },
+          stderr: { write: (chunk) => (stderrText += chunk) },
+          withSession: (_auth, use) =>
+            use({
+              call: (tool, args) => {
+                calls.push({ tool, args });
+                if (tool === "harpia_vault_status") {
+                  return Effect.succeed({
+                    structuredContent: {
+                      cliProfiles: [{ name: "bidchex-aws", binary: "aws", provider: "aws" }],
+                    },
+                  });
+                }
+                return Effect.succeed({
+                  structuredContent: {
+                    exitCode: 0,
+                    stdout: '{"Account":"123456789012"}\n',
+                    stderr: "notice\n",
+                    timedOut: false,
+                    redactedCount: 0,
+                  },
+                });
+              },
+            }),
+        },
+      );
+
+      expect(exitCode).toBe(0);
+      expect(stdoutText).toBe('{"Account":"123456789012"}\n');
+      expect(stderrText).toBe("notice\n");
+      expect(calls).toEqual([
+        { tool: "harpia_vault_status", args: {} },
+        {
+          tool: "harpia_vault_run_cli",
+          args: { profileName: "bidchex-aws", args: ["sts", "--help"], cwd: "/workspace/app" },
+        },
+      ]);
+    });
+
+    it("blocks deterministically with exit 2 when multiple vault profiles match the binary, unless HARPIA_VAULT_PROFILE selects one", async () => {
+      let stderrText = "";
+      const multiStatus = {
+        structuredContent: {
+          cliProfiles: [
+            { name: "aws-prod", binary: "aws", provider: "aws" },
+            { name: "aws-staging", binary: "aws", provider: "aws" },
+          ],
+        },
+      };
+
+      const ambiguousCode = await runAgentCli(
+        ["vault-shim", "--binary", "aws", "--shim-dir", "/tmp/shims", "--", "s3", "ls"],
+        {
+          env: {
+            PATH: "/tmp/shims:/usr/bin",
+            HARPIA_AGENT_ENDPOINT: "http://127.0.0.1:3773/mcp",
+            HARPIA_AGENT_TOKEN: "tok",
+          },
+          stdout: { write: () => {} },
+          stderr: { write: (chunk) => (stderrText += chunk) },
+          withSession: (_auth, use) =>
+            use({
+              call: () => Effect.succeed(multiStatus),
+            }),
+        },
+      );
+
+      expect(ambiguousCode).toBe(2);
+      expect(stderrText).toContain("multiple profiles match 'aws'");
+      expect(stderrText).toContain("aws-prod, aws-staging");
+      expect(stderrText).toContain("harpia_vault_run_cli");
+
+      const selectedCalls: Array<Record<string, unknown>> = [];
+      const selectedCode = await runAgentCli(
+        ["vault-shim", "--binary", "aws", "--shim-dir", "/tmp/shims", "--", "s3", "ls"],
+        {
+          env: {
+            PATH: "/tmp/shims:/usr/bin",
+            HARPIA_AGENT_ENDPOINT: "http://127.0.0.1:3773/mcp",
+            HARPIA_AGENT_TOKEN: "tok",
+            HARPIA_VAULT_PROFILE: "aws-staging",
+          },
+          cwd: "/workspace/app",
+          stdout: { write: () => {} },
+          stderr: { write: () => {} },
+          withSession: (_auth, use) =>
+            use({
+              call: (tool, args) => {
+                if (tool === "harpia_vault_status") return Effect.succeed(multiStatus);
+                selectedCalls.push(args);
+                return Effect.succeed({
+                  structuredContent: { exitCode: 0, stdout: "", stderr: "", timedOut: false },
+                });
+              },
+            }),
+        },
+      );
+      expect(selectedCode).toBe(0);
+      expect(selectedCalls).toEqual([
+        { profileName: "aws-staging", args: ["s3", "ls"], cwd: "/workspace/app" },
+      ]);
+    });
+
+    it("passes through with shimDir stripped from PATH when no profile matches or outside an agent session", async () => {
+      const passthroughCalls: Array<{
+        binary: string;
+        args: ReadonlyArray<string>;
+        path: string | undefined;
+      }> = [];
+
+      const zeroProfileCode = await runAgentCli(
+        ["vault-shim", "--binary", "gh", "--shim-dir", "/tmp/shims", "--", "pr", "list"],
+        {
+          env: {
+            PATH: "/tmp/shims:/usr/local/bin:/usr/bin",
+            HARPIA_AGENT_ENDPOINT: "http://127.0.0.1:3773/mcp",
+            HARPIA_AGENT_TOKEN: "tok",
+          },
+          stdout: { write: () => {} },
+          stderr: { write: () => {} },
+          withSession: (_auth, use) =>
+            use({
+              call: () => Effect.succeed({ structuredContent: { cliProfiles: [] } }),
+            }),
+          passthrough: async (input) => {
+            passthroughCalls.push({ binary: input.binary, args: input.args, path: input.env.PATH });
+            return 0;
+          },
+        },
+      );
+
+      expect(zeroProfileCode).toBe(0);
+      expect(passthroughCalls).toEqual([
+        { binary: "gh", args: ["pr", "list"], path: "/usr/local/bin:/usr/bin" },
+      ]);
+    });
+
+    it("fails closed without passthrough when harpia_vault_run_cli rejects with approval_required", async () => {
+      let passthroughCalled = false;
+      let stderrText = "";
+
+      const exitCode = await runAgentCli(
+        [
+          "vault-shim",
+          "--binary",
+          "aws",
+          "--shim-dir",
+          "/tmp/shims",
+          "--",
+          "sts",
+          "get-caller-identity",
+        ],
+        {
+          env: {
+            PATH: "/tmp/shims:/usr/bin",
+            HARPIA_AGENT_ENDPOINT: "http://127.0.0.1:3773/mcp",
+            HARPIA_AGENT_TOKEN: "tok",
+          },
+          stdout: { write: () => {} },
+          stderr: { write: (chunk) => (stderrText += chunk) },
+          withSession: (_auth, use) =>
+            use({
+              call: (tool) => {
+                if (tool === "harpia_vault_status") {
+                  return Effect.succeed({
+                    structuredContent: {
+                      cliProfiles: [{ name: "aws-prod", binary: "aws", provider: "aws" }],
+                    },
+                  });
+                }
+                return Effect.succeed({
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: JSON.stringify({
+                        _tag: "VaultOperationError",
+                        code: "approval_required",
+                        detail: "harpia_vault_run_cli requires Full access mode on this thread.",
+                      }),
+                    },
+                  ],
+                });
+              },
+            }),
+          passthrough: async () => {
+            passthroughCalled = true;
+            return 0;
+          },
+        },
+      );
+
+      expect(exitCode).toBe(1);
+      expect(passthroughCalled).toBe(false);
+      expect(stderrText).toContain("harpia_vault_run_cli requires Full access mode");
+    });
+
+    it("normalizes mixed .cmd/.bat/.exe and bare binary names for both single-profile routing and multi-profile ambiguity blocking", async () => {
+      const routedCalls: Array<Record<string, unknown>> = [];
+      const singleCode = await runAgentCli(
+        ["vault-shim", "--binary", "az.cmd", "--shim-dir", "/tmp/shims", "--", "account", "show"],
+        {
+          env: {
+            PATH: "/tmp/shims:/usr/bin",
+            HARPIA_AGENT_ENDPOINT: "http://127.0.0.1:3773/mcp",
+            HARPIA_AGENT_TOKEN: "tok",
+          },
+          cwd: "/workspace/app",
+          stdout: { write: () => {} },
+          stderr: { write: () => {} },
+          withSession: (_auth, use) =>
+            use({
+              call: (tool, args) => {
+                if (tool === "harpia_vault_status") {
+                  return Effect.succeed({
+                    structuredContent: {
+                      cliProfiles: [{ name: "azure-dev", binary: "az", provider: "azure" }],
+                    },
+                  });
+                }
+                routedCalls.push(args);
+                return Effect.succeed({
+                  structuredContent: { exitCode: 0, stdout: "", stderr: "", timedOut: false },
+                });
+              },
+            }),
+        },
+      );
+      expect(singleCode).toBe(0);
+      expect(routedCalls).toEqual([
+        { profileName: "azure-dev", args: ["account", "show"], cwd: "/workspace/app" },
+      ]);
+
+      let stderrText = "";
+      let passthroughCalled = false;
+      const ambiguousCode = await runAgentCli(
+        ["vault-shim", "--binary", "az.cmd", "--shim-dir", "/tmp/shims", "--", "account", "show"],
+        {
+          env: {
+            PATH: "/tmp/shims:/usr/bin",
+            HARPIA_AGENT_ENDPOINT: "http://127.0.0.1:3773/mcp",
+            HARPIA_AGENT_TOKEN: "tok",
+          },
+          stdout: { write: () => {} },
+          stderr: { write: (chunk) => (stderrText += chunk) },
+          withSession: (_auth, use) =>
+            use({
+              call: () =>
+                Effect.succeed({
+                  structuredContent: {
+                    cliProfiles: [
+                      { name: "azure-cmd", binary: "C:\\Tools\\az.CMD", provider: "azure" },
+                      { name: "azure-bat", binary: "az.bat", provider: "azure" },
+                      { name: "azure-bare", binary: "az", provider: "azure" },
+                    ],
+                  },
+                }),
+            }),
+          passthrough: async () => {
+            passthroughCalled = true;
+            return 0;
+          },
+        },
+      );
+      expect(ambiguousCode).toBe(2);
+      expect(passthroughCalled).toBe(false);
+      expect(stderrText).toContain("multiple profiles match 'az.cmd'");
+      expect(stderrText).toContain("azure-cmd, azure-bat, azure-bare");
+    });
+
+    it("resolves Windows passthrough targets via PATH/PATHEXT, falls back to stem, and wraps .cmd/.bat with ComSpec", () => {
+      const files = new Set<string>([
+        "C:\\Program Files\\Azure CLI\\az.cmd",
+        "C:\\Tools\\gcloud.bat",
+        "C:\\Tools\\gh.exe",
+      ]);
+      const isFile = (filePath: string) => files.has(filePath);
+      const env = {
+        Path: "C:\\Program Files\\Azure CLI;C:\\Tools",
+        PATHEXT: ".COM;.EXE;.BAT;.CMD",
+        ComSpec: "C:\\Windows\\System32\\cmd.exe",
+      };
+
+      const bareCmd = resolvePassthroughSpawnSpec({
+        binary: "az",
+        args: ["account", "show", "--query", "a & %PATH%"],
+        env,
+        platform: "win32",
+        isFile,
+      });
+      expect(bareCmd).toEqual({
+        command: "C:\\Windows\\System32\\cmd.exe",
+        args: [
+          "/d",
+          "/s",
+          "/c",
+          `"${[
+            String.raw`C:\Program^ Files\Azure^ CLI\az.cmd`,
+            String.raw`^"account^"`,
+            String.raw`^"show^"`,
+            String.raw`^"--query^"`,
+            String.raw`^"a^ ^&^ ^%PATH^%^"`,
+          ].join(" ")}"`,
+        ],
+        shell: false,
+        windowsVerbatimArguments: true,
+      });
+
+      const batTarget = resolvePassthroughSpawnSpec({
+        binary: "gcloud.bat",
+        args: ["info"],
+        env,
+        platform: "win32",
+        isFile,
+      });
+      expect(batTarget.command).toBe("C:\\Windows\\System32\\cmd.exe");
+      expect(batTarget.shell).toBe(false);
+      expect(batTarget.windowsVerbatimArguments).toBe(true);
+      expect(batTarget.args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
+      expect(batTarget.args[3]).toContain("gcloud.bat");
+
+      // Shim embedded `gh.cmd` from another profile falls back to extensionless stem and resolves `gh.exe` with shell: false.
+      const stemFallbackExe = resolvePassthroughSpawnSpec({
+        binary: "gh.cmd",
+        args: ["pr", "list"],
+        env,
+        platform: "win32",
+        isFile,
+      });
+      expect(stemFallbackExe).toEqual({
+        command: "C:\\Tools\\gh.exe",
+        args: ["pr", "list"],
+        shell: false,
+      });
+    });
+
+    it("strips agent-cli-shims entries and blocks recursive vault-shim passthrough", async () => {
+      const capturedEnvs: Array<NodeJS.ProcessEnv> = [];
+      const firstCode = await runAgentCli(
+        ["vault-shim", "--binary", "gh", "--shim-dir", "/tmp/custom-shims", "--", "pr", "list"],
+        {
+          env: {
+            PATH: "/tmp/custom-shims:/var/lib/harpia/agent-cli-shims/abc123:/usr/bin",
+          },
+          stdout: { write: () => {} },
+          stderr: { write: () => {} },
+          passthrough: async (input) => {
+            capturedEnvs.push(input.env);
+            return 0;
+          },
+        },
+      );
+      expect(firstCode).toBe(0);
+      expect(capturedEnvs).toHaveLength(1);
+      expect(capturedEnvs[0]?.PATH).toBe("/usr/bin");
+      expect(capturedEnvs[0]?.HARPIA_VAULT_SHIM_PASSTHROUGH).toBe("gh");
+
+      let stderrText = "";
+      let passthroughCalled = false;
+      const recursiveCode = await runAgentCli(
+        ["vault-shim", "--binary", "gh.cmd", "--shim-dir", "/tmp/custom-shims", "--", "pr", "list"],
+        {
+          env: {
+            PATH: "/tmp/custom-shims:/usr/bin",
+            HARPIA_VAULT_SHIM_PASSTHROUGH: "gh",
+          },
+          stdout: { write: () => {} },
+          stderr: { write: (chunk) => (stderrText += chunk) },
+          passthrough: async () => {
+            passthroughCalled = true;
+            return 0;
+          },
+        },
+      );
+      expect(recursiveCode).toBe(127);
+      expect(passthroughCalled).toBe(false);
+      expect(stderrText).toContain("blocked recursive passthrough");
     });
   });
 });

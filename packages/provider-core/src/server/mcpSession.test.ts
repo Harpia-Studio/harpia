@@ -8,7 +8,11 @@ import {
   AGENT_CLI_TOKEN_ENV,
   AGENT_SESSION_ENV,
   ensureAgentCliShimDir,
+  stripAgentCliShimDirs,
   stripInheritedAgentCliEnv,
+  stripPathDir,
+  syncVaultCliShims,
+  VAULT_CLI_SHIM_MARKER,
   withAgentCliEnvironment,
   withAgentDeviceEnvironment,
 } from "./mcpSession.ts";
@@ -147,6 +151,144 @@ describe("agent CLI environment and shim", () => {
       expect(NodeFS.readFileSync(NodePath.join(winStandaloneDir, "harpia-agent.cmd"), "utf8")).toBe(
         '@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"C:\\Program Files\\Harpia\\harpia.exe" agent %*\r\n',
       );
+    } finally {
+      NodeFS.rmSync(baseDir, { recursive: true, force: true });
+    }
+  });
+
+  it("syncs marked Vault CLI shims, blocks reserved/unsafe names, prunes stale shims, and strips PATH dirs", () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "harpia-vault-shim-test-"));
+    try {
+      const posixDir = ensureAgentCliShimDir({
+        nodePath: "/opt/node/bin/node",
+        entrypoint: "/opt/harpia/dist/bin.mjs",
+        platform: "linux",
+        baseDir,
+      });
+      const synced = syncVaultCliShims({
+        shimDir: posixDir,
+        binaries: ["aws", "gh", "git", "sh", "node", "harpia-agent", "../evil", "a/b"],
+        platform: "linux",
+      });
+      expect(synced).toEqual(["aws", "gh"]);
+      const awsShim = NodeFS.readFileSync(NodePath.join(posixDir, "aws"), "utf8");
+      expect(awsShim).toContain(VAULT_CLI_SHIM_MARKER);
+      expect(awsShim).toContain("vault-shim --binary 'aws'");
+      expect(NodeFS.statSync(NodePath.join(posixDir, "aws")).mode & 0o111).toBe(0o111);
+      expect(NodeFS.existsSync(NodePath.join(posixDir, "git"))).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(posixDir, "sh"))).toBe(false);
+
+      // Removing "gh" prunes only the stale Vault shim and leaves harpia-agent intact.
+      const pruned = syncVaultCliShims({
+        shimDir: posixDir,
+        binaries: ["aws"],
+        platform: "linux",
+      });
+      expect(pruned).toEqual(["aws"]);
+      expect(NodeFS.existsSync(NodePath.join(posixDir, "gh"))).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(posixDir, "aws"))).toBe(true);
+      expect(NodeFS.existsSync(NodePath.join(posixDir, "harpia-agent"))).toBe(true);
+
+      const winDir = ensureAgentCliShimDir({
+        nodePath: "C:\\Harpia\\harpia.exe",
+        platform: "win32",
+        baseDir,
+      });
+      const winSynced = syncVaultCliShims({
+        shimDir: winDir,
+        binaries: [
+          "aws.exe",
+          "gh.CMD",
+          "az.bat",
+          "cmd.exe",
+          "cmd.bat",
+          "harpia-agent.cmd",
+          ".exe",
+          "powershell",
+        ],
+        platform: "win32",
+      });
+      expect(winSynced).toEqual(["aws.exe", "az.bat", "gh.CMD"]);
+      expect(NodeFS.existsSync(NodePath.join(winDir, "aws.exe.cmd"))).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(winDir, "aws.cmd"))).toBe(true);
+      expect(NodeFS.existsSync(NodePath.join(winDir, "gh.cmd"))).toBe(true);
+      expect(NodeFS.existsSync(NodePath.join(winDir, "az.cmd"))).toBe(true);
+      const winAws = NodeFS.readFileSync(NodePath.join(winDir, "aws.cmd"), "utf8");
+      expect(winAws).toContain("setlocal EnableExtensions DisableDelayedExpansion");
+      expect(winAws).toContain(`REM ${VAULT_CLI_SHIM_MARKER}`);
+      expect(winAws).toContain('set "_HARPIA_SHIM_DIR=%~dp0"');
+      expect(winAws).toContain(
+        'if "%_HARPIA_SHIM_DIR:~-1%"=="\\" set "_HARPIA_SHIM_DIR=%_HARPIA_SHIM_DIR:~0,-1%"',
+      );
+      expect(winAws).toContain(
+        'call "%~dp0harpia-agent.cmd" vault-shim --binary "aws.exe" --shim-dir "%_HARPIA_SHIM_DIR%" -- %*',
+      );
+      expect(winAws).not.toContain('--shim-dir "%~dp0"');
+
+      expect(
+        stripPathDir({ PATH: `${posixDir}:/usr/local/bin:/usr/bin` }, posixDir, "linux"),
+      ).toEqual({ PATH: "/usr/local/bin:/usr/bin" });
+      expect(stripPathDir({ Path: `${winDir};C:\\Windows\\System32` }, winDir, "win32")).toEqual({
+        Path: "C:\\Windows\\System32",
+      });
+      expect(
+        stripPathDir({ PATH: `${winDir};C:\\Windows\\System32;D:\\Tools` }, winDir, "win32"),
+      ).toEqual({
+        PATH: "C:\\Windows\\System32;D:\\Tools",
+      });
+      // Strips every PATH-cased key on Windows, normalizing `/` vs `\\`.
+      expect(
+        stripPathDir(
+          {
+            Path: "C:\\Users\\Me\\shims;C:\\Windows\\System32",
+            PATH: "C:/Users/Me/shims/;D:\\Tools",
+          },
+          "C:\\Users\\Me\\shims",
+          "win32",
+        ),
+      ).toEqual({
+        Path: "C:\\Windows\\System32",
+        PATH: "D:\\Tools",
+      });
+      // Strips symlink-aliased shim directories via realpath comparison.
+      const realShimDir = NodePath.join(baseDir, "real-shims");
+      const linkShimDir = NodePath.join(baseDir, "link-shims");
+      NodeFS.mkdirSync(realShimDir, { recursive: true });
+      NodeFS.symlinkSync(realShimDir, linkShimDir);
+      expect(
+        stripPathDir({ PATH: `${linkShimDir}:/usr/local/bin:/usr/bin` }, realShimDir, "linux"),
+      ).toEqual({ PATH: "/usr/local/bin:/usr/bin" });
+      expect(
+        stripPathDir({ PATH: `${realShimDir}:/usr/local/bin:/usr/bin` }, linkShimDir, "linux"),
+      ).toEqual({ PATH: "/usr/local/bin:/usr/bin" });
+
+      // stripAgentCliShimDirs removes explicit shimDir, symlinked shimDir, and agent-cli-shims dirs across all PATH keys.
+      expect(
+        stripAgentCliShimDirs(
+          {
+            Path: "C:\\Data\\agent-cli-shims\\abc;C:\\Windows\\System32",
+            PATH: "C:/Data/harpia-agent-cli-shims/def;C:\\CustomShim;D:\\Tools",
+          },
+          "C:/CustomShim/",
+          "win32",
+        ),
+      ).toEqual({
+        Path: "C:\\Windows\\System32",
+        PATH: "D:\\Tools",
+      });
+      // Ambient `path`/`Path` alongside POSIX `PATH` does not trigger Windows semicolon splitting when platform is omitted.
+      expect(
+        stripAgentCliShimDirs(
+          {
+            PATH: "/var/lib/harpia/agent-cli-shims/abc:/usr/local/bin:/usr/bin",
+            path: "/ambient/value",
+          },
+          undefined,
+        ),
+      ).toEqual({
+        PATH: "/usr/local/bin:/usr/bin",
+        path: "/ambient/value",
+      });
     } finally {
       NodeFS.rmSync(baseDir, { recursive: true, force: true });
     }

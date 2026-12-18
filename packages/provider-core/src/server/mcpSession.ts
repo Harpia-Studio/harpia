@@ -162,9 +162,179 @@ export function prependPathDir(
   return { ...env, [pathKey]: dir };
 }
 
-const quotePosixShell = (value: string): string => `'${value.replaceAll("'", "'\"'\"'")}'`;
+export const VAULT_CLI_SHIM_MARKER = "HARPIA-VAULT-CLI-SHIM-V1";
 
-export function ensureAgentCliShimDir(input: {
+const SAFE_VAULT_SHIM_BINARY_RE = /^[a-zA-Z0-9._-]+$/;
+
+// Never intercept Harpia's own CLI or core shell/runtime/SCM binaries.
+const RESERVED_VAULT_SHIM_BINARIES: ReadonlySet<string> = new Set([
+  "harpia-agent",
+  "harpia",
+  "t3",
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "fish",
+  "cmd",
+  "cmd.exe",
+  "powershell",
+  "powershell.exe",
+  "pwsh",
+  "pwsh.exe",
+  "node",
+  "npm",
+  "npx",
+  "pnpm",
+  "yarn",
+  "bun",
+  "vp",
+  "vpr",
+  "git",
+  "ssh",
+  "sudo",
+  "env",
+  "python",
+  "python3",
+  "cat",
+  "ls",
+  "rm",
+  "cp",
+  "mv",
+  "mkdir",
+  "sed",
+  "awk",
+  "grep",
+  "rg",
+  "find",
+  "curl",
+  "wget",
+]);
+
+function normalizeVaultShimBinaryName(rawBinary: string): string | null {
+  const trimmed = rawBinary.trim();
+  if (trimmed.length === 0 || trimmed.length > 64) return null;
+  if (trimmed === "." || trimmed === ".." || trimmed.includes("..")) return null;
+  if (!SAFE_VAULT_SHIM_BINARY_RE.test(trimmed)) return null;
+  const lower = trimmed.toLowerCase();
+  const withoutWinExt = lower.replace(/\.(?:exe|cmd|bat)$/, "");
+  if (withoutWinExt.length === 0) return null;
+  if (RESERVED_VAULT_SHIM_BINARIES.has(lower) || RESERVED_VAULT_SHIM_BINARIES.has(withoutWinExt)) {
+    return null;
+  }
+  return trimmed;
+}
+
+function isWindowsPathEnv(env: NodeJS.ProcessEnv, platform?: NodeJS.Platform): boolean {
+  return (
+    platform === "win32" ||
+    (platform === undefined &&
+      (NodePath.sep === "\\" ||
+        (env.PATH === undefined &&
+          Object.keys(env).some((key) => /^path$/i.test(key) && env[key] !== undefined))))
+  );
+}
+
+function listPathEnvKeys(env: NodeJS.ProcessEnv, isWindows: boolean): ReadonlyArray<string> {
+  return Object.keys(env).filter((key) => (isWindows ? /^path$/i.test(key) : key === "PATH"));
+}
+
+function normalizePathEntryForComparison(value: string, isWindows: boolean): string {
+  let trimmed = value.trim();
+  if (isWindows && trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  if (isWindows) {
+    trimmed = trimmed.replaceAll("/", "\\");
+  }
+  const stripped = trimmed.replace(/[/\\]+$/, "");
+  const normalized = stripped.length > 0 ? stripped : trimmed;
+  return isWindows ? normalized.toLowerCase() : normalized;
+}
+
+function resolveRealPathForComparison(value: string, isWindows: boolean): string | null {
+  let candidate = value.trim();
+  if (isWindows && candidate.length >= 2 && candidate.startsWith('"') && candidate.endsWith('"')) {
+    candidate = candidate.slice(1, -1).trim();
+  }
+  if (candidate.length === 0) return null;
+  try {
+    return normalizePathEntryForComparison(NodeFS.realpathSync(candidate), isWindows);
+  } catch {
+    return null;
+  }
+}
+
+export function stripPathDir(
+  env: NodeJS.ProcessEnv,
+  dir: string,
+  platform?: NodeJS.Platform,
+): NodeJS.ProcessEnv {
+  const isWindows = isWindowsPathEnv(env, platform);
+  const pathKeys = listPathEnvKeys(env, isWindows);
+  if (pathKeys.length === 0) return env;
+  const targetNormalized = normalizePathEntryForComparison(dir, isWindows);
+  if (targetNormalized.length === 0) return env;
+  const targetReal = resolveRealPathForComparison(dir, isWindows);
+  const separator = isWindows ? ";" : ":";
+  let next: NodeJS.ProcessEnv | null = null;
+  for (const pathKey of pathKeys) {
+    const current = env[pathKey];
+    if (typeof current !== "string" || current.length === 0) continue;
+    const filtered = current.split(separator).filter((entry) => {
+      if (normalizePathEntryForComparison(entry, isWindows) === targetNormalized) {
+        return false;
+      }
+      if (targetReal !== null) {
+        const entryReal = resolveRealPathForComparison(entry, isWindows);
+        if (entryReal !== null && entryReal === targetReal) {
+          return false;
+        }
+      }
+      return true;
+    });
+    const updated = filtered.join(separator);
+    if (updated !== current) {
+      next ??= { ...env };
+      next[pathKey] = updated;
+    }
+  }
+  return next ?? env;
+}
+
+export function stripAgentCliShimDirs(
+  env: NodeJS.ProcessEnv,
+  shimDir?: string | undefined,
+  platform?: NodeJS.Platform,
+): NodeJS.ProcessEnv {
+  const isWindows = isWindowsPathEnv(env, platform);
+  const next = shimDir ? stripPathDir(env, shimDir, platform) : env;
+  const pathKeys = listPathEnvKeys(next, isWindows);
+  if (pathKeys.length === 0) return next;
+  const separator = isWindows ? ";" : ":";
+  const containsShimSegment = (normalized: string) =>
+    normalized.toLowerCase().includes("agent-cli-shims");
+  let mutated: NodeJS.ProcessEnv | null = null;
+  for (const pathKey of pathKeys) {
+    const current = next[pathKey];
+    if (typeof current !== "string" || current.length === 0) continue;
+    const filtered = current.split(separator).filter((entry) => {
+      const normalized = normalizePathEntryForComparison(entry, isWindows);
+      if (containsShimSegment(normalized)) return false;
+      const real = resolveRealPathForComparison(entry, isWindows);
+      if (real !== null && containsShimSegment(real)) return false;
+      return true;
+    });
+    const updated = filtered.join(separator);
+    if (updated !== current) {
+      mutated ??= { ...next };
+      mutated[pathKey] = updated;
+    }
+  }
+  return mutated ?? next;
+}
+
+function resolveAgentCliShimDir(input: {
   readonly nodePath: string;
   readonly entrypoint?: string | undefined;
   readonly platform?: NodeJS.Platform | undefined;
@@ -176,7 +346,19 @@ export function ensureAgentCliShimDir(input: {
     .update(`${platform}\0${input.nodePath}\0${input.entrypoint ?? ""}`)
     .digest("hex")
     .slice(0, 16);
-  const shimDir = NodePath.join(baseDir, digest);
+  return NodePath.join(baseDir, digest);
+}
+
+const quotePosixShell = (value: string): string => `'${value.replaceAll("'", "'\"'\"'")}'`;
+
+export function ensureAgentCliShimDir(input: {
+  readonly nodePath: string;
+  readonly entrypoint?: string | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
+  readonly baseDir?: string | undefined;
+}): string {
+  const platform = input.platform ?? (NodePath.sep === "\\" ? "win32" : "linux");
+  const shimDir = resolveAgentCliShimDir(input);
   NodeFS.mkdirSync(shimDir, { recursive: true });
 
   if (platform === "win32") {
@@ -203,6 +385,82 @@ export function ensureAgentCliShimDir(input: {
   }
   NodeFS.chmodSync(scriptPath, 0o755);
   return shimDir;
+}
+
+export function syncVaultCliShims(input: {
+  readonly shimDir: string;
+  readonly binaries: ReadonlyArray<string>;
+  readonly platform?: NodeJS.Platform | undefined;
+}): ReadonlyArray<string> {
+  const platform = input.platform ?? (NodePath.sep === "\\" ? "win32" : "linux");
+  NodeFS.mkdirSync(input.shimDir, { recursive: true });
+
+  const desiredFilenames = new Map<
+    string,
+    { readonly filename: string; readonly binary: string }
+  >();
+  for (const rawBinary of input.binaries) {
+    const binary = normalizeVaultShimBinaryName(rawBinary);
+    if (binary === null) continue;
+    const stem = platform === "win32" ? binary.replace(/\.(?:exe|cmd|bat)$/i, "") : binary;
+    const filename = platform === "win32" ? `${stem}.cmd` : binary;
+    const key = platform === "win32" ? filename.toLowerCase() : filename;
+    if (!desiredFilenames.has(key)) {
+      desiredFilenames.set(key, { filename, binary });
+    }
+  }
+
+  for (const { filename, binary } of desiredFilenames.values()) {
+    if (platform === "win32") {
+      const script = [
+        "@echo off",
+        "setlocal EnableExtensions DisableDelayedExpansion",
+        `REM ${VAULT_CLI_SHIM_MARKER}`,
+        'set "_HARPIA_SHIM_DIR=%~dp0"',
+        'if "%_HARPIA_SHIM_DIR:~-1%"=="\\" set "_HARPIA_SHIM_DIR=%_HARPIA_SHIM_DIR:~0,-1%"',
+        `call "%~dp0harpia-agent.cmd" vault-shim --binary "${binary}" --shim-dir "%_HARPIA_SHIM_DIR%" -- %*`,
+        "exit /b %ERRORLEVEL%",
+        "",
+      ].join("\r\n");
+      const scriptPath = NodePath.join(input.shimDir, filename);
+      if (!NodeFS.existsSync(scriptPath) || NodeFS.readFileSync(scriptPath, "utf8") !== script) {
+        NodeFS.writeFileSync(scriptPath, script, "utf8");
+      }
+    } else {
+      const script = [
+        "#!/bin/sh",
+        `# ${VAULT_CLI_SHIM_MARKER}`,
+        '_harpia_shim_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"',
+        `exec "$_harpia_shim_dir/harpia-agent" vault-shim --binary ${quotePosixShell(binary)} --shim-dir "$_harpia_shim_dir" -- "$@"`,
+        "",
+      ].join("\n");
+      const scriptPath = NodePath.join(input.shimDir, filename);
+      if (!NodeFS.existsSync(scriptPath) || NodeFS.readFileSync(scriptPath, "utf8") !== script) {
+        NodeFS.writeFileSync(scriptPath, script, { encoding: "utf8", mode: 0o755 });
+      }
+      NodeFS.chmodSync(scriptPath, 0o755);
+    }
+  }
+
+  // Remove stale Vault CLI shims without touching harpia-agent or unrelated files.
+  for (const entry of NodeFS.readdirSync(input.shimDir)) {
+    const key = platform === "win32" ? entry.toLowerCase() : entry;
+    if (desiredFilenames.has(key)) continue;
+    const fullPath = NodePath.join(input.shimDir, entry);
+    try {
+      if (!NodeFS.statSync(fullPath).isFile()) continue;
+      const content = NodeFS.readFileSync(fullPath, "utf8");
+      if (content.includes(VAULT_CLI_SHIM_MARKER)) {
+        NodeFS.rmSync(fullPath, { force: true });
+      }
+    } catch {
+      // Best-effort cleanup of stale shims.
+    }
+  }
+
+  return Array.from(desiredFilenames.values(), (entry) => entry.binary).toSorted((a, b) =>
+    a.localeCompare(b),
+  );
 }
 
 export function withAgentCliEnvironment(

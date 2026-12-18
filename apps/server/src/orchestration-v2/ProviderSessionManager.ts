@@ -82,7 +82,9 @@ import {
   expandEnvironmentReferences,
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as VaultService from "../vault/VaultService.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -952,6 +954,8 @@ export const layerWithOptions = (
             };
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
       const pathService = yield* Effect.serviceOption(Path.Path);
+      const serverConfigOption = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+      const vaultServiceOption = yield* Effect.serviceOption(VaultService.VaultService);
       const getAgentCliShimDir = yield* Effect.cached(
         Effect.gen(function* () {
           const executablePath = yield* HostProcess.ExecutablePath;
@@ -965,13 +969,22 @@ export const layerWithOptions = (
               : Option.isSome(pathService)
                 ? pathService.value.resolve(rawEntry)
                 : rawEntry;
-          return yield* Effect.sync(() =>
+          const baseDir =
+            Option.isSome(serverConfigOption) && Option.isSome(pathService)
+              ? pathService.value.join(serverConfigOption.value.stateDir, "agent-cli-shims")
+              : undefined;
+          const shimDir = yield* Effect.sync(() =>
             ensureAgentCliShimDir({
               nodePath: executablePath,
               entrypoint,
               platform,
+              ...(baseDir === undefined ? {} : { baseDir }),
             }),
           );
+          if (Option.isSome(vaultServiceOption)) {
+            yield* vaultServiceOption.value.syncCliShims(shimDir);
+          }
+          return shimDir;
         }).pipe(Effect.orElseSucceed(() => undefined)),
       );
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */

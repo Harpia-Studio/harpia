@@ -175,6 +175,8 @@ export const AGENT_CLI_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
   "create_threads",
   "tool_search",
   "tool_call",
+  "harpia_vault_status",
+  "harpia_vault_run_cli",
 ]);
 
 export const isAgentCliAllowedTool = (toolName: string): boolean =>
