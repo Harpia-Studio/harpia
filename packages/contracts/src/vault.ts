@@ -542,6 +542,33 @@ export const VaultStartCliSsoLoginInput = Schema.Struct({
 });
 export type VaultStartCliSsoLoginInput = typeof VaultStartCliSsoLoginInput.Type;
 
+export const VaultLocalCliAuthStatus = Schema.Literals(["logged_in", "configured", "expired"]);
+export type VaultLocalCliAuthStatus = typeof VaultLocalCliAuthStatus.Type;
+
+export const VaultDiscoveredLocalCli = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  provider: VaultCliProvider,
+  binary: TrimmedNonEmptyString,
+  suggestedName: VaultProfileSlug,
+  displayLabel: TrimmedNonEmptyString,
+  accountLabel: Schema.optionalKey(Schema.String),
+  authStatus: VaultLocalCliAuthStatus,
+  alreadyImported: Schema.Boolean,
+  extraArgs: Schema.Array(Schema.String),
+  sso: Schema.optionalKey(VaultCliSsoConfig),
+  description: Schema.optionalKey(Schema.String),
+});
+export type VaultDiscoveredLocalCli = typeof VaultDiscoveredLocalCli.Type;
+
+export const VaultDiscoverLocalClisInput = Schema.Struct({});
+export type VaultDiscoverLocalClisInput = typeof VaultDiscoverLocalClisInput.Type;
+
+export const VaultDiscoverLocalClisResult = Schema.Struct({
+  clis: Schema.Array(VaultDiscoveredLocalCli),
+  scannedAt: Schema.String,
+});
+export type VaultDiscoverLocalClisResult = typeof VaultDiscoverLocalClisResult.Type;
+
 export const VaultRunCliInput = Schema.Struct({
   profileName: VaultProfileSlug,
   args: Schema.Array(Schema.String),

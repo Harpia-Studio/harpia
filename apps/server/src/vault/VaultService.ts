@@ -18,6 +18,7 @@ import {
   type VaultDeletePasskeyInput,
   type VaultDeleteSecretInput,
   type VaultDeleteWebCredentialInput,
+  type VaultDiscoverLocalClisResult,
   type VaultExecuteHttpInput,
   type VaultExecuteHttpResult,
   type VaultExecuteSudoInput,
@@ -78,6 +79,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { KeyringService } from "../security/KeyringService.ts";
 import { SealedAuditService } from "../security/SealedAuditService.ts";
+import { discoverLocalClis as discoverLocalClisFromHost } from "./VaultLocalCliDiscovery.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { parseDotEnv } from "./dotenvParser.ts";
 import {
@@ -653,6 +655,10 @@ export class VaultService extends Context.Service<
       input: VaultDeleteCliProfileInput,
       actor?: VaultActorContext,
     ) => Effect.Effect<{ readonly deleted: boolean }, VaultOperationError>;
+    readonly discoverLocalClis: () => Effect.Effect<
+      VaultDiscoverLocalClisResult,
+      VaultOperationError
+    >;
     readonly upsertWebCredential: (
       input: VaultUpsertWebCredentialInput,
       actor?: VaultActorContext,
@@ -3375,6 +3381,21 @@ const make = Effect.gen(function* () {
     return scrubText(text, targets);
   });
 
+  const discoverLocalClis: VaultService["Service"]["discoverLocalClis"] = Effect.fn(
+    "VaultService.discoverLocalClis",
+  )(function* () {
+    const existingProfiles = yield* lock.withPermit(
+      Effect.gen(function* () {
+        const state = yield* readStateUnlocked();
+        return state.cliProfiles.map((record) => toCliProfileMetadata(record));
+      }),
+    );
+    return yield* discoverLocalClisFromHost({ existingProfiles }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+  });
+
   return VaultService.of({
     keyBackend,
     getSnapshot,
@@ -3388,6 +3409,7 @@ const make = Effect.gen(function* () {
     executeHttp,
     upsertCliProfile,
     deleteCliProfile,
+    discoverLocalClis,
     upsertWebCredential,
     deleteWebCredential,
     revokePasskey,

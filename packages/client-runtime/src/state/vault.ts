@@ -168,6 +168,10 @@ export function createVaultEnvironmentAtoms<R, E>(
       label: "environment-command:vault:start-cli-sso-login",
       tag: WS_METHODS.vaultStartCliSsoLogin,
     }),
+    discoverLocalClis: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:vault:discover-local-clis",
+      tag: WS_METHODS.vaultDiscoverLocalClis,
+    }),
     getSealedAudit: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:security:get-audit-log",
       tag: WS_METHODS.securityGetAuditLog,

@@ -11,6 +11,7 @@ import {
   type VaultCliProfileMetadata,
   type VaultPasskeyMetadata,
   type VaultPasskeyRegistrationSession,
+  VaultProfileSlug,
   type VaultSsoChallenge,
   type VaultWebCredentialMetadata,
 } from "@harpia/contracts";
@@ -143,6 +144,101 @@ function EnvironmentVaultSsoSection(props: { readonly target: SettingsTarget }) 
   const canDeletePasskey = useAtomValue(
     vaultEnvironment.deletePasskey.permissionAtom(environmentId),
   );
+  const canDiscoverLocal = useAtomValue(
+    vaultEnvironment.discoverLocalClis.permissionAtom(environmentId),
+  );
+  const canUpsertProfile = useAtomValue(
+    vaultEnvironment.upsertCliProfile.permissionAtom(environmentId),
+  );
+  const canImportLocal = canDiscoverLocal && canUpsertProfile;
+  const [importingLocal, setImportingLocal] = useState(false);
+
+  const handleImportLocalClis = async () => {
+    if (!canImportLocal || importingLocal) return;
+    setImportingLocal(true);
+    const scanResult = await runAtomCommand(
+      appAtomRegistry,
+      vaultEnvironment.discoverLocalClis,
+      { environmentId, input: {} },
+      { reportFailure: false },
+    );
+    if (scanResult._tag !== "Success") {
+      setImportingLocal(false);
+      if (!isAtomCommandInterrupted(scanResult)) {
+        await alert(
+          mNow(msg("Could not scan local CLIs")),
+          errorDisplayMessage(squashAtomCommandFailure(scanResult), mNow) ??
+            mNow(msg("Unable to discover local CLIs.")),
+        );
+      }
+      return;
+    }
+
+    const candidates = scanResult.value.clis.filter((cli) => !cli.alreadyImported);
+    if (candidates.length === 0) {
+      setImportingLocal(false);
+      await alert(
+        mNow(msg("Import local CLIs")),
+        scanResult.value.clis.length > 0
+          ? mNow(msg("All detected local CLIs on this host are already imported."))
+          : mNow(msg("No local CLI configurations were found on this host.")),
+      );
+      return;
+    }
+
+    const names = candidates.map((cli) => cli.displayLabel).join(", ");
+    const confirmed = await confirmAlert({
+      title: mNow(msg("Import local CLIs")),
+      message: `${mNow(msg("Import detected CLIs from this host:"))} ${names}`,
+      confirmTitle: mNow(msg("Import")),
+    });
+    if (!confirmed) {
+      setImportingLocal(false);
+      return;
+    }
+
+    let importedCount = 0;
+    let failedCount = 0;
+    let firstError: string | null = null;
+    for (const cli of candidates) {
+      const saveResult = await runAtomCommand(
+        appAtomRegistry,
+        vaultEnvironment.upsertCliProfile,
+        {
+          environmentId,
+          input: {
+            name: VaultProfileSlug.make(cli.suggestedName),
+            provider: cli.provider,
+            binary: cli.binary,
+            envMapping: {},
+            allowedSubcommands: [],
+            extraArgs: [...cli.extraArgs],
+            ...(cli.sso !== undefined ? { sso: cli.sso } : {}),
+            scope: "global",
+            scopeKey: null,
+            approvalMode: "auto",
+            ...(cli.description ? { description: cli.description } : {}),
+          },
+        },
+        { reportFailure: false },
+      );
+      if (saveResult._tag === "Success") {
+        importedCount += 1;
+      } else if (!isAtomCommandInterrupted(saveResult)) {
+        failedCount += 1;
+        if (firstError === null) {
+          firstError = errorDisplayMessage(squashAtomCommandFailure(saveResult), mNow);
+        }
+      }
+    }
+    setImportingLocal(false);
+    if (importedCount === 0 && failedCount === 0) return;
+    const summary =
+      failedCount > 0
+        ? `${importedCount} ${mNow(msg("CLI profile(s) imported"))}, ${failedCount} ${mNow(msg("failed"))}${firstError ? `: ${firstError}` : "."}`
+        : `${importedCount} ${mNow(msg("CLI profile(s) imported."))}`;
+    await alert(mNow(msg("Import local CLIs")), summary);
+  };
 
   if (snapshotResult._tag === "Failure") {
     return (
@@ -182,17 +278,41 @@ function EnvironmentVaultSsoSection(props: { readonly target: SettingsTarget }) 
           lines={[
             m(
               msg(
-                "Add a CLI Vault profile in web or desktop Settings to manage SSO credentials and passkeys here.",
+                "Import CLIs already configured on this host (AWS SSO, GitHub, Google Cloud, and more) or add a profile in web or desktop Settings.",
               ),
             ),
           ]}
         />
+        {canImportLocal ? (
+          <View layout={{ padding: 12 }}>
+            <Button
+              label={
+                importingLocal ? m(msg("Scanning local CLIs...")) : m(msg("Import local CLIs"))
+              }
+              disabled={importingLocal}
+              onPress={() => void handleImportLocalClis()}
+            />
+          </View>
+        ) : null}
       </GroupedSection>
     );
   }
 
   return (
     <View layout={{ gap: 20 }}>
+      {canImportLocal ? (
+        <GroupedSection title={label}>
+          <View layout={{ padding: 12 }}>
+            <Button
+              label={
+                importingLocal ? m(msg("Scanning local CLIs...")) : m(msg("Import local CLIs"))
+              }
+              disabled={importingLocal}
+              onPress={() => void handleImportLocalClis()}
+            />
+          </View>
+        </GroupedSection>
+      ) : null}
       {cliProfiles.map((profile) => {
         const credential = webCredentials.find((entry) => entry.profileId === profile.id) ?? null;
         const profilePasskeys = passkeys.filter((entry) => entry.profileId === profile.id);

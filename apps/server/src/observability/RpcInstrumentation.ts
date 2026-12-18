@@ -372,6 +372,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.vaultSubscribeSsoChallenges]: "vault",
   [WS_METHODS.vaultRespondSsoChallenge]: "vault",
   [WS_METHODS.vaultStartCliSsoLogin]: "vault",
+  [WS_METHODS.vaultDiscoverLocalClis]: "vault",
   [WS_METHODS.securityGetAuditLog]: "security",
   [WS_METHODS.securityVerifyAuditLog]: "security",
   [WS_METHODS.securityExportAuditLog]: "security",
