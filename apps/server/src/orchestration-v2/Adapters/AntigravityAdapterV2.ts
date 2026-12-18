@@ -4,6 +4,7 @@ import {
   ProviderInstanceId,
   type OrchestrationV2ProviderCapabilities,
   type ProviderSetupError,
+  type ServerProviderSkill,
 } from "@harpia/contracts";
 import {
   AGENT_ARTIFACT_OUTPUT_KEY,
@@ -90,6 +91,7 @@ import {
   type AntigravityWorkflowSnapshot,
 } from "../../provider/acp/AntigravityWorkflow.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
+import { resolveAntigravitySkillPrompt } from "../../provider/Drivers/AntigravitySkills.ts";
 import {
   AcpProviderCapabilitiesV2,
   makeAcpAdapterV2,
@@ -152,6 +154,9 @@ export interface AntigravityAdapterV2Options {
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
   readonly profileDirectory?: string;
+  readonly resolveSkills?: (
+    cwd: string | null,
+  ) => Effect.Effect<ReadonlyArray<ServerProviderSkill>>;
 }
 
 /**
@@ -862,6 +867,16 @@ export function makeAntigravityAcpAdapterFlavor(
     // Antigravity freezes its toolbox per turn, so optional T3 tools run through `tool_call`.
     deferMcpTools: "proxy",
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
+    ...(options.resolveSkills === undefined
+      ? {}
+      : {
+          rewriteUserText: (text, turnInput) =>
+            resolveAntigravitySkillPrompt(
+              text,
+              () => options.resolveSkills!(turnInput.runtimePolicy.cwd),
+              turnInput.inlineContextLength ?? 0,
+            ).pipe(Effect.provideService(FileSystem.FileSystem, options.fileSystem)),
+        }),
     makeRuntime,
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
       buildAntigravityPrompt({

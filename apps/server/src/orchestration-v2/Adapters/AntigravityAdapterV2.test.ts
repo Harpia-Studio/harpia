@@ -65,6 +65,7 @@ import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
+import { discoverAntigravitySkills } from "../../provider/Drivers/AntigravitySkills.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as EventSink from "../EventSink.ts";
@@ -370,6 +371,7 @@ interface OpenAgyOptions {
   readonly modelSelection?: ModelSelection;
   readonly initialNativeThreadId?: string;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
+  readonly resolveSkills?: AntigravityAdapterV2Options["resolveSkills"];
   readonly onSessionEvent?: AntigravityAdapterV2Options["onSessionEvent"];
   readonly flavorOverrides?: Partial<AcpAdapterV2Flavor>;
   readonly enableContinuation?: boolean;
@@ -398,6 +400,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     defaultModel: Effect.undefined,
     ...(options.profileDirectory ? { profileDirectory: options.profileDirectory } : {}),
     ...(options.supportsNativeGoals ? { supportsNativeGoals: options.supportsNativeGoals } : {}),
+    ...(options.resolveSkills ? { resolveSkills: options.resolveSkills } : {}),
     ...(options.onSessionEvent ? { onSessionEvent: options.onSessionEvent } : {}),
     ...(options.enableContinuation === false
       ? {}
@@ -3431,6 +3434,107 @@ describe("AntigravityAdapterV2 slash-only skills", () => {
         assert.equal(turn3.terminal.status, "completed");
         const thirdPrompt = promptTextAt(2);
         assert.notInclude(thirdPrompt, '<skill name="deploy"');
+      }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapterV2 skill chip resolution", () => {
+  it.effect(
+    "resolves disable-model-invocation $skill chips from skills.json on initial turn and mid-turn steer",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-skill-chip-" });
+        const workspace = path.join(root, "workspace");
+        const userHome = path.join(root, "home");
+        const profileDirectory = path.join(root, "profile");
+        const sharedSkills = path.join(userHome, ".agents", "skills");
+        const emailSkillDir = path.join(sharedSkills, "email-any");
+        const humanSkillDir = path.join(sharedSkills, "write-like-human");
+        const emailSkillPath = path.join(emailSkillDir, "SKILL.md");
+        const humanSkillPath = path.join(humanSkillDir, "SKILL.md");
+        yield* fileSystem.makeDirectory(workspace, { recursive: true });
+        yield* fileSystem.makeDirectory(emailSkillDir, { recursive: true });
+        yield* fileSystem.makeDirectory(humanSkillDir, { recursive: true });
+        yield* fileSystem.makeDirectory(path.join(userHome, ".gemini", "config"), {
+          recursive: true,
+        });
+        yield* fileSystem.writeFileString(
+          path.join(userHome, ".gemini", "config", "skills.json"),
+          JSON.stringify({ entries: [{ path: sharedSkills }] }),
+        );
+        yield* fileSystem.writeFileString(
+          emailSkillPath,
+          "---\nname: email-any\ndescription: Draft human emails.\ndisable-model-invocation: true\n---\n# Email Any\nAlways follow write-like-human.\n",
+        );
+        yield* fileSystem.writeFileString(
+          humanSkillPath,
+          "---\nname: write-like-human\ndescription: Write natural prose.\ndisable-model-invocation: true\n---\n# Write Like a Human\nNo em dashes.\n",
+        );
+
+        const firstPromptArrived = yield* Deferred.make<void>();
+        const releaseFirstPrompt = yield* Deferred.make<void>();
+        const steerPromptArrived = yield* Deferred.make<void>();
+        let promptIndex = 0;
+
+        const agy = yield* openAgyHarness({
+          cwd: workspace,
+          profileDirectory,
+          resolveSkills: (cwd) =>
+            discoverAntigravitySkills({
+              cwd: cwd ?? workspace,
+              userHome,
+              profileDirectory,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.orElseSucceed(() => []),
+            ),
+          runtime: {
+            onPrompt: (_request, _options, controller) =>
+              Effect.gen(function* () {
+                promptIndex += 1;
+                if (promptIndex === 1) {
+                  yield* Deferred.succeed(firstPromptArrived, undefined);
+                  yield* Deferred.await(releaseFirstPrompt);
+                  return END_TURN;
+                }
+                yield* Deferred.succeed(steerPromptArrived, undefined);
+                yield* controller.emitSessionUpdate(u.msg("Done."));
+                yield* controller.emitSessionUpdate(AGY_USAGE);
+                return END_TURN;
+              }),
+          },
+        });
+
+        const turn = yield* agy.thread.startTurn("me ajuda a $email-any uma resposta par ele");
+        yield* Deferred.await(firstPromptArrived);
+
+        const initialText = agy
+          .controller()
+          .prompts()[0]!
+          .prompt.flatMap((block) => (block.type === "text" ? [block.text] : []))
+          .join("\n");
+        assert.include(initialText, "<harpia_instructions>");
+        assert.include(initialText, "me ajuda a $email-any uma resposta par ele");
+        assert.include(initialText, `<skill name="email-any" path="${emailSkillPath}">`);
+        assert.include(initialText, "# Email Any\nAlways follow write-like-human.");
+
+        yield* turn.steer("agora aplica $write-like-human também");
+        yield* Deferred.await(steerPromptArrived);
+        yield* Deferred.succeed(releaseFirstPrompt, undefined);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+
+        const steerText = agy
+          .controller()
+          .prompts()[1]!
+          .prompt.flatMap((block) => (block.type === "text" ? [block.text] : []))
+          .join("\n");
+        assert.include(steerText, "agora aplica $write-like-human também");
+        assert.include(steerText, `<skill name="write-like-human" path="${humanSkillPath}">`);
+        assert.include(steerText, "# Write Like a Human\nNo em dashes.");
       }).pipe(Effect.provide(layerSession)),
   );
 });

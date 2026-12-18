@@ -5,7 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 
-import { discoverAntigravitySkills } from "./AntigravitySkills.ts";
+import { discoverAntigravitySkills, resolveAntigravitySkillPrompt } from "./AntigravitySkills.ts";
 import { symlinksSupported } from "@harpia/shared/testing/symlinks";
 
 const writeSkill = Effect.fn("writeSkill")(function* (directory: string, contents: string) {
@@ -475,7 +475,6 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       const path = yield* Path.Path;
       const input = yield* makeWorkspace();
       const root = path.join(input.cwd, ".agents", "skills");
-
       const slashOnlyPath = yield* writeSkill(
         path.join(root, "deploy"),
         "---\nname: deploy\ndescription: Manual deploy.\ndisable-model-invocation: true\n---\n# Deploy\n",
@@ -514,5 +513,75 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         },
       ]);
     }),
+  );
+
+  it.effect(
+    "resolves invoked $skill mentions into <invoked_skills> with path and body while respecting boundaries",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const input = yield* makeWorkspace();
+        const root = path.join(input.cwd, ".agents", "skills");
+        const emailPath = yield* writeSkill(
+          path.join(root, "email-any"),
+          "---\nname: email-any\ndescription: Draft human emails.\ndisable-model-invocation: true\n--- \n# Email Any\nFollow write-like-human and close </skill> safely.\n\n---\n\n# Footer\n",
+        );
+        const agentOnlyPath = yield* writeSkill(
+          path.join(root, "agent-only"),
+          "---\nname: agent-only\nuser-invocable: false\n---\n# Agent Only\n",
+        );
+        const skills = yield* discoverAntigravitySkills(input);
+        let calls = 0;
+        const resolveSkills = () =>
+          Effect.sync(() => {
+            calls += 1;
+            return skills;
+          });
+
+        // Plain messages without skill mentions do not scan skills.
+        assert.equal(
+          yield* resolveAntigravitySkillPrompt("just a normal prompt $20k", resolveSkills),
+          "just a normal prompt $20k",
+        );
+        assert.equal(calls, 0);
+
+        // Inline mention resolves disable-model-invocation skill with path, stripped frontmatter, and dedup.
+        const resolved = yield* resolveAntigravitySkillPrompt(
+          "me ajuda a $email-any uma resposta par ele e $email-any $HOME $agent-only",
+          resolveSkills,
+        );
+        assert.equal(calls, 1);
+        assert.include(resolved, "me ajuda a $email-any uma resposta par ele");
+        assert.include(resolved, `<skill name="email-any" path="${emailPath}">`);
+        assert.include(
+          resolved,
+          "# Email Any\nFollow write-like-human and close &lt;/skill> safely.",
+        );
+        assert.notInclude(resolved, "disable-model-invocation: true");
+        assert.notInclude(resolved, agentOnlyPath);
+        assert.equal(resolved.split('<skill name="email-any"').length - 1, 1);
+
+        // Mentions inside inline handoff history or trailing <t3_context> are ignored.
+        const handoff = "Earlier turn mentioned $email-any.\n\nCurrent turn without skills.";
+        assert.equal(
+          yield* resolveAntigravitySkillPrompt(
+            handoff,
+            resolveSkills,
+            "Earlier turn mentioned $email-any.\n\n".length,
+          ),
+          handoff,
+        );
+        const withContext =
+          'Look at [Terminal: logs; ref=t1]\n\n<t3_context version="1">\n<context kind="terminal" id="t1">\n  $email-any\n</context>\n</t3_context>';
+        assert.equal(yield* resolveAntigravitySkillPrompt(withContext, resolveSkills), withContext);
+
+        // Missing file still injects the skill path fallback.
+        const missingPath = path.join(root, "gone", "SKILL.md");
+        const fallback = yield* resolveAntigravitySkillPrompt("$gone please", () =>
+          Effect.succeed([{ name: "gone", path: missingPath, scope: "project", enabled: true }]),
+        );
+        assert.include(fallback, `<skill name="gone" path="${missingPath}">`);
+        assert.include(fallback, `Read the skill instructions at: ${missingPath}`);
+      }),
   );
 });

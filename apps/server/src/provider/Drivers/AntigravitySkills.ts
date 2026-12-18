@@ -1,6 +1,8 @@
 import type { ServerProviderSkill } from "@harpia/contracts";
+import { SKILL_MENTION_PATTERN } from "@harpia/shared/composerInlineTokens";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
@@ -37,11 +39,15 @@ export function antigravityUserSkillDirectories(
 }
 
 const MAX_SKILL_BYTES = 1_000_000;
+const MAX_INVOKED_SKILL_BYTES = 256 * 1024;
 const MAX_SCAN_BYTES = 8_000_000;
 const MAX_SCAN_ENTRIES = 10_000;
 const MAX_INHERIT_DEPTH = 10;
 // Typical frontmatter fits in one chunk, so most skills cost about this much of the scan budget.
 const SKILL_READ_CHUNK_BYTES = 1024;
+const FRONTMATTER_STRIP_PATTERN = /^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)??---[ \t]*(?:\r?\n|$)/;
+const CONTEXT_ENVELOPE_START = '\n\n<t3_context version="1">\n';
+const CONTEXT_ENVELOPE_END = "\n</t3_context>";
 
 const SkillFrontmatter = Schema.Struct({
   name: Schema.optional(Schema.NullOr(Schema.String)),
@@ -703,6 +709,8 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
         path: workflowPath,
         scope,
         enabled: true,
+        ...(parsed?.userInvocationOnly ? { userInvocationOnly: true } : {}),
+        ...(parsed?.userInvocable === false ? { userInvocable: false } : {}),
       });
     }
   });
@@ -721,4 +729,143 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   }
 
   return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
+});
+
+function skillMentionScanSlice(text: string, mentionsFrom = 0): string {
+  const start = Math.max(0, Math.min(mentionsFrom, text.length));
+  let end = text.length;
+  if (text.endsWith(CONTEXT_ENVELOPE_END)) {
+    const envelopeStart = text.lastIndexOf(CONTEXT_ENVELOPE_START);
+    if (envelopeStart >= start) {
+      end = envelopeStart;
+    }
+  }
+  return text.slice(start, end);
+}
+
+function hasAntigravitySkillMention(text: string, mentionsFrom = 0): boolean {
+  const slice = skillMentionScanSlice(text, mentionsFrom);
+  return !slice.matchAll(SKILL_MENTION_PATTERN).next().done;
+}
+
+function extractAntigravitySkillMentions(
+  text: string,
+  skills: ReadonlyArray<ServerProviderSkill>,
+  mentionsFrom = 0,
+): ReadonlyArray<ServerProviderSkill> {
+  const slice = skillMentionScanSlice(text, mentionsFrom);
+  const userInvocableSkills = skills.filter(
+    (skill) => skill.enabled && skill.userInvocable !== false,
+  );
+  const byName = new Map<string, ServerProviderSkill>();
+  const byDisplayName = new Map<string, ServerProviderSkill>();
+  for (const skill of userInvocableSkills) {
+    if (!byName.has(skill.name)) {
+      byName.set(skill.name, skill);
+    }
+    const displayName = skill.displayName?.trim();
+    if (displayName && displayName !== skill.name && !byDisplayName.has(displayName)) {
+      byDisplayName.set(displayName, skill);
+    }
+  }
+  const seen = new Set<string>();
+  const matched: Array<ServerProviderSkill> = [];
+  for (const match of slice.matchAll(SKILL_MENTION_PATTERN)) {
+    const mentioned = match[2] ?? "";
+    if (!mentioned) continue;
+    const skill = byName.get(mentioned) ?? byDisplayName.get(mentioned);
+    if (!skill) continue;
+    const key = `${skill.name}\u0000${skill.path}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    matched.push(skill);
+  }
+  return matched;
+}
+
+function escapeXmlAttribute(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function escapeInvokedSkillBody(body: string): string {
+  return body.replace(/<(?=\/(?:invoked_skills|skill)\b)/gi, "&lt;");
+}
+
+interface AntigravityInvokedSkill {
+  readonly name: string;
+  readonly path: string;
+  readonly contents?: string | undefined;
+}
+
+/**
+ * Antigravity does not expand Harpia's `$skill` chips natively and omits
+ * `disable-model-invocation: true` skills from `<skills>`, so invoked skills ride on the turn.
+ */
+function appendAntigravityInvokedSkills(
+  prompt: string,
+  skills: ReadonlyArray<AntigravityInvokedSkill>,
+): string {
+  if (skills.length === 0) return prompt;
+  const blocks = skills.map((skill) => {
+    const body = skill.contents?.replace(FRONTMATTER_STRIP_PATTERN, "").trim() ?? "";
+    const content =
+      body.length > 0
+        ? escapeInvokedSkillBody(body)
+        : `Read the skill instructions at: ${skill.path}`;
+    return `<skill name="${escapeXmlAttribute(skill.name)}" path="${escapeXmlAttribute(skill.path)}">\n${content}\n</skill>`;
+  });
+  return `${prompt}\n\n<invoked_skills>\nThe user explicitly invoked the following skill(s). Follow their instructions directly; use each skill's directory path to resolve any relative scripts, references, or sibling skills.\n\n${blocks.join("\n\n")}\n</invoked_skills>`;
+}
+
+const readInvokedSkillContents = Effect.fn("readAntigravityInvokedSkill")(function* (
+  skillPath: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const info = yield* fileSystem.stat(skillPath).pipe(Effect.orElseSucceed(() => undefined));
+  if (info?.type !== "File" || info.size > BigInt(MAX_INVOKED_SKILL_BYTES)) {
+    return undefined;
+  }
+  const chunks = yield* fileSystem
+    .stream(skillPath, { bytesToRead: MAX_INVOKED_SKILL_BYTES + 1 })
+    .pipe(
+      Stream.runCollect,
+      Effect.orElseSucceed(() => undefined),
+    );
+  if (chunks === undefined) return undefined;
+  const bytes = Buffer.concat(chunks);
+  if (bytes.byteLength > MAX_INVOKED_SKILL_BYTES) return undefined;
+  const decoded = Option.liftThrowable((data: Uint8Array) =>
+    new TextDecoder("utf-8", { fatal: true }).decode(data),
+  )(bytes);
+  if (Option.isNone(decoded) || decoded.value.includes("\0")) return undefined;
+  return decoded.value;
+});
+
+export const resolveAntigravitySkillPrompt = Effect.fn("resolveAntigravitySkillPrompt")(function* (
+  prompt: string,
+  resolveSkills: () => Effect.Effect<ReadonlyArray<ServerProviderSkill>>,
+  mentionsFrom = 0,
+): Effect.fn.Return<string, never, FileSystem.FileSystem> {
+  if (!hasAntigravitySkillMention(prompt, mentionsFrom)) {
+    return prompt;
+  }
+  const skills = yield* resolveSkills();
+  const matched = extractAntigravitySkillMentions(prompt, skills, mentionsFrom);
+  if (matched.length === 0) {
+    return prompt;
+  }
+  const invoked = yield* Effect.forEach(matched, (skill) =>
+    readInvokedSkillContents(skill.path).pipe(
+      Effect.map((contents): AntigravityInvokedSkill => ({
+        name: skill.name,
+        path: skill.path,
+        ...(contents === undefined ? {} : { contents }),
+      })),
+    ),
+  );
+  return appendAntigravityInvokedSkills(prompt, invoked);
 });

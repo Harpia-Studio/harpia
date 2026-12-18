@@ -1341,6 +1341,19 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       profileDirectory,
+      resolveSkills: (cwd) => {
+        const effectiveCwd = cwd ?? host.paths.cwd;
+        return discoverAntigravitySkills({ cwd: effectiveCwd, userHome, profileDirectory }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.catch(() =>
+            provider.snapshotForCwd(effectiveCwd).pipe(
+              Effect.map((snapshot) => snapshot.skills),
+              Effect.orElseSucceed(() => []),
+            ),
+          ),
+        );
+      },
       onSessionStarted: (started, cwd, session) =>
         provider
           .onSessionStarted(started, cwd, session)

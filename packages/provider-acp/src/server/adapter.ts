@@ -166,7 +166,10 @@ import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
 } from "@harpia/provider-core/server/attachmentPrompt";
-import { expandSlashOnlySkillsInText } from "@harpia/provider-core/server/slashOnlySkills";
+import {
+  expandSlashOnlySkillsInText,
+  stripDisabledSkillMentions,
+} from "@harpia/provider-core/server/slashOnlySkills";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
@@ -2779,10 +2782,18 @@ export const resolveAcpUserTextWithSkills = Effect.fn("resolveAcpUserTextWithSki
     readonly rewriteUserText?: AcpAdapterV2Flavor["rewriteUserText"];
     readonly tools?: McpProviderSession.McpProviderSessionTools;
   }) {
+    const mentionsFrom = Math.max(
+      0,
+      Math.min(input.turnInput.inlineContextLength ?? 0, input.text.length),
+    );
+    const sanitized =
+      input.tools?.disabledSkills && input.tools.disabledSkills.length > 0
+        ? `${input.text.slice(0, mentionsFrom)}${stripDisabledSkillMentions(input.text.slice(mentionsFrom), input.tools.disabledSkills)}`
+        : input.text;
     const rewritten =
       input.rewriteUserText === undefined
-        ? input.text
-        : yield* input.rewriteUserText(input.text, input.turnInput);
+        ? sanitized
+        : yield* input.rewriteUserText(sanitized, input.turnInput);
     return yield* expandSlashOnlySkillsInText(rewritten, input.tools);
   },
 );
@@ -12876,10 +12887,33 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           trackSteer = true,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-          const userText = yield* expandSlashOnlySkillsInText(
-            turnInput.message.text,
-            mcpSession?.tools,
-          ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+          const activeContext = yield* Ref.get(activeTurn);
+          let userText: string;
+          if (
+            trackSteer &&
+            flavor.rewriteUserText !== undefined &&
+            activeContext !== null &&
+            activeContext.providerTurnId === turnInput.providerTurnId
+          ) {
+            const { inlineContextLength: _inlineContextLength, ...steerBase } = activeContext.input;
+            userText = yield* resolveAcpUserTextWithSkills({
+              text: turnInput.message.text,
+              turnInput: {
+                ...steerBase,
+                message: turnInput.message,
+              },
+              rewriteUserText: flavor.rewriteUserText,
+              ...(mcpSession?.tools === undefined ? {} : { tools: mcpSession.tools }),
+            }).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+            );
+          } else {
+            userText = yield* expandSlashOnlySkillsInText(
+              turnInput.message.text,
+              mcpSession?.tools,
+            ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+          }
           const isNativeSlashCommand = userText.trimStart().startsWith("/");
           const text = yield* providerMessageTextWithAttachmentPaths({
             text: userText,
