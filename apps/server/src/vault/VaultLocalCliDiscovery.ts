@@ -16,6 +16,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { expandTrustedAuthOrigins } from "./VaultSsoParsers.ts";
+
 export interface DiscoverLocalClisOptions {
   readonly existingProfiles: ReadonlyArray<VaultCliProfileMetadata>;
   readonly homeDir?: string | undefined;
@@ -327,15 +329,16 @@ const discoverAwsClis = Effect.fn("VaultLocalCliDiscovery.discoverAwsClis")(func
 
     if (isSso) {
       const portalOrigin = extractHttpsOrigin(ssoStartUrl);
-      const origins = new Set<string>([`https://device.sso.${ssoRegion}.amazonaws.com`]);
+      const baseOrigins = new Set<string>([`https://device.sso.${ssoRegion}.amazonaws.com`]);
       if (portalOrigin !== null) {
-        origins.add(portalOrigin);
+        baseOrigins.add(portalOrigin);
       }
+      const origins = expandTrustedAuthOrigins(Array.from(baseOrigins), "aws_sso");
       sso = {
         authMode: "sso_device_flow",
         loginArgs: ["sso", "login", "--no-browser"],
         idpAdapter: "aws_sso",
-        allowedAuthOrigins: Array.from(origins),
+        allowedAuthOrigins: [...origins],
         ...(isValidHttpsUrl(ssoStartUrl) ? { registrationUrl: ssoStartUrl.trim() } : {}),
       };
       if (ssoStartUrl) {

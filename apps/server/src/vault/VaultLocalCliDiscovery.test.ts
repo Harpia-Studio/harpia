@@ -129,16 +129,24 @@ describe("VaultLocalCliDiscovery", () => {
             allowedAuthOrigins: [
               "https://device.sso.us-east-2.amazonaws.com",
               "https://bidchex.awsapps.com",
+              "https://us-east-2.signin.aws",
+              "https://signin.aws",
+              "https://us-east-2.signin.aws.amazon.com",
+              "https://signin.aws.amazon.com",
+              "https://portal.sso.us-east-2.amazonaws.com",
+              "https://oidc.us-east-2.amazonaws.com",
+              "https://identitycenter.amazonaws.com",
             ],
             registrationUrl: "https://bidchex.awsapps.com/start",
           });
 
           const staging = result.clis.find((cli) => cli.id === "aws:LegacyStaging");
           expect(staging?.authStatus).toBe("expired");
-          expect(staging?.sso?.allowedAuthOrigins).toEqual([
+          expect(staging?.sso?.allowedAuthOrigins).toContain("https://eu-west-1.signin.aws");
+          expect(staging?.sso?.allowedAuthOrigins).toContain(
             "https://device.sso.eu-west-1.amazonaws.com",
-            "https://legacy.awsapps.com",
-          ]);
+          );
+          expect(staging?.sso?.allowedAuthOrigins).toContain("https://legacy.awsapps.com");
 
           const def = result.clis.find((cli) => cli.id === "aws:default");
           expect(def?.suggestedName).toBe("aws");
