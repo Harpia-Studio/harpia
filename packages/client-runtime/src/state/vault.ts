@@ -172,6 +172,10 @@ export function createVaultEnvironmentAtoms<R, E>(
       label: "environment-command:vault:discover-local-clis",
       tag: WS_METHODS.vaultDiscoverLocalClis,
     }),
+    previewTotpCode: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:vault:preview-totp-code",
+      tag: WS_METHODS.vaultPreviewTotpCode,
+    }),
     getSealedAudit: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:security:get-audit-log",
       tag: WS_METHODS.securityGetAuditLog,

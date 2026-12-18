@@ -171,6 +171,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.vaultRespondSsoChallenge]: AuthProvidersManageScope,
   [WS_METHODS.vaultStartCliSsoLogin]: AuthProvidersManageScope,
   [WS_METHODS.vaultDiscoverLocalClis]: AuthProvidersManageScope,
+  [WS_METHODS.vaultPreviewTotpCode]: AuthProvidersManageScope,
   [WS_METHODS.securityGetAuditLog]: AuthProvidersManageScope,
   [WS_METHODS.securityVerifyAuditLog]: AuthProvidersManageScope,
   [WS_METHODS.securityExportAuditLog]: AuthProvidersManageScope,

@@ -36,6 +36,8 @@ import {
   VaultPasskeyEnrollmentSource,
   VaultPasskeyId,
   type VaultPasskeyMetadata,
+  type VaultPreviewTotpCodeInput,
+  type VaultPreviewTotpCodeResult,
   type VaultProfileSlug,
   type VaultRevealSecretInput,
   type VaultRevealSecretResult,
@@ -80,6 +82,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { KeyringService } from "../security/KeyringService.ts";
 import { SealedAuditService } from "../security/SealedAuditService.ts";
 import { discoverLocalClis as discoverLocalClisFromHost } from "./VaultLocalCliDiscovery.ts";
+import { generateTotp } from "./VaultTotp.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { parseDotEnv } from "./dotenvParser.ts";
 import {
@@ -659,6 +662,10 @@ export class VaultService extends Context.Service<
       VaultDiscoverLocalClisResult,
       VaultOperationError
     >;
+    readonly previewTotpCode: (
+      input: VaultPreviewTotpCodeInput,
+      actor?: VaultActorContext,
+    ) => Effect.Effect<VaultPreviewTotpCodeResult, VaultOperationError>;
     readonly upsertWebCredential: (
       input: VaultUpsertWebCredentialInput,
       actor?: VaultActorContext,
@@ -3396,6 +3403,56 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const previewTotpCode: VaultService["Service"]["previewTotpCode"] = Effect.fn(
+    "VaultService.previewTotpCode",
+  )(function* (input, actorCtx = { actor: "user" }) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const totpSecret = yield* lock.withPermit(
+      Effect.gen(function* () {
+        const webAuth = yield* readWebAuthUnlocked();
+        const cred = webAuth.webCredentials.find((entry) => entry.profileId === input.profileId);
+        if (cred === undefined || cred.totpSecretEnvelope === null) {
+          return yield* vaultError(
+            "not_found",
+            "No Authenticator app 2FA key is saved for this CLI profile.",
+          );
+        }
+        const secret = yield* decryptRecordValue(
+          cred.totpSecretEnvelope,
+          `t3-vault:v1:web_cred:${cred.id}:totp`,
+        );
+        yield* appendAuditUnlocked({
+          actor: actorCtx.actor,
+          threadId: actorCtx.threadId,
+          action: "web_credential.totp_preview",
+          targetType: "cli_profile",
+          targetName: input.profileId,
+          scope: "global",
+          outcome: "allowed",
+          detail: "Generated 6-digit TOTP preview code",
+        });
+        return secret;
+      }),
+    );
+
+    const periodSeconds = 30;
+    const code = yield* Effect.try({
+      try: () => generateTotp(totpSecret, { nowMs, periodSeconds }),
+      catch: (err) =>
+        vaultError(
+          "invalid_request",
+          `Invalid saved Authenticator key: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+    });
+    const elapsedSeconds = Math.floor(nowMs / 1000) % periodSeconds;
+    const expiresInSeconds = Math.max(1, periodSeconds - elapsedSeconds);
+    return {
+      code,
+      expiresInSeconds,
+      periodSeconds,
+    };
+  });
+
   return VaultService.of({
     keyBackend,
     getSnapshot,
@@ -3410,6 +3467,7 @@ const make = Effect.gen(function* () {
     upsertCliProfile,
     deleteCliProfile,
     discoverLocalClis,
+    previewTotpCode,
     upsertWebCredential,
     deleteWebCredential,
     revokePasskey,
