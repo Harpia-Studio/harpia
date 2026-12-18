@@ -4,18 +4,46 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-// Both Linux release jobs build on Ubuntu 24.04; this is a build ceiling, not a distro support promise.
+// Both Linux release jobs build on Ubuntu 24.04; local builds on newer distros inherit host glibc.
 const GLIBC_BUILD_CEILING = "2.39";
 const GLIBC_VERSION_PATTERN = /^\d+(?:\.\d+)+$/;
 const readelf = NodeUtil.promisify(NodeChildProcess.execFile);
 
-function resolveGlibcBuildCeiling(): string {
-  const configured = process.env.HARPIA_LINUX_GLIBC_CEILING?.trim();
-  if (!configured) return GLIBC_BUILD_CEILING;
-  if (!GLIBC_VERSION_PATTERN.test(configured)) {
-    throw new Error(`Invalid HARPIA_LINUX_GLIBC_CEILING value: ${configured}`);
+function isCiEnvironment(env: NodeJS.ProcessEnv): boolean {
+  const value = env.CI?.trim().toLowerCase();
+  return Boolean(value && value !== "false" && value !== "0");
+}
+
+function readHostGlibcVersion(): string | null {
+  const report = process.report?.getReport();
+  if (typeof report !== "object" || report === null || !("header" in report)) return null;
+  const header = report.header;
+  if (typeof header !== "object" || header === null || !("glibcVersionRuntime" in header)) {
+    return null;
   }
-  return configured;
+  const version = header.glibcVersionRuntime;
+  return typeof version === "string" && GLIBC_VERSION_PATTERN.test(version) ? version : null;
+}
+
+export function resolveGlibcBuildCeiling(
+  env: NodeJS.ProcessEnv = process.env,
+  hostGlibcVersion: string | null = readHostGlibcVersion(),
+): string {
+  const configured = env.HARPIA_LINUX_GLIBC_CEILING?.trim();
+  if (configured) {
+    if (!GLIBC_VERSION_PATTERN.test(configured)) {
+      throw new Error(`Invalid HARPIA_LINUX_GLIBC_CEILING value: ${configured}`);
+    }
+    return configured;
+  }
+  if (
+    !isCiEnvironment(env) &&
+    hostGlibcVersion &&
+    compareVersions(hostGlibcVersion, GLIBC_BUILD_CEILING) > 0
+  ) {
+    return hostGlibcVersion;
+  }
+  return GLIBC_BUILD_CEILING;
 }
 
 function compareVersions(left: string, right: string): number {

@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import afterPack from "./linux-after-pack.ts";
-import { parseGlibcNeeds, scanGlibcNeeds } from "./linux-glibc.ts";
+import { parseGlibcNeeds, resolveGlibcBuildCeiling, scanGlibcNeeds } from "./linux-glibc.ts";
 
 it.each([
   ["GLIBC_2.10", "2.10"],
@@ -34,6 +34,20 @@ it("does not count weak requirements", () => {
   0x0160:   Name: GLIBC_2.39  Flags: WEAK  Version: 10
 `),
   ).toBe("2.34");
+});
+
+it("uses host glibc ceiling locally while keeping 2.39 in CI", () => {
+  expect(resolveGlibcBuildCeiling({}, "2.43")).toBe("2.43");
+  expect(resolveGlibcBuildCeiling({ CI: "false" }, "2.43")).toBe("2.43");
+  expect(resolveGlibcBuildCeiling({}, "2.35")).toBe("2.39");
+  expect(resolveGlibcBuildCeiling({}, null)).toBe("2.39");
+  expect(resolveGlibcBuildCeiling({ CI: "true" }, "2.43")).toBe("2.39");
+  expect(resolveGlibcBuildCeiling({ CI: "true", HARPIA_LINUX_GLIBC_CEILING: "2.42" }, "2.43")).toBe(
+    "2.42",
+  );
+  expect(() => resolveGlibcBuildCeiling({ HARPIA_LINUX_GLIBC_CEILING: "invalid" }, "2.43")).toThrow(
+    /Invalid HARPIA_LINUX_GLIBC_CEILING/,
+  );
 });
 
 // Minimal ELF64 with a linked string table and a version NEEDS section, for both release CPUs.
@@ -100,15 +114,24 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("packaged ELF s
         }
         expect(deb.options.depends).toEqual(["libnss3", "libc6 (>= 2.34)"]);
         await NodeFSP.writeFile(NodePath.join(native, "helper"), elfFixture(machine, "2.40"));
-        await expect(
-          afterPack({ appOutDir: app, electronPlatformName: "linux", targets: [deb] }),
-        ).rejects.toThrow(/helper.*GLIBC_2\.40.*2\.39/s);
-        process.env.HARPIA_LINUX_GLIBC_CEILING = "2.42";
+        const previousCi = process.env.CI;
+        process.env.CI = "true";
         try {
-          expect(await scanGlibcNeeds(app)).toEqual({ minimum: "2.40", elfCount: 3 });
+          await expect(
+            afterPack({ appOutDir: app, electronPlatformName: "linux", targets: [deb] }),
+          ).rejects.toThrow(/helper.*GLIBC_2\.40.*2\.39/s);
+          process.env.HARPIA_LINUX_GLIBC_CEILING = "2.42";
+          try {
+            expect(await scanGlibcNeeds(app)).toEqual({ minimum: "2.40", elfCount: 3 });
+          } finally {
+            delete process.env.HARPIA_LINUX_GLIBC_CEILING;
+          }
         } finally {
-          delete process.env.HARPIA_LINUX_GLIBC_CEILING;
+          if (previousCi === undefined) delete process.env.CI;
+          else process.env.CI = previousCi;
         }
+        await NodeFSP.writeFile(NodePath.join(native, "helper"), elfFixture(machine, "2.99"));
+        await expect(scanGlibcNeeds(app)).rejects.toThrow(/helper.*GLIBC_2\.99/s);
         await NodeFSP.writeFile(NodePath.join(native, "helper"), Buffer.from("\x7fELFbroken"));
         await expect(scanGlibcNeeds(app)).rejects.toThrow(/helper/);
       } finally {
