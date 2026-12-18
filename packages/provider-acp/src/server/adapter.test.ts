@@ -159,4 +159,66 @@ describe("resolveAcpUserTextWithSkills", () => {
     expect(result).toContain("[rewritten] Run $release and blocked");
     expect(result).toContain("Follow release checklist.");
   });
+
+  it("does not rescan <t3_context>, appended <invoked_skills>, or shifted inline handoff prefixes after rewriteUserText", async () => {
+    const { antigravityResult, prependedResult } = await Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const releasePath = path.join(dir, "release.md");
+      const ctxSkillPath = path.join(dir, "ctx-skill.md");
+      const bodySkillPath = path.join(dir, "body-skill.md");
+      const alreadyPath = path.join(dir, "already.md");
+      yield* fs.writeFileString(releasePath, "Follow release checklist.");
+      yield* fs.writeFileString(ctxSkillPath, "CONTEXT_SKILL_SHOULD_NOT_INJECT");
+      yield* fs.writeFileString(bodySkillPath, "BODY_SKILL_SHOULD_NOT_INJECT");
+      yield* fs.writeFileString(alreadyPath, "ALREADY_SKILL_SHOULD_NOT_DUPLICATE");
+
+      const tools = {
+        servers: [],
+        disabledSkills: ["blocked"],
+        slashOnlySkills: [
+          { name: "release", path: releasePath },
+          { name: "ctx-skill", path: ctxSkillPath },
+          { name: "body-skill", path: bodySkillPath },
+          { name: "already", path: alreadyPath },
+        ],
+        fingerprint: "fp",
+      };
+
+      const contextText =
+        'Run $release, $already, and $blocked\n\n<t3_context version="1">\n<context kind="terminal" id="t1">\n  $blocked /blocked $ctx-skill\n</context>\n</t3_context>';
+      const antigravityResult = yield* resolveAcpUserTextWithSkills({
+        text: contextText,
+        turnInput: {} as never,
+        rewriteUserText: (text) =>
+          Effect.succeed(
+            `${text}\n\n<invoked_skills>\n<skill name="already" path="${alreadyPath}">\nBody references $blocked and $body-skill.\n</skill>\n</invoked_skills>`,
+          ),
+        tools,
+      });
+
+      const handoffPrefix = "Prior handoff used $release and $blocked.\n\n";
+      const prependedResult = yield* resolveAcpUserTextWithSkills({
+        text: `${handoffPrefix}Current turn has no skills.`,
+        turnInput: { inlineContextLength: handoffPrefix.length } as never,
+        rewriteUserText: (text) => Effect.succeed(`[rewritten] ${text}`),
+        tools,
+      });
+
+      return { antigravityResult, prependedResult };
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.runPromise);
+
+    expect(antigravityResult).toContain("Run $release, $already, and blocked\n\n<t3_context");
+    expect(antigravityResult).toContain("$blocked /blocked $ctx-skill");
+    expect(antigravityResult).toContain("Body references $blocked and $body-skill.");
+    expect(antigravityResult).toContain("Follow release checklist.");
+    expect(antigravityResult).not.toContain("CONTEXT_SKILL_SHOULD_NOT_INJECT");
+    expect(antigravityResult).not.toContain("BODY_SKILL_SHOULD_NOT_INJECT");
+    expect(antigravityResult).not.toContain("ALREADY_SKILL_SHOULD_NOT_DUPLICATE");
+
+    expect(prependedResult).toBe(
+      "[rewritten] Prior handoff used $release and $blocked.\n\nCurrent turn has no skills.",
+    );
+  });
 });

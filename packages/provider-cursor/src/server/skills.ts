@@ -4,9 +4,13 @@ import type { ServerProviderSkill } from "@harpia/contracts";
 import type { McpProviderSessionTools } from "@harpia/provider-core/server/mcpSession";
 import {
   extractInvokedSkillNames,
+  formatInjectedSkillBlocks,
   normalizeSkillKey,
   readSlashOnlySkillBody,
+  skillMentionScanRange,
+  skillMentionScanSlice,
   stripDisabledSkillMentions,
+  stripSkillFrontmatter,
 } from "@harpia/provider-core/server/slashOnlySkills";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
@@ -23,7 +27,7 @@ import {
 import { SCRIPT_PUNCTUATION } from "@harpia/shared/markdownLinks";
 import { routineSpan } from "@harpia/shared/routineSpan";
 
-const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const FRONTMATTER_PATTERN = /^\uFEFF?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(?:\r?\n|$)/;
 const HAS_SKILL_MENTION_PATTERN = new RegExp(SKILL_MENTION_PATTERN.source, "u");
 const SLASH_SKILL_PATTERN = new RegExp(
   `(?:^|\\s|${SCRIPT_PUNCTUATION.source})\\/([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)${SKILL_TRAILING_BOUNDARY}`,
@@ -108,10 +112,12 @@ function parseFrontmatterBoolean(value: unknown): boolean | undefined {
 function parseSkillFrontmatter(contents: string): CursorSkillFrontmatter | undefined {
   const match = FRONTMATTER_PATTERN.exec(contents);
   if (!match) return { cliVisible: true };
+  const frontmatterYaml = match[1] ?? "";
+  if (frontmatterYaml.trim().length === 0) return { cliVisible: true };
 
   let parsed: unknown;
   try {
-    parsed = parseYamlDocument(match[1] ?? "");
+    parsed = parseYamlDocument(frontmatterYaml);
   } catch {
     return undefined;
   }
@@ -338,14 +344,21 @@ export function cursorSlashSkillNames(prompt: string): ReadonlySet<string> {
 /** Cursor hides `disable-model-invocation` skills from the model, so the prompt carries them. */
 export function appendCursorInvokedSkills(
   prompt: string,
-  skills: ReadonlyArray<{ readonly name: string; readonly contents: string }>,
+  skills: ReadonlyArray<{
+    readonly name: string;
+    readonly contents: string;
+    readonly path?: string;
+  }>,
 ): string {
   if (skills.length === 0) return prompt;
-  const blocks = skills.map(
-    (skill) =>
-      `<skill name="${skill.name}">\n${skill.contents.replace(FRONTMATTER_PATTERN, "").trim()}\n</skill>`,
+  const blocks = formatInjectedSkillBlocks(
+    skills.map((skill) => ({
+      name: skill.name,
+      body: stripSkillFrontmatter(skill.contents),
+      ...(skill.path === undefined ? {} : { path: skill.path }),
+    })),
   );
-  return `${prompt}\n\nThe user invoked these skills. Follow their instructions:\n\n${blocks.join("\n\n")}`;
+  return `${prompt}\n\nThe user invoked these skills. Follow their instructions:\n\n${blocks}`;
 }
 
 export const resolveCursorSkillPromptText = Effect.fn("resolveCursorSkillPromptText")(
@@ -353,11 +366,17 @@ export const resolveCursorSkillPromptText = Effect.fn("resolveCursorSkillPromptT
     readonly rawText: string;
     readonly skillsByName: ReadonlyMap<string, ServerProviderSkill>;
     readonly tools?: Pick<McpProviderSessionTools, "disabledSkills" | "slashOnlySkills">;
+    readonly mentionsFrom?: number;
   }): Effect.fn.Return<string, never, FileSystem.FileSystem> {
+    const mentionsFrom = input.mentionsFrom ?? 0;
     const disabledSet = new Set(
       (input.tools?.disabledSkills ?? []).map(normalizeSkillKey).filter(Boolean),
     );
-    const sanitizedRawText = stripDisabledSkillMentions(input.rawText, input.tools?.disabledSkills);
+    const sanitizedRawText = stripDisabledSkillMentions(
+      input.rawText,
+      input.tools?.disabledSkills,
+      mentionsFrom,
+    );
 
     const activeSkills = new Map<string, ServerProviderSkill>();
     const activeSkillsByKey = new Map<string, ServerProviderSkill>();
@@ -368,7 +387,13 @@ export const resolveCursorSkillPromptText = Effect.fn("resolveCursorSkillPromptT
       if (!activeSkillsByKey.has(key)) activeSkillsByKey.set(key, skill);
     }
 
-    const text = rewriteCursorSkillMentions(sanitizedRawText, new Set(activeSkills.keys()));
+    const { start, end } = skillMentionScanRange(sanitizedRawText, mentionsFrom);
+    const targetSlice = sanitizedRawText.slice(start, end);
+    const rewrittenSlice = rewriteCursorSkillMentions(targetSlice, new Set(activeSkills.keys()));
+    const text =
+      rewrittenSlice === targetSlice
+        ? sanitizedRawText
+        : `${sanitizedRawText.slice(0, start)}${rewrittenSlice}${sanitizedRawText.slice(end)}`;
 
     const slashOnlyByKey = new Map<string, { readonly name: string; readonly path: string }>();
     for (const descriptor of input.tools?.slashOnlySkills ?? []) {
@@ -377,12 +402,17 @@ export const resolveCursorSkillPromptText = Effect.fn("resolveCursorSkillPromptT
       slashOnlyByKey.set(key, { name: descriptor.name, path: descriptor.path });
     }
 
+    const scanSlice = skillMentionScanSlice(text, mentionsFrom);
     const candidateNames = new Set<string>([
-      ...cursorSlashSkillNames(text),
-      ...extractInvokedSkillNames(text),
+      ...cursorSlashSkillNames(scanSlice),
+      ...extractInvokedSkillNames(text, mentionsFrom),
     ]);
     const seenKeys = new Set<string>();
-    const invoked: Array<{ readonly name: string; readonly contents: string }> = [];
+    const invoked: Array<{
+      readonly name: string;
+      readonly body: string;
+      readonly path: string;
+    }> = [];
 
     for (const name of candidateNames) {
       const key = normalizeSkillKey(name);
@@ -397,10 +427,11 @@ export const resolveCursorSkillPromptText = Effect.fn("resolveCursorSkillPromptT
       seenKeys.add(key);
       const body = yield* readSlashOnlySkillBody(target.path);
       if (body !== undefined) {
-        invoked.push({ name: target.name, contents: body });
+        invoked.push({ name: target.name, body, path: target.path });
       }
     }
 
-    return appendCursorInvokedSkills(text, invoked);
+    if (invoked.length === 0) return text;
+    return `${text}\n\nThe user invoked these skills. Follow their instructions:\n\n${formatInjectedSkillBlocks(invoked)}`;
   },
 );

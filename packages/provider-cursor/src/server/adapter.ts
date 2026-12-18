@@ -2966,6 +2966,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             rawText: string,
             cwd: string | undefined,
             tools: McpProviderSession.McpProviderSessionTools | undefined,
+            mentionsFrom = 0,
           ) {
             if (
               cursorSkills === undefined &&
@@ -2989,6 +2990,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               rawText,
               skillsByName: cursorSkills ?? new Map(),
               ...(tools ? { tools } : {}),
+              mentionsFrom,
             }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
           },
         );
@@ -3018,6 +3020,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 rawText,
                 turnInput.runtimePolicy.cwd ?? undefined,
                 mcpSession?.tools,
+                turnInput.inlineContextLength ?? 0,
               ),
               attachments: turnInput.message.attachments,
               resolveAttachmentPath: host.resolveAttachmentPath,

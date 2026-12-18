@@ -118,4 +118,66 @@ describe("slashOnlySkills", () => {
       expect(twice).toBe(once);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "preserves body horizontal rules, respects mentionsFrom and <t3_context>, and escapes closing tags",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const skillPath = path.join(dir, "SKILL.md");
+        yield* fs.writeFileString(
+          skillPath,
+          "\uFEFF---\nname: deploy\n--- \nStep one with </skill> note.\n\n---\n\nStep two.\n",
+        );
+
+        const handoff = "Prior turn used $deploy.\n\nCurrent turn asks a question.";
+        expect(
+          yield* expandSlashOnlySkillsInText(
+            handoff,
+            { disabledSkills: [], slashOnlySkills: [{ name: "deploy", path: skillPath }] },
+            { mentionsFrom: "Prior turn used $deploy.\n\n".length },
+          ),
+        ).toBe(handoff);
+
+        const withContext =
+          'Inspect [Terminal: out; ref=t1]\n\n<t3_context version="1">\n<context kind="terminal" id="t1">\n  $deploy\n</context>\n</t3_context>';
+        expect(
+          yield* expandSlashOnlySkillsInText(withContext, {
+            disabledSkills: [],
+            slashOnlySkills: [{ name: "deploy", path: skillPath }],
+          }),
+        ).toBe(withContext);
+
+        const withSkillTagInContext =
+          'Run $deploy\n\n<t3_context version="1">\n<context kind="terminal" id="t1">\n  <skill name="deploy">\n</context>\n</t3_context>';
+        const expandedWithContextTag = yield* expandSlashOnlySkillsInText(
+          withSkillTagInContext,
+          {
+            disabledSkills: [],
+            slashOnlySkills: [{ name: "deploy", path: skillPath }],
+          },
+          { mentionsFrom: -5 },
+        );
+        expect(expandedWithContextTag).toContain(`<skill name="deploy" location="${skillPath}">`);
+
+        const rewrittenWithInvokedSuffix = `${withSkillTagInContext}\n\n<invoked_skills>\n<skill name="other">\nOther body\n</skill>\n</invoked_skills>`;
+        const expandedRewritten = yield* expandSlashOnlySkillsInText(
+          rewrittenWithInvokedSuffix,
+          {
+            disabledSkills: [],
+            slashOnlySkills: [{ name: "deploy", path: skillPath }],
+          },
+          { mentionSourceText: withSkillTagInContext },
+        );
+        expect(expandedRewritten).toContain(`<skill name="deploy" location="${skillPath}">`);
+
+        const expanded = yield* expandSlashOnlySkillsInText("Run $deploy now", {
+          disabledSkills: [],
+          slashOnlySkills: [{ name: "deploy", path: skillPath }],
+        });
+        expect(expanded).toContain("Step one with &lt;/skill> note.\n\n---\n\nStep two.");
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

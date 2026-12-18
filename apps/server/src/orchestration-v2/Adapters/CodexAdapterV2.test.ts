@@ -6617,14 +6617,14 @@ describe("CodexAdapterV2 file-change approval paths", () => {
         });
 
         yield* thread.turn("Run $deploy and $blocked and $missing");
-        assert.include(turnInputs[0] ?? "", '<skill name="deploy">');
+        assert.include(turnInputs[0] ?? "", `<skill name="deploy" location="${deployPath}">`);
         assert.include(turnInputs[0] ?? "", "Follow the Codex release steps.");
         assert.notInclude(turnInputs[0] ?? "", "SECRET_CODEX_BLOCKED_SKILL");
-        assert.notInclude(turnInputs[0] ?? "", '<skill name="blocked">');
-        assert.notInclude(turnInputs[0] ?? "", '<skill name="missing">');
+        assert.notInclude(turnInputs[0] ?? "", '<skill name="blocked"');
+        assert.notInclude(turnInputs[0] ?? "", '<skill name="missing"');
 
         yield* thread.turn("/deploy ship release");
-        assert.include(turnInputs[1] ?? "", '<skill name="deploy">');
+        assert.include(turnInputs[1] ?? "", `<skill name="deploy" location="${deployPath}">`);
         assert.include(turnInputs[1] ?? "", "Follow the Codex release steps.");
 
         yield* thread.turn("Plain message without skill mentions");

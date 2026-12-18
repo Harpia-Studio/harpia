@@ -60,6 +60,11 @@ describe("Cursor skills", () => {
         );
         yield* writeSkill(
           path.join(workspace, ".cursor", "skills"),
+          "empty-frontmatter",
+          "---\n---\n# Title\n\n---\n\nMore\n",
+        );
+        yield* writeSkill(
+          path.join(workspace, ".cursor", "skills"),
           "internal",
           "---\nuser-invocable: false\n---\n",
         );
@@ -80,6 +85,12 @@ describe("Cursor skills", () => {
 
         const skills = yield* discoverCursorSkills(workspace, { HOME: userHome });
         expect(skills).toEqual([
+          {
+            name: "empty-frontmatter",
+            path: path.join(workspace, ".cursor", "skills", "empty-frontmatter", "SKILL.md"),
+            scope: "project",
+            enabled: true,
+          },
           {
             name: "internal",
             path: path.join(workspace, ".cursor", "skills", "internal", "SKILL.md"),
@@ -194,7 +205,7 @@ describe("Cursor skills", () => {
         const disabledPath = path.join(dir, "disabled-skill.md");
         yield* fileSystem.writeFileString(
           slashOnlyPath,
-          "---\nname: deploy\ndisable-model-invocation: true\n---\n\nRun deploy steps.\n",
+          "---\nname: deploy\ndisable-model-invocation: true\n---\n\n---\nRun deploy steps.\n---\nAfter rule.\n",
         );
         yield* fileSystem.writeFileString(disabledPath, "Disabled secret instructions.");
 
@@ -218,9 +229,22 @@ describe("Cursor skills", () => {
           },
         });
         expect(resolved).toContain("Use $deploy and blocked");
-        expect(resolved).toContain('<skill name="deploy">');
-        expect(resolved).toContain("Run deploy steps.");
+        expect(resolved).toContain(`<skill name="deploy" location="${slashOnlyPath}">`);
+        expect(resolved).toContain("---\nRun deploy steps.\n---\nAfter rule.");
         expect(resolved).not.toContain("Disabled secret instructions.");
+
+        const handoff = "Earlier $deploy\n\nNow plain text";
+        expect(
+          yield* resolveCursorSkillPromptText({
+            rawText: handoff,
+            skillsByName: new Map(),
+            tools: {
+              disabledSkills: [],
+              slashOnlySkills: [{ name: "deploy", path: slashOnlyPath }],
+            },
+            mentionsFrom: "Earlier $deploy\n\n".length,
+          }),
+        ).toBe(handoff);
       }),
     ));
 });

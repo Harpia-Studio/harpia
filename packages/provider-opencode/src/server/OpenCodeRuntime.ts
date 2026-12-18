@@ -237,6 +237,23 @@ export const loadOpenCodeCommands = (client: OpencodeClient, requestSignal?: Abo
     ),
   );
 
+export const loadOpenCodeSkills = (client: OpencodeClient, requestSignal?: AbortSignal) =>
+  typeof client.app?.skills !== "function"
+    ? Effect.succeed([] as ReadonlyArray<OpenCodeSkill>)
+    : runOpenCodeSdk("app.skills", (signal) =>
+        client.app.skills(undefined, {
+          signal: requestSignal === undefined ? signal : AbortSignal.any([signal, requestSignal]),
+        }),
+      ).pipe(
+        Effect.map((result): ReadonlyArray<OpenCodeSkill> =>
+          (result.data ?? []).map((skill) => ({
+            name: skill.name,
+            ...(skill.description === undefined ? {} : { description: skill.description }),
+            location: skill.location,
+          })),
+        ),
+      );
+
 const loadOpenCodeProviders = (client: OpencodeClient) =>
   runOpenCodeSdk("provider.list", (signal) => client.provider.list(undefined, { signal })).pipe(
     Effect.filterMapOrFail(
@@ -894,16 +911,6 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
     );
   };
 
-  const loadOpenCodeSkills: OpenCodeRuntime["Service"]["loadOpenCodeSkills"] = (client) =>
-    runOpenCodeSdk("app.skills", (signal) => client.app.skills(undefined, { signal })).pipe(
-      Effect.map((result) =>
-        (result.data ?? []).map((skill) => ({
-          name: skill.name,
-          ...(skill.description === undefined ? {} : { description: skill.description }),
-          location: skill.location,
-        })),
-      ),
-    );
   const loadSkills = (client: OpencodeClient) =>
     loadOpenCodeSkills(client).pipe(Effect.orElseSucceed((): ReadonlyArray<OpenCodeSkill> => []));
 

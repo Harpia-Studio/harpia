@@ -79,10 +79,15 @@ import * as IdAllocator from "@harpia/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@harpia/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@harpia/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@harpia/provider-core/server/selectionTransition";
+import { SKILL_MENTION_PATTERN } from "@harpia/shared/composerInlineTokens";
 import { providerMessageTextWithAttachmentPaths } from "@harpia/provider-core/server/attachmentPrompt";
 import {
+  alreadyInjectedSkillKeys,
   expandSlashOnlySkillsInText,
+  formatInjectedSkillBlocks,
   normalizeSkillKey,
+  readSlashOnlySkillBody,
+  skillMentionScanSlice,
 } from "@harpia/provider-core/server/slashOnlySkills";
 import * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
 import {
@@ -3773,15 +3778,87 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           }
         });
 
+        const resolveOpenCodeSkillText = Effect.fnUntraced(function* (
+          rawText: string,
+          tools: McpProviderSession.McpProviderSessionTools | undefined,
+          mentionsFrom = 0,
+        ) {
+          const expandedText = yield* expandSlashOnlySkillsInText(rawText, tools, {
+            mentionsFrom,
+          }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+          const scanSlice = skillMentionScanSlice(rawText, mentionsFrom);
+          const mentionedNames = [
+            ...new Set([...scanSlice.matchAll(SKILL_MENTION_PATTERN)].flatMap((m) => m[2] ?? [])),
+          ];
+          if (mentionedNames.length === 0) return expandedText;
+
+          const disabledKeys = new Set(
+            (tools?.disabledSkills ?? []).map(normalizeSkillKey).filter(Boolean),
+          );
+          const alreadyInjected = alreadyInjectedSkillKeys(expandedText, {
+            mentionsFrom,
+            mentionSourceText: rawText,
+          });
+          const unresolved = mentionedNames.filter((name) => {
+            const key = normalizeSkillKey(name);
+            return key.length > 0 && !disabledKeys.has(key) && !alreadyInjected.has(key);
+          });
+          if (unresolved.length === 0) return expandedText;
+
+          const available = yield* OpenCodeRuntime.loadOpenCodeSkills(client).pipe(
+            Effect.timeout("10 seconds"),
+            Effect.orElseSucceed(() => []),
+          );
+          if (available.length === 0) return expandedText;
+
+          const byKey = new Map<string, { readonly name: string; readonly location: string }>();
+          for (const skill of available) {
+            const name = skill.name?.trim();
+            const location = skill.location?.trim();
+            if (!name || !location) continue;
+            const key = normalizeSkillKey(name);
+            if (key && !byKey.has(key)) {
+              byKey.set(key, { name, location });
+            }
+          }
+
+          const seen = new Set<string>();
+          const injected: Array<{
+            readonly name: string;
+            readonly body: string;
+            readonly path: string;
+          }> = [];
+          for (const name of unresolved) {
+            const key = normalizeSkillKey(name);
+            if (seen.has(key)) continue;
+            const skill = byKey.get(key);
+            if (!skill) continue;
+            seen.add(key);
+            const body = connection.external
+              ? undefined
+              : yield* readSlashOnlySkillBody(skill.location).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                );
+            injected.push({
+              name: skill.name,
+              path: skill.location,
+              body: body ?? `Read the skill instructions at: ${skill.location}`,
+            });
+          }
+          if (injected.length === 0) return expandedText;
+          return `${expandedText}\n\nThe user invoked these skills. Follow their instructions:\n\n${formatInjectedSkillBlocks(injected)}`;
+        });
+
         const resolvePromptParts = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
         ) {
           if (turnInput.resume) return [];
           const tools = (yield* mcpSessions.read(turnInput.threadId))?.tools;
-          const expandedText = yield* expandSlashOnlySkillsInText(
+          const expandedText = yield* resolveOpenCodeSkillText(
             turnInput.message.text,
             tools,
-          ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+            turnInput.inlineContextLength ?? 0,
+          );
           const text = trimMessageText(
             yield* providerMessageTextWithAttachmentPaths({
               text: expandedText,
@@ -5072,10 +5149,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 state.providerThread.appThreadId === null
                   ? undefined
                   : (yield* mcpSessions.read(state.providerThread.appThreadId))?.tools;
-              const expandedSteerText = yield* expandSlashOnlySkillsInText(
+              const expandedSteerText = yield* resolveOpenCodeSkillText(
                 steerInput.message.text,
                 steerTools,
-              ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+              );
               const text = trimMessageText(
                 yield* providerMessageTextWithAttachmentPaths({
                   text: expandedSteerText,

@@ -2786,15 +2786,20 @@ export const resolveAcpUserTextWithSkills = Effect.fn("resolveAcpUserTextWithSki
       0,
       Math.min(input.turnInput.inlineContextLength ?? 0, input.text.length),
     );
-    const sanitized =
-      input.tools?.disabledSkills && input.tools.disabledSkills.length > 0
-        ? `${input.text.slice(0, mentionsFrom)}${stripDisabledSkillMentions(input.text.slice(mentionsFrom), input.tools.disabledSkills)}`
-        : input.text;
+    const sanitized = stripDisabledSkillMentions(
+      input.text,
+      input.tools?.disabledSkills,
+      mentionsFrom,
+    );
     const rewritten =
       input.rewriteUserText === undefined
         ? sanitized
         : yield* input.rewriteUserText(sanitized, input.turnInput);
-    return yield* expandSlashOnlySkillsInText(rewritten, input.tools);
+    return yield* expandSlashOnlySkillsInText(rewritten, input.tools, {
+      mentionsFrom,
+      mentionSourceText: sanitized,
+      skipDisableStrip: true,
+    });
   },
 );
 

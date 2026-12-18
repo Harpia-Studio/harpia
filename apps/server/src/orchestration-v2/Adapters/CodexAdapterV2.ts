@@ -63,6 +63,12 @@ import {
 } from "@harpia/contracts";
 import { imageMimeTypeFromBytes } from "@harpia/shared/image";
 import {
+  formatInjectedSkillBlocks,
+  skillMentionScanRange,
+  skillMentionScanSlice,
+  stripSkillFrontmatter,
+} from "@harpia/provider-core/server/slashOnlySkills";
+import {
   SKILL_MENTION_PATTERN,
   SKILL_TRAILING_BOUNDARY,
 } from "@harpia/shared/composerInlineTokens";
@@ -597,7 +603,6 @@ function codexItemStatus(status: "inProgress" | "completed" | "failed" | "declin
 }
 
 const CODEX_MAX_INJECTED_SKILL_BYTES = 64 * 1024;
-const CODEX_SKILL_FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const CODEX_SLASH_SKILL_PATTERN = new RegExp(
   `(?:^|\\s|${SCRIPT_PUNCTUATION.source})\\/([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)${SKILL_TRAILING_BOUNDARY}`,
   "gu",
@@ -609,16 +614,21 @@ const normalizeCodexSkillKey = (name: string): string => name.trim().toLowerCase
  * The composers let a skill be typed with any currency sigil (`€review`), but
  * Codex only parses `$name` as a skill mention.
  */
-function codexSkillMentionText(text: string): string {
-  return text.replace(SKILL_MENTION_PATTERN, "$1$$$2");
+function codexSkillMentionText(text: string, mentionsFrom = 0): string {
+  const { start, end } = skillMentionScanRange(text, mentionsFrom);
+  const target = text.slice(start, end);
+  const rewritten = target.replace(SKILL_MENTION_PATTERN, "$1$$$2");
+  return rewritten === target ? text : `${text.slice(0, start)}${rewritten}${text.slice(end)}`;
 }
 
 const injectCodexSlashOnlySkills = Effect.fnUntraced(function* (input: {
   readonly text: string;
   readonly tools: McpProviderSession.McpProviderSessionTools | undefined;
   readonly fileSystem: FileSystem.FileSystem;
+  readonly mentionsFrom?: number;
 }) {
   const { text, tools, fileSystem } = input;
+  const mentionsFrom = input.mentionsFrom ?? 0;
   const slashOnlySkills = tools?.slashOnlySkills;
   if (!slashOnlySkills || slashOnlySkills.length === 0 || text.length === 0) {
     return text;
@@ -636,14 +646,15 @@ const injectCodexSlashOnlySkills = Effect.fnUntraced(function* (input: {
     return text;
   }
 
+  const scanSlice = skillMentionScanSlice(text, mentionsFrom);
   const mentions: Array<{ readonly index: number; readonly name: string }> = [];
-  for (const match of text.matchAll(SKILL_MENTION_PATTERN)) {
+  for (const match of scanSlice.matchAll(SKILL_MENTION_PATTERN)) {
     const name = match[2];
     if (name) {
       mentions.push({ index: match.index ?? 0, name });
     }
   }
-  for (const match of text.matchAll(CODEX_SLASH_SKILL_PATTERN)) {
+  for (const match of scanSlice.matchAll(CODEX_SLASH_SKILL_PATTERN)) {
     const name = match[1];
     if (name) {
       mentions.push({ index: match.index ?? 0, name });
@@ -655,7 +666,8 @@ const injectCodexSlashOnlySkills = Effect.fnUntraced(function* (input: {
   mentions.sort((left, right) => left.index - right.index);
 
   const seen = new Set<string>();
-  const injected: Array<{ readonly name: string; readonly body: string }> = [];
+  const injected: Array<{ readonly name: string; readonly body: string; readonly path: string }> =
+    [];
   for (const mention of mentions) {
     const normalized = normalizeCodexSkillKey(mention.name);
     let descriptor = slashOnlyByKey.get(normalized);
@@ -678,19 +690,15 @@ const injectCodexSlashOnlySkills = Effect.fnUntraced(function* (input: {
         Effect.orElseSucceed(() => undefined),
       );
     if (chunks === undefined) continue;
-    const body = Buffer.concat(chunks)
-      .toString("utf8")
-      .replace(CODEX_SKILL_FRONTMATTER_PATTERN, "")
-      .trim();
+    const body = stripSkillFrontmatter(Buffer.concat(chunks).toString("utf8"));
     if (body.length === 0) continue;
-    injected.push({ name: descriptor.name, body });
+    injected.push({ name: descriptor.name, body, path: descriptor.path });
   }
 
   if (injected.length === 0) {
     return text;
   }
-  const blocks = injected.map((skill) => `<skill name="${skill.name}">\n${skill.body}\n</skill>`);
-  return `${text}\n\nThe user invoked these skills. Follow their instructions:\n\n${blocks.join("\n\n")}`;
+  return `${text}\n\nThe user invoked these skills. Follow their instructions:\n\n${formatInjectedSkillBlocks(injected)}`;
 });
 
 const BACKGROUND_COMMAND_DETAIL_COMMAND_MAX_LENGTH = 200;
@@ -1365,15 +1373,9 @@ function describeCodexGoal(goal: OrchestrationV2ProviderGoal): string {
  * The message for the turn that continues a goal after a restart. Codex records the stopped turns
  * as interrupted on purpose, so an empty turn reads to the agent as a request to stop the goal.
  */
-function withRestartGoalContext(
-  message: ProviderAdapter.ProviderAdapterV2TurnMessage,
-  goal: OrchestrationV2ProviderGoal,
-) {
+function withRestartGoalContext(text: string, goal: OrchestrationV2ProviderGoal): string {
   const context = `This thread's goal was not paused or changed, and it is still active. Do not call create_goal. For context, the goal is: ${goal.objective}`;
-  return {
-    ...message,
-    text: message.text === "" ? context : `${message.text}\n\n${context}`,
-  };
+  return text === "" ? context : `${text}\n\n${context}`;
 }
 
 // Codex starts the next goal turn milliseconds after the last one completes.
@@ -4685,14 +4687,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           message: ProviderAdapter.ProviderAdapterV2TurnMessage,
           model: string,
           threadId: ThreadId,
+          mentionsFrom = 0,
+          restartGoal?: OrchestrationV2ProviderGoal,
         ) {
           const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
           const mcpSession = yield* mcpSessions.read(threadId);
-          const messageText = yield* injectCodexSlashOnlySkills({
-            text: codexSkillMentionText(message.text),
+          const injectedText = yield* injectCodexSlashOnlySkills({
+            text: codexSkillMentionText(message.text, mentionsFrom),
             tools: mcpSession?.tools,
             fileSystem,
+            mentionsFrom,
           });
+          const messageText =
+            restartGoal === undefined
+              ? injectedText
+              : withRestartGoalContext(injectedText, restartGoal);
           const text = yield* providerMessageTextWithAttachmentPaths({
             text: messageText,
             attachments: message.attachments,
@@ -9091,9 +9100,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 activeGoal === undefined
                   ? codexInput
                   : yield* toCodexInput(
-                      withRestartGoalContext(turnInput.message, activeGoal),
+                      turnInput.message,
                       turnInput.modelSelection.model,
                       turnInput.threadId,
+                      turnInput.inlineContextLength ?? 0,
+                      activeGoal,
                     );
             }
             pendingTurn.hasPrompt = input.length > 0;
@@ -9917,6 +9928,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     turnInput.message,
                     turnInput.modelSelection.model,
                     turnInput.threadId,
+                    turnInput.inlineContextLength ?? 0,
                   ),
                 );
               }
@@ -9931,6 +9943,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       turnInput.message,
                       turnInput.modelSelection.model,
                       turnInput.threadId,
+                      turnInput.inlineContextLength ?? 0,
                     )
                   : [],
                 continuesRestartGoal,

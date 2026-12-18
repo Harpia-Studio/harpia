@@ -95,6 +95,7 @@ import {
 import {
   expandSlashOnlySkillsInText,
   normalizeSkillKey,
+  skillMentionScanSlice,
 } from "@harpia/provider-core/server/slashOnlySkills";
 import * as IdAllocator from "@harpia/provider-core/server/IdAllocator";
 import {
@@ -4693,9 +4694,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
       tools: McpProviderSession.McpProviderSessionTools | undefined,
     ) {
-      const expandedText = yield* expandSlashOnlySkillsInText(turnInput.message.text, tools).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-      );
+      const expandedText = yield* expandSlashOnlySkillsInText(turnInput.message.text, tools, {
+        mentionsFrom: turnInput.inlineContextLength ?? 0,
+      }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
       return trimMessageText(
         yield* providerMessageTextWithAttachmentPaths({
           text: expandedText,
@@ -5133,12 +5134,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       location: { readonly directory: string },
       text: string,
       tools: McpProviderSession.McpProviderSessionTools | undefined,
+      mentionsFrom = 0,
     ) {
       const blockedKeys = new Set([
         ...(tools?.disabledSkills ?? []).map(normalizeSkillKey),
         ...(tools?.slashOnlySkills ?? []).map((skill) => normalizeSkillKey(skill.name)),
       ]);
-      const mentions = skillMentions(text).filter(
+      const mentions = skillMentions(skillMentionScanSlice(text, mentionsFrom)).filter(
         (name) => !blockedKeys.has(normalizeSkillKey(name)),
       );
       if (mentions.length === 0) return [];
@@ -5300,7 +5302,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
       const tools = (yield* mcpSessions.read(turnInput.threadId))?.tools;
-      const skills = yield* skillsMentioned(location, text, tools);
+      const skills = yield* skillsMentioned(
+        location,
+        turnInput.message.text,
+        tools,
+        turnInput.inlineContextLength ?? 0,
+      );
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput, tools);
       if (!sending()) return;

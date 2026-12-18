@@ -33,6 +33,8 @@ import { toolOutputImages } from "@harpia/shared/toolOutput";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -354,6 +356,7 @@ const openHarness = Effect.fn("openHarness")(function* (
     options?: ReadonlyArray<ProviderOptionSelection>;
     interactionMode?: Policy["interactionMode"];
     cwd?: string | null;
+    external?: boolean;
     exitCode?: Effect.Effect<number>;
     bgCompaction?: boolean | Effect.Effect<boolean>;
     skipEnsure?: boolean;
@@ -413,7 +416,7 @@ const openHarness = Effect.fn("openHarness")(function* (
         Effect.succeed({
           url: "http://test.invalid",
           version: "1.14.19",
-          external: opts.exitCode === undefined,
+          external: opts.external ?? opts.exitCode === undefined,
           exitCode: opts.exitCode ?? null,
         }),
       createOpenCodeSdkClient: () => client,
@@ -1029,6 +1032,136 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
       assert.equal(skillAction(perms.get(child)!, "grill-me"), "deny");
       assert.equal(skillAction(perms.get(child)!, "deploy"), "deny");
     }),
+  );
+
+  it.effect(
+    "resolves inline $skill chips from app.skills with location and respects disabledSkills",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-skill-" });
+        const emailPath = path.join(dir, "email-any", "SKILL.md");
+        const blockedPath = path.join(dir, "blocked", "SKILL.md");
+        yield* fs.makeDirectory(path.dirname(emailPath), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(blockedPath), { recursive: true });
+        yield* fs.writeFileString(
+          emailPath,
+          "---\nname: email-any\ndisable-model-invocation: true\n---\n# Email Any\nDraft naturally.\n",
+        );
+        yield* fs.writeFileString(blockedPath, "SECRET_BLOCKED_SKILL");
+
+        const sent: Array<Array<{ type?: string; text?: string }>> = [];
+        const { thread, threadId } = yield* openHarness({
+          suffix: "skill-chip",
+          external: false,
+          sdk: {
+            app: {
+              skills: async () =>
+                ok([
+                  { name: "email-any", location: emailPath, description: "Draft emails." },
+                  { name: "blocked", location: blockedPath, description: "Blocked." },
+                ]),
+            },
+          },
+          session: {
+            promptAsync: async (i: { parts: Array<{ type?: string; text?: string }> }) => (
+              sent.push(i.parts),
+              ok(true)
+            ),
+          },
+        });
+        yield* setUserTools(threadId, { disabledSkills: ["blocked"] });
+        yield* thread.startTurn("me ajuda a $email-any e $blocked");
+        const promptText = sent[0]?.find((part) => part.type === "text")?.text ?? "";
+        assert.include(promptText, "me ajuda a $email-any e blocked");
+        assert.include(promptText, `<skill name="email-any" location="${emailPath}">`);
+        assert.include(promptText, "# Email Any\nDraft naturally.");
+        assert.notInclude(promptText, "SECRET_BLOCKED_SKILL");
+        assert.notInclude(promptText, '<skill name="blocked"');
+
+        const externalSent: Array<Array<{ type?: string; text?: string }>> = [];
+        const externalHarness = yield* openHarness({
+          suffix: "skill-chip-external",
+          external: true,
+          sdk: {
+            app: {
+              skills: async () =>
+                ok([{ name: "email-any", location: emailPath, description: "Draft emails." }]),
+            },
+          },
+          session: {
+            promptAsync: async (i: { parts: Array<{ type?: string; text?: string }> }) => (
+              externalSent.push(i.parts),
+              ok(true)
+            ),
+          },
+        });
+        yield* externalHarness.thread.startTurn("use $email-any");
+        const externalPrompt = externalSent[0]?.find((part) => part.type === "text")?.text ?? "";
+        assert.include(externalPrompt, `<skill name="email-any" location="${emailPath}">`);
+        assert.include(externalPrompt, `Read the skill instructions at: ${emailPath}`);
+        assert.notInclude(externalPrompt, "# Email Any\nDraft naturally.");
+      }),
+  );
+
+  it.effect(
+    "does not scan <t3_context> or injected slash-only skill bodies for app.skills mentions",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-skill-boundary-" });
+        const deployPath = path.join(dir, "deploy", "SKILL.md");
+        const bodySkillPath = path.join(dir, "body-skill", "SKILL.md");
+        const ctxSkillPath = path.join(dir, "ctx-skill", "SKILL.md");
+        const realSkillPath = path.join(dir, "real-skill", "SKILL.md");
+        yield* fs.makeDirectory(path.dirname(deployPath), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(bodySkillPath), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(ctxSkillPath), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(realSkillPath), { recursive: true });
+        yield* fs.writeFileString(
+          deployPath,
+          "---\nname: deploy\ndisable-model-invocation: true\n---\nDeploy step referencing $body-skill.\n",
+        );
+        yield* fs.writeFileString(bodySkillPath, "BODY_SKILL_SHOULD_NOT_INJECT");
+        yield* fs.writeFileString(ctxSkillPath, "CTX_SKILL_SHOULD_NOT_INJECT");
+        yield* fs.writeFileString(realSkillPath, "REAL_SKILL_BODY");
+
+        const sent: Array<Array<{ type?: string; text?: string }>> = [];
+        const { thread, threadId } = yield* openHarness({
+          suffix: "skill-boundary",
+          external: false,
+          sdk: {
+            app: {
+              skills: async () =>
+                ok([
+                  { name: "body-skill", location: bodySkillPath, description: "Body skill." },
+                  { name: "ctx-skill", location: ctxSkillPath, description: "Context skill." },
+                  { name: "real-skill", location: realSkillPath, description: "Real skill." },
+                ]),
+            },
+          },
+          session: {
+            promptAsync: async (i: { parts: Array<{ type?: string; text?: string }> }) => (
+              sent.push(i.parts),
+              ok(true)
+            ),
+          },
+        });
+        yield* setUserTools(threadId, {
+          slashOnlySkills: [{ name: "deploy", path: deployPath }],
+        });
+        yield* thread.startTurn(
+          'Run $deploy and $real-skill now\n\n<t3_context version="1">\n<context kind="terminal" id="t1">\n  $ctx-skill <skill name="real-skill">\n</context>\n</t3_context>',
+        );
+        const promptText = sent[0]?.find((part) => part.type === "text")?.text ?? "";
+        assert.include(promptText, `<skill name="deploy" location="${deployPath}">`);
+        assert.include(promptText, `<skill name="real-skill" location="${realSkillPath}">`);
+        assert.include(promptText, "REAL_SKILL_BODY");
+        assert.notInclude(promptText, "BODY_SKILL_SHOULD_NOT_INJECT");
+        assert.notInclude(promptText, "CTX_SKILL_SHOULD_NOT_INJECT");
+      }),
   );
 
   it.effect(
