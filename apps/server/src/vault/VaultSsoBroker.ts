@@ -38,6 +38,7 @@ import { VaultService, type VaultActorContext } from "./VaultService.ts";
 import {
   buildSsoCliArgs,
   createSsoParseState,
+  expandTrustedAuthOrigins,
   feedSsoOutputChunk,
   type IncrementalSsoParseState,
   isUrlAllowedByOrigins,
@@ -566,7 +567,10 @@ const make = Effect.gen(function* () {
 
     const entry: ActiveChallengeEntry = {
       challenge: initialChallenge,
-      allowedAuthOrigins: input.resolution.allowedAuthOrigins,
+      allowedAuthOrigins: expandTrustedAuthOrigins(
+        input.resolution.allowedAuthOrigins,
+        profile.sso?.idpAdapter,
+      ),
       scrubTargets: input.resolution.scrubTargets,
       child,
       completionDeferred,
