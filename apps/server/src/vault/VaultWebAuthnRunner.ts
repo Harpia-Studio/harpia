@@ -75,6 +75,30 @@ function isLoopbackHost(hostname: string): boolean {
   return lower === "127.0.0.1" || lower === "localhost" || lower === "[::1]";
 }
 
+function extractLoopbackRedirectOrigin(verificationUrl: string): string | null {
+  try {
+    const parsed = new URL(verificationUrl);
+    const rawRedirect = parsed.searchParams.get("redirect_uri")?.trim();
+    if (!rawRedirect) return null;
+    const redirectUrl = new URL(rawRedirect);
+    if (redirectUrl.protocol === "http:" && isLoopbackHost(redirectUrl.hostname)) {
+      return redirectUrl.origin;
+    }
+  } catch {
+    // Ignore malformed URLs.
+  }
+  return null;
+}
+
+function isUrlOnOrigin(url: string, targetOrigin: string | null): boolean {
+  if (targetOrigin === null) return false;
+  try {
+    return new URL(url).origin === targetOrigin;
+  } catch {
+    return false;
+  }
+}
+
 export function isOriginAllowed(
   url: string,
   allowedAuthOrigins: ReadonlyArray<string>,
@@ -236,6 +260,11 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
     }
 
     const verificationUrl = challenge.verificationUrl.trim();
+    const loopbackCallbackOrigin = extractLoopbackRedirectOrigin(verificationUrl);
+    const isNavigationOriginAllowed = (url: string): boolean =>
+      isOriginAllowed(url, allowedAuthOrigins, allowLoopbackHttpForTest) ||
+      isUrlOnOrigin(url, loopbackCallbackOrigin);
+
     if (!isOriginAllowed(verificationUrl, allowedAuthOrigins, allowLoopbackHttpForTest)) {
       const blockedOrigin = formatBlockedOriginSummary(verificationUrl);
       yield* vault.recordSsoAuditInternal({
@@ -369,7 +398,7 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
             const request = route.request();
             if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
               const targetUrl = request.url();
-              if (!isOriginAllowed(targetUrl, allowedAuthOrigins, allowLoopbackHttpForTest)) {
+              if (!isNavigationOriginAllowed(targetUrl)) {
                 blockedOriginUrl = targetUrl;
                 await route.abort("blockedbyclient");
                 return;
@@ -412,7 +441,7 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
       }
 
       const landedUrl = page.url();
-      if (!isOriginAllowed(landedUrl, allowedAuthOrigins, allowLoopbackHttpForTest)) {
+      if (!isNavigationOriginAllowed(landedUrl)) {
         return yield* failOriginBlocked(landedUrl);
       }
 
@@ -483,11 +512,19 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
         }
 
         const currentUrl = page.url();
-        if (
-          currentUrl !== "about:blank" &&
-          !isOriginAllowed(currentUrl, allowedAuthOrigins, allowLoopbackHttpForTest)
-        ) {
+        if (currentUrl !== "about:blank" && !isNavigationOriginAllowed(currentUrl)) {
           return yield* failOriginBlocked(currentUrl);
+        }
+
+        // OAuth PKCE loopback callback (e.g. AWS CLI v2 http://127.0.0.1:<port>/oauth/callback):
+        // once the IdP redirects to the local CLI callback, wait briefly for the CLI to consume it.
+        if (isUrlOnOrigin(currentUrl, loopbackCallbackOrigin)) {
+          yield* Effect.sleep(Duration.millis(500));
+          const updatedPasskeyCount = yield* persistUpdatedSignCounters();
+          return {
+            outcome: "approved",
+            updatedPasskeyCount,
+          } satisfies VaultWebAuthnRunResult;
         }
 
         if (DateTime.toEpochMillis(DateTime.nowUnsafe()) > deadlineMs) {

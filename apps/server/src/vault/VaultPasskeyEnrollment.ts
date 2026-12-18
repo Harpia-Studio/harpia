@@ -25,7 +25,7 @@ import { VaultService, type VaultActorContext } from "./VaultService.ts";
 import { expandTrustedAuthOrigins, isUrlAllowedByOrigins } from "./VaultSsoParsers.ts";
 import { generateTotp, generateTotpWindow } from "./VaultTotp.ts";
 
-const DEFAULT_REGISTRATION_TIMEOUT_MS = 120_000;
+const DEFAULT_REGISTRATION_TIMEOUT_MS = 35_000;
 const DEFAULT_STEP_TIMEOUT_MS = 15_000;
 const DEFAULT_POLL_INTERVAL_MS = 250;
 const MAX_RETAINED_SESSIONS = 100;
@@ -76,6 +76,15 @@ const SUBMIT_SELECTORS = [
 function formatSafeOrigin(rawUrl: string): string {
   try {
     return new URL(rawUrl).origin;
+  } catch {
+    return "(invalid-url)";
+  }
+}
+
+function formatSafeLocation(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.origin}${parsed.pathname}`;
   } catch {
     return "(invalid-url)";
   }
@@ -785,8 +794,7 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
           if (currentMs >= deadlineMs) {
             return yield* new VaultOperationError({
               code: "execution_failed",
-              detail:
-                "Timed out waiting for the IdP WebAuthn passkey registration ceremony to complete.",
+              detail: `Timed out waiting for the IdP WebAuthn passkey registration ceremony at ${formatSafeLocation(ceremonyUrl)}.`,
             });
           }
 

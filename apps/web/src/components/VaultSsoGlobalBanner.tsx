@@ -87,13 +87,17 @@ export function VaultSsoGlobalBanner({
       id="vault-sso-global-banner"
       data-vault-sso-banner=""
       tabIndex={-1}
-      className="pointer-events-none fixed right-4 top-3 z-90 flex w-full max-w-md flex-col gap-2 outline-none"
+      className="fixed inset-0 z-90 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs outline-none [-webkit-app-region:no-drag]"
     >
-      {visibleEntries.map(({ environmentId, challenge }) => (
-        <div key={challenge.id} className="pointer-events-auto [-webkit-app-region:no-drag]">
-          <VaultSsoChallengeCard environmentId={environmentId} challenge={challenge} compact />
-        </div>
-      ))}
+      <div className="flex w-full max-w-md flex-col gap-3">
+        {visibleEntries.map(({ environmentId, challenge }) => (
+          <VaultSsoChallengeCard
+            key={challenge.id}
+            environmentId={environmentId}
+            challenge={challenge}
+          />
+        ))}
+      </div>
     </div>
   );
 }
