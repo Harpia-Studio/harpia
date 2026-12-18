@@ -5806,6 +5806,10 @@ export const layer = Layer.unwrap(
     const collabOption = yield* Effect.serviceOption(CollabClientService.CollabClientService);
     const emailOption = yield* Effect.serviceOption(EmailService.EmailService);
     const collabHostOption = yield* Effect.serviceOption(CollabHostService.CollabHostService);
+    const vaultSsoBrokerOption = yield* Effect.serviceOption(VaultSsoBroker.VaultSsoBroker);
+    const vaultPasskeyEnrollmentOption = yield* Effect.serviceOption(
+      VaultPasskeyEnrollment.VaultPasskeyEnrollment,
+    );
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -5965,6 +5969,15 @@ export const layer = Layer.unwrap(
                     : Layer.empty,
                   Option.isSome(collabHostOption)
                     ? Layer.succeed(CollabHostService.CollabHostService, collabHostOption.value)
+                    : Layer.empty,
+                  Option.isSome(vaultSsoBrokerOption)
+                    ? Layer.succeed(VaultSsoBroker.VaultSsoBroker, vaultSsoBrokerOption.value)
+                    : Layer.empty,
+                  Option.isSome(vaultPasskeyEnrollmentOption)
+                    ? Layer.succeed(
+                        VaultPasskeyEnrollment.VaultPasskeyEnrollment,
+                        vaultPasskeyEnrollmentOption.value,
+                      )
                     : Layer.empty,
                 ),
               ),
