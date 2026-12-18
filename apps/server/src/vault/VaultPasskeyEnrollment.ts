@@ -61,7 +61,9 @@ const TOTP_SELECTORS = [
   'input[name*="otp" i]',
   'input[name*="mfa" i]',
   'input[inputmode="numeric"]',
-  "input#awsui-input-0",
+  'input[id^="awsui-input-"][type="text"]',
+  'input[id^="awsui-input-"][type="tel"]',
+  'input[id^="awsui-input-"][type="number"]',
 ] as const;
 
 const SUBMIT_SELECTORS = [
@@ -615,6 +617,7 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
 
         const loadedUrl = yield* checkPageOriginAndCaptcha;
 
+        let lastStep = "loaded_page";
         if (input.useSealedCredentials === true) {
           const webMaterial = yield* vault.resolveWebAuthMaterialInternal(input.profileId);
           const webCred = webMaterial.webCredential;
@@ -644,11 +647,11 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
 
             yield* Effect.tryPromise({
               try: async () => {
-                // Wait briefly for SPA redirect/form render (e.g. AWS Access Portal -> signin.aws).
+                lastStep = "waiting_for_login_form";
                 await tryWaitForAnySelector(
                   page,
                   [...USERNAME_SELECTORS, ...PASSWORD_SELECTORS],
-                  Math.min(stepTimeoutMs, 6_000),
+                  Math.min(stepTimeoutMs, 12_000),
                 );
                 if (!isUrlAllowedByOrigins(page.url(), effectiveWebCredOrigins)) return;
 
@@ -658,6 +661,9 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
                   webCred.username,
                   stepTimeoutMs,
                 );
+                if (filledUser) {
+                  lastStep = "submitted_username";
+                }
                 if (filledUser && webCred.password !== null) {
                   const hasPasswordNow = await tryWaitForAnySelector(page, PASSWORD_SELECTORS, 800);
                   if (!hasPasswordNow) {
@@ -665,7 +671,7 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
                     await tryWaitForAnySelector(
                       page,
                       PASSWORD_SELECTORS,
-                      Math.min(stepTimeoutMs, 8_000),
+                      Math.min(stepTimeoutMs, 10_000),
                     );
                   }
                 }
@@ -679,7 +685,11 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
                     stepTimeoutMs,
                   );
                   if (filledPass) {
+                    lastStep = "submitted_password";
                     await tryClickFirstVisible(page, SUBMIT_SELECTORS, stepTimeoutMs);
+                    if (typeof page.waitForTimeout === "function") {
+                      await page.waitForTimeout(1_500);
+                    }
                   }
                 }
 
@@ -687,7 +697,7 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
                   const hasTotp = await tryWaitForAnySelector(
                     page,
                     TOTP_SELECTORS,
-                    Math.min(stepTimeoutMs, 8_000),
+                    Math.min(stepTimeoutMs, 10_000),
                   );
                   if (hasTotp && isUrlAllowedByOrigins(page.url(), effectiveWebCredOrigins)) {
                     const code = generateTotp(webCred.totpSecret);
@@ -699,6 +709,7 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
                       stepTimeoutMs,
                     );
                     if (filledTotp) {
+                      lastStep = "submitted_totp";
                       await tryClickFirstVisible(page, SUBMIT_SELECTORS, stepTimeoutMs);
                     }
                   }
@@ -706,39 +717,50 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
 
                 // For AWS IAM Identity Center, navigate from the Access Portal to MFA devices -> Register device -> Passkey/Security key.
                 if (idpAdapter === "aws_sso") {
-                  await page.waitForTimeout(2_000);
-                  await tryClickFirstVisible(
+                  lastStep = "waiting_for_aws_portal";
+                  const mfaLinkSelectors = [
+                    'a:has-text("MFA devices")',
+                    'button:has-text("MFA devices")',
+                    '[data-testid*="mfa"]',
+                  ];
+                  const foundMfa = await tryWaitForAnySelector(
                     page,
-                    [
-                      'a:has-text("MFA devices")',
-                      'button:has-text("MFA devices")',
-                      '[data-testid*="mfa"]',
-                    ],
-                    Math.min(stepTimeoutMs, 8_000),
+                    mfaLinkSelectors,
+                    Math.min(stepTimeoutMs, 12_000),
                   );
-                  await page.waitForTimeout(1_000);
-                  await tryClickFirstVisible(
-                    page,
-                    ['button:has-text("Register device")', 'a:has-text("Register device")'],
-                    Math.min(stepTimeoutMs, 8_000),
-                  );
-                  await page.waitForTimeout(1_000);
-                  await tryClickFirstVisible(
-                    page,
-                    [
-                      'label:has-text("Security key")',
-                      'label:has-text("Passkey")',
-                      'label:has-text("Built-in")',
-                      'input[value*="WEBAUTHN" i]',
-                      'input[value*="FIDO" i]',
-                    ],
-                    Math.min(stepTimeoutMs, 6_000),
-                  );
-                  await tryClickFirstVisible(
-                    page,
-                    ['button:has-text("Next")', ...SUBMIT_SELECTORS],
-                    Math.min(stepTimeoutMs, 6_000),
-                  );
+                  if (foundMfa) {
+                    lastStep = "clicked_mfa_devices";
+                    await tryClickFirstVisible(
+                      page,
+                      mfaLinkSelectors,
+                      Math.min(stepTimeoutMs, 5_000),
+                    );
+                    const registerSelectors = [
+                      'button:has-text("Register device")',
+                      'a:has-text("Register device")',
+                    ];
+                    if (await tryWaitForAnySelector(page, registerSelectors, 6_000)) {
+                      lastStep = "clicked_register_device";
+                      await tryClickFirstVisible(page, registerSelectors, 5_000);
+                      const passkeyOptionSelectors = [
+                        'label:has-text("Security key")',
+                        'label:has-text("Passkey")',
+                        'label:has-text("Built-in")',
+                        'input[value*="WEBAUTHN" i]',
+                        'input[value*="FIDO" i]',
+                      ];
+                      if (await tryWaitForAnySelector(page, passkeyOptionSelectors, 6_000)) {
+                        lastStep = "selected_passkey_option";
+                        await tryClickFirstVisible(page, passkeyOptionSelectors, 5_000);
+                        await tryClickFirstVisible(
+                          page,
+                          ['button:has-text("Next")', ...SUBMIT_SELECTORS],
+                          5_000,
+                        );
+                        lastStep = "awaiting_webauthn_ceremony";
+                      }
+                    }
+                  }
                 }
               },
               catch: (cause) =>
@@ -794,7 +816,7 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
           if (currentMs >= deadlineMs) {
             return yield* new VaultOperationError({
               code: "execution_failed",
-              detail: `Timed out waiting for the IdP WebAuthn passkey registration ceremony at ${formatSafeLocation(ceremonyUrl)}.`,
+              detail: `Timed out waiting for passkey registration (step=${lastStep}, url=${formatSafeLocation(ceremonyUrl)}).`,
             });
           }
 

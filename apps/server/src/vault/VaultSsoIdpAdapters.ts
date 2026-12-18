@@ -141,7 +141,9 @@ const AWS_SSO_ADAPTER: IdpAdapter = {
       'input[name="otp"]',
       'input[autocomplete="one-time-code"]',
       'input[inputmode="numeric"]',
-      "input#awsui-input-0",
+      'input[id^="awsui-input-"][type="text"]',
+      'input[id^="awsui-input-"][type="tel"]',
+      'input[id^="awsui-input-"][type="number"]',
     ],
     totpSubmit: [
       'button[data-testid="test-primary-button"]',
@@ -158,6 +160,8 @@ const AWS_SSO_ADAPTER: IdpAdapter = {
       'button[data-testid="allow-access-button"]',
       'button[data-testid="confirm-device-button"]',
       'button[name="allow"]',
+      'button:has-text("Allow access")',
+      'button:has-text("Confirm and continue")',
     ],
     successSelectors: [
       '[data-testid="sso-approved"]',
