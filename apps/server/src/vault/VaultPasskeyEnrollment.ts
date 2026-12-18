@@ -25,10 +25,11 @@ import { VaultService, type VaultActorContext } from "./VaultService.ts";
 import { expandTrustedAuthOrigins, isUrlAllowedByOrigins } from "./VaultSsoParsers.ts";
 import { generateTotp, generateTotpWindow } from "./VaultTotp.ts";
 
-const DEFAULT_REGISTRATION_TIMEOUT_MS = 35_000;
+const DEFAULT_REGISTRATION_TIMEOUT_MS = 90_000;
 const DEFAULT_STEP_TIMEOUT_MS = 15_000;
 const DEFAULT_POLL_INTERVAL_MS = 250;
 const MAX_RETAINED_SESSIONS = 100;
+const MAX_AUTOFILL_ITERATIONS = 24;
 
 const CAPTCHA_SELECTORS = [
   'iframe[src*="recaptcha"]',
@@ -68,11 +69,67 @@ const TOTP_SELECTORS = [
 
 const SUBMIT_SELECTORS = [
   'button[data-testid="test-primary-button"]',
+  'button[data-testid="test-next-button"]',
   "button#next_button",
   "button#signin_button",
   "button#mfa_submit",
   'button[type="submit"]',
   'input[type="submit"]',
+] as const;
+
+const AWS_MFA_SWITCHER_SELECTORS = [
+  'a:has-text("Choose another")',
+  'button:has-text("Choose another")',
+  'a:has-text("another MFA")',
+  'button:has-text("another MFA")',
+  'a:has-text("different MFA")',
+  'button:has-text("different MFA")',
+  'a:has-text("Sign in another way")',
+  'button:has-text("Sign in another way")',
+  'a:has-text("Try another way")',
+  'button:has-text("Try another way")',
+  'a:has-text("Use a different")',
+  'button:has-text("Use a different")',
+  'a:has-text("Authenticator app")',
+  'button:has-text("Authenticator app")',
+] as const;
+
+const AWS_TOTP_RADIO_SELECTORS = [
+  'input[type="radio"][value="TOTP"]',
+  'label:has-text("Authenticator app")',
+] as const;
+
+const AWS_PASSKEY_RADIO_SELECTORS = [
+  'input[type="radio"][value="WEBAUTHN_PLATFORM_AUTHENTICATOR"]',
+  'input[type="radio"][value="WEBAUTHN_SECURITY_KEY"]',
+  'label:has-text("Built-in authenticator")',
+  'label:has-text("Security key")',
+  'label:has-text("Passkey")',
+  'input[value*="WEBAUTHN" i]',
+  'input[value*="FIDO" i]',
+] as const;
+
+const AWS_DEVICE_NAME_SELECTORS = [
+  'input[name*="deviceName" i]',
+  'input[name*="name" i]',
+  'input[placeholder*="name" i]',
+  'input[id^="awsui-input-"][type="text"]',
+  'input[type="text"]',
+] as const;
+
+const AWS_POST_CEREMONY_CONFIRM_SELECTORS = [
+  'button[data-testid="test-primary-button"]',
+  'button[data-testid="test-done-button"]',
+  'button:has-text("Done")',
+  'button:has-text("Save")',
+  'button:has-text("Submit")',
+  'button:has-text("Continue")',
+  'button[type="submit"]',
+] as const;
+
+const AWS_COOKIE_DECLINE_SELECTORS = [
+  '[role="dialog"] button:has-text("Decline")',
+  'button:has-text("Decline")',
 ] as const;
 
 function formatSafeOrigin(rawUrl: string): string {
@@ -97,14 +154,19 @@ async function tryClickFirstVisible(
   selectors: ReadonlyArray<string>,
   timeoutMs: number,
 ): Promise<boolean> {
+  if (typeof page.locator !== "function") return false;
   for (const selector of selectors) {
     try {
       const locator = page.locator(selector).first();
       const visible = await locator.isVisible({ timeout: Math.min(timeoutMs, 1000) });
-      if (visible) {
-        await locator.click({ timeout: timeoutMs });
-        return true;
-      }
+      if (!visible) continue;
+      const disabled =
+        typeof locator.isDisabled === "function"
+          ? await locator.isDisabled({ timeout: 250 }).catch(() => false)
+          : false;
+      if (disabled) continue;
+      await locator.click({ timeout: timeoutMs });
+      return true;
     } catch {
       // Try next selector.
     }
@@ -112,48 +174,60 @@ async function tryClickFirstVisible(
   return false;
 }
 
-async function tryWaitForHostSuffix(
+async function hasAnyVisibleSelector(
   page: Page,
-  hostSuffix: string,
-  timeoutMs: number,
+  selectors: ReadonlyArray<string>,
 ): Promise<boolean> {
-  const maxAttempts = Math.max(1, Math.ceil(timeoutMs / 250));
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+  if (typeof page.locator !== "function") return false;
+  for (const selector of selectors) {
     try {
-      const current = new URL(page.url());
-      if (current.hostname.toLowerCase().endsWith(hostSuffix)) {
-        return true;
-      }
+      const visible = await page.locator(selector).first().isVisible({ timeout: 200 });
+      if (visible) return true;
     } catch {
-      // Keep polling.
-    }
-    if (attempt + 1 < maxAttempts && typeof page.waitForTimeout === "function") {
-      await page.waitForTimeout(250);
+      // Try next selector.
     }
   }
   return false;
 }
 
-async function tryWaitForAnySelector(
-  page: Page,
-  selectors: ReadonlyArray<string>,
-  timeoutMs: number,
-): Promise<boolean> {
-  const maxAttempts = Math.max(1, Math.ceil(timeoutMs / 250));
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    for (const selector of selectors) {
-      try {
-        const visible = await page.locator(selector).first().isVisible({ timeout: 200 });
-        if (visible) return true;
-      } catch {
-        // Keep polling.
-      }
+function buildAwsSecurityUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (!parsed.hostname.toLowerCase().endsWith(".awsapps.com")) {
+      return null;
     }
-    if (attempt + 1 < maxAttempts && typeof page.waitForTimeout === "function") {
-      await page.waitForTimeout(250);
+    if (parsed.hash.toLowerCase().includes("/security")) {
+      return null;
     }
+    const basePath = parsed.pathname.replace(/\/+$/, "") || "/start";
+    return `${parsed.origin}${basePath}/#/security`;
+  } catch {
+    return null;
   }
-  return false;
+}
+
+async function readSafePageHeading(page: Page): Promise<string | null> {
+  if (typeof page.evaluate !== "function") return null;
+  try {
+    const heading = await page.evaluate(() => {
+      const doc = (
+        globalThis as {
+          readonly document?: {
+            readonly querySelector?: (
+              selector: string,
+            ) => { readonly textContent?: string | null } | null;
+          };
+        }
+      ).document;
+      if (typeof doc?.querySelector !== "function") return null;
+      const el = doc.querySelector("h1, h2");
+      const text = el?.textContent?.trim();
+      return text && text.length > 0 ? text.slice(0, 80) : null;
+    });
+    return typeof heading === "string" && heading.length > 0 ? heading : null;
+  } catch {
+    return null;
+  }
 }
 
 const isVaultOperationError = Schema.is(VaultOperationError);
@@ -669,128 +743,282 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
 
             yield* Effect.tryPromise({
               try: async () => {
+                if (typeof page.locator !== "function") {
+                  return;
+                }
+
+                const waitBrief = async (ms: number) => {
+                  if (typeof page.waitForTimeout === "function") {
+                    await page.waitForTimeout(ms);
+                  }
+                };
+
+                const hasNewCredentialNow = async (): Promise<boolean> => {
+                  try {
+                    const creds = await readVirtualCredentials(cdp, authenticatorId!);
+                    return creds.some(
+                      (cred) =>
+                        typeof cred.credentialId === "string" &&
+                        cred.credentialId.length > 0 &&
+                        !seenCredentialIds.has(cred.credentialId),
+                    );
+                  } catch {
+                    return false;
+                  }
+                };
+
+                let submittedUsername = false;
+                let submittedPassword = false;
+                let submittedTotp = false;
+                let navigatedToAwsSecurity = false;
+                let clickedRegisterDevice = false;
+                let clickedUserMenu = false;
+                let idleIterations = 0;
+
                 lastStep = "waiting_for_login_form";
-                await tryWaitForAnySelector(
-                  page,
-                  [...USERNAME_SELECTORS, ...PASSWORD_SELECTORS],
-                  Math.min(stepTimeoutMs, 12_000),
-                );
-                if (!isUrlAllowedByOrigins(page.url(), effectiveWebCredOrigins)) return;
 
-                const filledUser = await tryFillFirstVisible(
-                  page,
-                  USERNAME_SELECTORS,
-                  webCred.username,
-                  stepTimeoutMs,
-                );
-                if (filledUser) {
-                  lastStep = "submitted_username";
-                }
-                if (filledUser && webCred.password !== null) {
-                  const hasPasswordNow = await tryWaitForAnySelector(page, PASSWORD_SELECTORS, 800);
-                  if (!hasPasswordNow) {
-                    await tryClickFirstVisible(page, SUBMIT_SELECTORS, stepTimeoutMs);
-                    await tryWaitForAnySelector(
-                      page,
-                      PASSWORD_SELECTORS,
-                      Math.min(stepTimeoutMs, 10_000),
-                    );
+                for (let iteration = 0; iteration < MAX_AUTOFILL_ITERATIONS; iteration += 1) {
+                  if (active.cancelled) return;
+                  if (await hasNewCredentialNow()) {
+                    lastStep = "ceremony_completed";
+                    return;
                   }
-                }
-                if (!isUrlAllowedByOrigins(page.url(), effectiveWebCredOrigins)) return;
 
-                if (webCred.password !== null) {
-                  const filledPass = await tryFillFirstVisible(
-                    page,
-                    PASSWORD_SELECTORS,
-                    webCred.password,
-                    stepTimeoutMs,
-                  );
-                  if (filledPass) {
-                    lastStep = "submitted_password";
-                    await tryClickFirstVisible(page, SUBMIT_SELECTORS, stepTimeoutMs);
-                    if (typeof page.waitForTimeout === "function") {
-                      await page.waitForTimeout(1_500);
-                    }
+                  const currentUrl = page.url();
+                  if (!isUrlAllowedByOrigins(currentUrl, effectiveWebCredOrigins)) {
+                    return;
                   }
-                }
 
-                if (webCred.totpSecret !== null) {
-                  const hasTotp = await tryWaitForAnySelector(
-                    page,
-                    TOTP_SELECTORS,
-                    Math.min(stepTimeoutMs, 10_000),
-                  );
-                  if (hasTotp && isUrlAllowedByOrigins(page.url(), effectiveWebCredOrigins)) {
-                    const code = generateTotp(webCred.totpSecret);
-                    dynamicSecrets.push({ name: "TOTP_CODE", value: code });
-                    const filledTotp = await tryFillFirstVisible(
-                      page,
-                      TOTP_SELECTORS,
-                      code,
-                      stepTimeoutMs,
-                    );
-                    if (filledTotp) {
-                      lastStep = "submitted_totp";
-                      await tryClickFirstVisible(page, SUBMIT_SELECTORS, stepTimeoutMs);
-                    }
+                  // Dismiss AWS Access Portal cookie banner if it is covering the page.
+                  if (await tryClickFirstVisible(page, AWS_COOKIE_DECLINE_SELECTORS, 1_000)) {
+                    idleIterations = 0;
+                    await waitBrief(300);
+                    continue;
                   }
-                }
 
-                // For AWS IAM Identity Center, wait for the redirect back to the Access Portal (*.awsapps.com)
-                // before clicking MFA devices -> Register device -> Passkey/Security key.
-                if (idpAdapter === "aws_sso") {
-                  lastStep = "waiting_for_aws_portal_redirect";
-                  const reachedPortal = await tryWaitForHostSuffix(
-                    page,
-                    ".awsapps.com",
-                    Math.min(stepTimeoutMs, 15_000),
-                  );
-                  if (!reachedPortal) return;
-
-                  lastStep = "waiting_for_aws_mfa_devices_link";
-                  const mfaLinkSelectors = [
-                    'a:has-text("MFA devices")',
-                    'button:has-text("MFA devices")',
-                  ];
-                  const foundMfa = await tryWaitForAnySelector(
-                    page,
-                    mfaLinkSelectors,
-                    Math.min(stepTimeoutMs, 12_000),
-                  );
-                  if (foundMfa) {
-                    lastStep = "clicked_mfa_devices";
-                    await tryClickFirstVisible(
+                  // 1. AWS MFA device type selection page (mfa/register): pick Passkey/Built-in -> Next.
+                  if (
+                    idpAdapter === "aws_sso" &&
+                    (await hasAnyVisibleSelector(page, AWS_PASSKEY_RADIO_SELECTORS))
+                  ) {
+                    const picked = await tryClickFirstVisible(
                       page,
-                      mfaLinkSelectors,
+                      AWS_PASSKEY_RADIO_SELECTORS,
                       Math.min(stepTimeoutMs, 5_000),
                     );
+                    if (picked) {
+                      lastStep = "selected_passkey_option";
+                      await waitBrief(200);
+                      await tryClickFirstVisible(
+                        page,
+                        [
+                          'button[data-testid="test-next-button"]',
+                          'button:has-text("Next")',
+                          ...SUBMIT_SELECTORS,
+                        ],
+                        Math.min(stepTimeoutMs, 5_000),
+                      );
+                      lastStep = "awaiting_webauthn_ceremony";
+                      return;
+                    }
+                  }
+
+                  // 2. AWS Access Portal (*.awsapps.com): open /#/security and click Register device.
+                  let currentHost = "";
+                  try {
+                    currentHost = new URL(currentUrl).hostname.toLowerCase();
+                  } catch {
+                    currentHost = "";
+                  }
+
+                  if (idpAdapter === "aws_sso" && currentHost.endsWith(".awsapps.com")) {
                     const registerSelectors = [
                       'button:has-text("Register device")',
                       'a:has-text("Register device")',
                     ];
-                    if (await tryWaitForAnySelector(page, registerSelectors, 8_000)) {
+                    if (
+                      !clickedRegisterDevice &&
+                      (await tryClickFirstVisible(
+                        page,
+                        registerSelectors,
+                        Math.min(stepTimeoutMs, 5_000),
+                      ))
+                    ) {
+                      clickedRegisterDevice = true;
                       lastStep = "clicked_register_device";
-                      await tryClickFirstVisible(page, registerSelectors, 5_000);
-                      const passkeyOptionSelectors = [
-                        'label:has-text("Security key")',
-                        'label:has-text("Passkey")',
-                        'label:has-text("Built-in")',
-                        'input[value*="WEBAUTHN" i]',
-                        'input[value*="FIDO" i]',
-                      ];
-                      if (await tryWaitForAnySelector(page, passkeyOptionSelectors, 8_000)) {
-                        lastStep = "selected_passkey_option";
-                        await tryClickFirstVisible(page, passkeyOptionSelectors, 5_000);
-                        await tryClickFirstVisible(
-                          page,
-                          ['button:has-text("Next")', ...SUBMIT_SELECTORS],
-                          5_000,
-                        );
-                        lastStep = "awaiting_webauthn_ceremony";
+                      idleIterations = 0;
+                      await waitBrief(1_000);
+                      continue;
+                    }
+
+                    if (!navigatedToAwsSecurity) {
+                      const securityUrl = buildAwsSecurityUrl(currentUrl);
+                      if (securityUrl !== null) {
+                        navigatedToAwsSecurity = true;
+                        lastStep = "navigating_to_aws_security";
+                        idleIterations = 0;
+                        await page.goto(securityUrl, {
+                          waitUntil: "domcontentloaded",
+                          timeout: stepTimeoutMs,
+                        });
+                        await waitBrief(1_000);
+                        continue;
+                      }
+                    }
+
+                    if (!clickedRegisterDevice && !clickedUserMenu) {
+                      const openedMenu = await tryClickFirstVisible(
+                        page,
+                        ['button[aria-label*="User related actions" i]'],
+                        2_000,
+                      );
+                      if (openedMenu) {
+                        clickedUserMenu = true;
+                        await waitBrief(300);
+                        if (
+                          await tryClickFirstVisible(
+                            page,
+                            ['[role="menuitem"]:has-text("Security")', 'a:has-text("Security")'],
+                            2_000,
+                          )
+                        ) {
+                          lastStep = "clicked_security_menu";
+                          idleIterations = 0;
+                          await waitBrief(1_000);
+                          continue;
+                        }
                       }
                     }
                   }
+
+                  // 3. Password step (optionally with username on the same form).
+                  if (
+                    !submittedPassword &&
+                    webCred.password !== null &&
+                    (await hasAnyVisibleSelector(page, PASSWORD_SELECTORS))
+                  ) {
+                    if (
+                      !submittedUsername &&
+                      (await hasAnyVisibleSelector(page, USERNAME_SELECTORS))
+                    ) {
+                      await tryFillFirstVisible(
+                        page,
+                        USERNAME_SELECTORS,
+                        webCred.username,
+                        stepTimeoutMs,
+                      );
+                      submittedUsername = true;
+                    }
+                    const filledPass = await tryFillFirstVisible(
+                      page,
+                      PASSWORD_SELECTORS,
+                      webCred.password,
+                      stepTimeoutMs,
+                    );
+                    if (filledPass) {
+                      submittedPassword = true;
+                      lastStep = "submitted_password";
+                      idleIterations = 0;
+                      await tryClickFirstVisible(page, SUBMIT_SELECTORS, stepTimeoutMs);
+                      await waitBrief(1_200);
+                      continue;
+                    }
+                  }
+
+                  // 4. Username-only step (before password is submitted).
+                  if (
+                    !submittedUsername &&
+                    (await hasAnyVisibleSelector(page, USERNAME_SELECTORS))
+                  ) {
+                    const filledUser = await tryFillFirstVisible(
+                      page,
+                      USERNAME_SELECTORS,
+                      webCred.username,
+                      stepTimeoutMs,
+                    );
+                    if (filledUser) {
+                      submittedUsername = true;
+                      lastStep = "submitted_username";
+                      idleIterations = 0;
+                      await tryClickFirstVisible(page, SUBMIT_SELECTORS, stepTimeoutMs);
+                      await waitBrief(900);
+                      continue;
+                    }
+                  }
+
+                  // 5. TOTP MFA step (and AWS MFA method switcher when account defaults to Passkey).
+                  if (
+                    webCred.totpSecret !== null &&
+                    !submittedTotp &&
+                    (submittedPassword || submittedUsername)
+                  ) {
+                    if (await hasAnyVisibleSelector(page, TOTP_SELECTORS)) {
+                      const code = generateTotp(webCred.totpSecret);
+                      dynamicSecrets.push({ name: "TOTP_CODE", value: code });
+                      const filledTotp = await tryFillFirstVisible(
+                        page,
+                        TOTP_SELECTORS,
+                        code,
+                        stepTimeoutMs,
+                      );
+                      if (filledTotp) {
+                        submittedTotp = true;
+                        lastStep = "submitted_totp";
+                        idleIterations = 0;
+                        await tryClickFirstVisible(page, SUBMIT_SELECTORS, stepTimeoutMs);
+                        await waitBrief(1_200);
+                        continue;
+                      }
+                    }
+
+                    if (
+                      submittedPassword &&
+                      (await hasAnyVisibleSelector(page, AWS_TOTP_RADIO_SELECTORS))
+                    ) {
+                      if (
+                        await tryClickFirstVisible(
+                          page,
+                          AWS_TOTP_RADIO_SELECTORS,
+                          Math.min(stepTimeoutMs, 3_000),
+                        )
+                      ) {
+                        lastStep = "selected_totp_mfa_method";
+                        idleIterations = 0;
+                        await waitBrief(200);
+                        await tryClickFirstVisible(
+                          page,
+                          [
+                            'button[data-testid="test-next-button"]',
+                            'button:has-text("Next")',
+                            ...SUBMIT_SELECTORS,
+                          ],
+                          Math.min(stepTimeoutMs, 3_000),
+                        );
+                        await waitBrief(900);
+                        continue;
+                      }
+                    }
+
+                    if (
+                      submittedPassword &&
+                      (await tryClickFirstVisible(
+                        page,
+                        AWS_MFA_SWITCHER_SELECTORS,
+                        Math.min(stepTimeoutMs, 3_000),
+                      ))
+                    ) {
+                      lastStep = "switched_mfa_method";
+                      idleIterations = 0;
+                      await waitBrief(900);
+                      continue;
+                    }
+                  }
+
+                  idleIterations += 1;
+                  if (idleIterations >= 12) {
+                    return;
+                  }
+                  await waitBrief(500);
                 }
               },
               catch: (cause) =>
@@ -844,9 +1072,11 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
 
           const currentMs = yield* Clock.currentTimeMillis;
           if (currentMs >= deadlineMs) {
+            const heading = yield* Effect.promise(() => readSafePageHeading(page));
+            const headingSuffix = heading !== null ? `, heading="${heading}"` : "";
             return yield* new VaultOperationError({
               code: "execution_failed",
-              detail: `Timed out waiting for passkey registration (step=${lastStep}, url=${formatSafeLocation(ceremonyUrl)}).`,
+              detail: `Timed out waiting for passkey registration (step=${lastStep}, url=${formatSafeLocation(ceremonyUrl)}${headingSuffix}).`,
             });
           }
 
@@ -860,6 +1090,49 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
         if (active.cancelled) {
           active.session = { ...active.session, status: "cancelled" };
           return active.session;
+        }
+
+        // AWS IAM Identity Center shows a post-ceremony device-name / Done confirmation screen
+        // before persisting the new passkey on its backend. Complete it before tearing down.
+        if (
+          idpAdapter === "aws_sso" &&
+          input.useSealedCredentials === true &&
+          typeof page.locator === "function"
+        ) {
+          yield* Effect.promise(async () => {
+            const deviceName =
+              typeof input.label === "string" && input.label.trim().length > 0
+                ? input.label.trim()
+                : "Harpia Passkey";
+            let filledName = false;
+            for (let attempt = 0; attempt < 16; attempt += 1) {
+              try {
+                const postUrl = page.url();
+                if (new URL(postUrl).hostname.toLowerCase().endsWith(".awsapps.com")) {
+                  break;
+                }
+              } catch {
+                // Ignore transient URL errors during navigation.
+              }
+              if (!filledName && (await hasAnyVisibleSelector(page, AWS_DEVICE_NAME_SELECTORS))) {
+                const filled = await tryFillFirstVisible(
+                  page,
+                  AWS_DEVICE_NAME_SELECTORS,
+                  deviceName,
+                  3_000,
+                );
+                if (filled) {
+                  filledName = true;
+                  await tryClickFirstVisible(page, AWS_POST_CEREMONY_CONFIRM_SELECTORS, 3_000);
+                }
+              } else {
+                await tryClickFirstVisible(page, AWS_POST_CEREMONY_CONFIRM_SELECTORS, 1_500);
+              }
+              if (typeof page.waitForTimeout === "function") {
+                await page.waitForTimeout(400);
+              }
+            }
+          });
         }
 
         if (
