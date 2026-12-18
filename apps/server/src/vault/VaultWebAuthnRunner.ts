@@ -316,7 +316,7 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
       );
 
     const { page, cdp } = lease;
-    let authenticatorId: string | null = null;
+    const authenticatorIds: Array<string> = [];
     const injectedPasskeys: Array<InjectedPasskeyTracker> = [];
     let blockedOriginUrl: string | null = null;
 
@@ -344,24 +344,34 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
 
     const persistUpdatedSignCounters = Effect.fn("VaultWebAuthnRunner.persistUpdatedSignCounters")(
       function* () {
-        if (authenticatorId === null || injectedPasskeys.length === 0) {
+        if (authenticatorIds.length === 0 || injectedPasskeys.length === 0) {
           return 0;
         }
-        const credentialsResult = yield* Effect.tryPromise({
-          try: () => cdp.send("WebAuthn.getCredentials", { authenticatorId: authenticatorId! }),
-          catch: () =>
-            new VaultOperationError({
-              code: "execution_failed",
-              detail: "WebAuthn.getCredentials failed",
-            }),
-        }).pipe(Effect.orElseSucceed(() => null));
+        const allCredentials: Array<{
+          readonly credentialId: string;
+          readonly rpId?: string;
+          readonly signCount: number;
+        }> = [];
+        for (const currentAuthId of authenticatorIds) {
+          const credentialsResult = yield* Effect.tryPromise({
+            try: () => cdp.send("WebAuthn.getCredentials", { authenticatorId: currentAuthId }),
+            catch: () =>
+              new VaultOperationError({
+                code: "execution_failed",
+                detail: "WebAuthn.getCredentials failed",
+              }),
+          }).pipe(Effect.orElseSucceed(() => null));
+          if (credentialsResult !== null) {
+            allCredentials.push(...credentialsResult.credentials);
+          }
+        }
 
-        if (credentialsResult === null) {
+        if (allCredentials.length === 0) {
           return 0;
         }
 
         let updatedCount = 0;
-        for (const cred of credentialsResult.credentials) {
+        for (const cred of allCredentials) {
           const matched = injectedPasskeys.find(
             (entry) =>
               entry.credentialIdB64 === cred.credentialId &&
@@ -455,34 +465,40 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
         yield* Effect.tryPromise({
           try: async () => {
             await cdp.send("WebAuthn.enable", { enableUI: false });
-            const added = await cdp.send("WebAuthn.addVirtualAuthenticator", {
-              options: {
-                protocol: "ctap2",
-                transport: "internal",
-                hasResidentKey: true,
-                hasUserVerification: true,
-                isUserVerified: true,
-                automaticPresenceSimulation: true,
-              },
-            });
-            authenticatorId = added.authenticatorId;
+            for (const transport of ["internal", "usb"] as const) {
+              const added = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+                options: {
+                  protocol: "ctap2",
+                  transport,
+                  hasResidentKey: true,
+                  hasUserVerification: true,
+                  isUserVerified: true,
+                  automaticPresenceSimulation: true,
+                },
+              });
+              if (!authenticatorIds.includes(added.authenticatorId)) {
+                authenticatorIds.push(added.authenticatorId);
+              }
+            }
             for (const passkey of matchingPasskeys) {
               const credentialIdB64 = base64UrlToBase64(passkey.credentialIdB64Url);
               const userHandleB64 =
                 passkey.userHandleB64Url !== undefined
                   ? base64UrlToBase64(passkey.userHandleB64Url)
                   : undefined;
-              await cdp.send("WebAuthn.addCredential", {
-                authenticatorId: added.authenticatorId,
-                credential: {
-                  credentialId: credentialIdB64,
-                  isResidentCredential: true,
-                  rpId: passkey.rpId,
-                  privateKey: passkey.privateKeyPkcs8B64,
-                  ...(userHandleB64 !== undefined ? { userHandle: userHandleB64 } : {}),
-                  signCount: passkey.signCounter,
-                },
-              });
+              for (const currentAuthId of authenticatorIds) {
+                await cdp.send("WebAuthn.addCredential", {
+                  authenticatorId: currentAuthId,
+                  credential: {
+                    credentialId: credentialIdB64,
+                    isResidentCredential: true,
+                    rpId: passkey.rpId,
+                    privateKey: passkey.privateKeyPkcs8B64,
+                    ...(userHandleB64 !== undefined ? { userHandle: userHandleB64 } : {}),
+                    signCount: passkey.signCounter,
+                  },
+                });
+              }
               injectedPasskeys.push({
                 id: passkey.id,
                 rpId: passkey.rpId,

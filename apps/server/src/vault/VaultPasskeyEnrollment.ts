@@ -132,13 +132,6 @@ const AWS_COOKIE_DECLINE_SELECTORS = [
   'button:has-text("Decline")',
 ] as const;
 
-const AWS_PORTAL_READY_SELECTORS = [
-  'button:has-text("Register device")',
-  'a:has-text("Register device")',
-  'button[aria-label*="User related actions" i]',
-  'a[href*="/preferences"]',
-] as const;
-
 function formatSafeOrigin(rawUrl: string): string {
   try {
     return new URL(rawUrl).origin;
@@ -251,16 +244,34 @@ async function readSafePageHeading(page: Page): Promise<string | null> {
       const doc = (
         globalThis as {
           readonly document?: {
-            readonly querySelector?: (
-              selector: string,
-            ) => { readonly textContent?: string | null } | null;
+            readonly querySelectorAll?: (selector: string) => Iterable<{
+              readonly textContent?: string | null;
+              readonly offsetParent?: unknown;
+            }>;
+          };
+          readonly getComputedStyle?: (el: unknown) => {
+            readonly display?: string;
+            readonly visibility?: string;
           };
         }
       ).document;
-      if (typeof doc?.querySelector !== "function") return null;
-      const el = doc.querySelector("h1, h2");
-      const text = el?.textContent?.trim();
-      return text && text.length > 0 ? text.slice(0, 80) : null;
+      if (typeof doc?.querySelectorAll !== "function") return null;
+      const getStyle = (
+        globalThis as {
+          readonly getComputedStyle?: (el: unknown) => {
+            readonly display?: string;
+            readonly visibility?: string;
+          };
+        }
+      ).getComputedStyle;
+      for (const el of doc.querySelectorAll("h1, h2")) {
+        const style = typeof getStyle === "function" ? getStyle(el) : null;
+        if (style?.display === "none" || style?.visibility === "hidden") continue;
+        if ("offsetParent" in el && el.offsetParent === null) continue;
+        const text = el.textContent?.trim();
+        if (text && text.length > 0) return text.slice(0, 80);
+      }
+      return null;
     });
     return typeof heading === "string" && heading.length > 0 ? heading : null;
   } catch {
@@ -469,6 +480,18 @@ async function readVirtualCredentials(
   return Array.isArray(response.credentials) ? response.credentials : [];
 }
 
+async function readVirtualCredentialsFromAll(
+  cdp: CDPSession,
+  authenticatorIds: ReadonlyArray<string>,
+): Promise<ReadonlyArray<CdpWebAuthnCredential>> {
+  const all: Array<CdpWebAuthnCredential> = [];
+  for (const authenticatorId of authenticatorIds) {
+    const creds = await readVirtualCredentials(cdp, authenticatorId);
+    all.push(...creds);
+  }
+  return all;
+}
+
 export class VaultPasskeyEnrollment extends Context.Service<
   VaultPasskeyEnrollment,
   {
@@ -581,15 +604,14 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
       const dynamicSecrets: Array<ScrubTarget | string> = [];
       let lease: ServerBrowser.EphemeralHeadlessBrowserLease | null = null;
       let leaseClosed = false;
-      let authenticatorId: string | null = null;
+      const authenticatorIds: Array<string> = [];
       let blockedOriginUrl: string | null = null;
 
       const closeLeaseIdempotent = async () => {
         if (leaseClosed || lease === null) return;
         leaseClosed = true;
         const currentLease = lease;
-        const currentAuthId = authenticatorId;
-        if (currentAuthId !== null) {
+        for (const currentAuthId of authenticatorIds) {
           try {
             await currentLease.cdp.send("WebAuthn.removeVirtualAuthenticator", {
               authenticatorId: currentAuthId,
@@ -631,20 +653,30 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
         yield* Effect.tryPromise({
           try: async () => {
             await cdp.send("WebAuthn.enable", { enableUI: false });
-            const added = (await cdp.send("WebAuthn.addVirtualAuthenticator", {
-              options: {
-                protocol: "ctap2",
-                transport: "internal",
-                hasResidentKey: true,
-                hasUserVerification: true,
-                isUserVerified: true,
-                automaticPresenceSimulation: true,
-              },
-            })) as { readonly authenticatorId?: string };
-            if (typeof added.authenticatorId !== "string" || added.authenticatorId.length === 0) {
+            // Attach both internal (platform) and usb (cross-platform) virtual authenticators so
+            // IdPs can register either Built-in authenticator or Security key depending on platform rules.
+            for (const transport of ["internal", "usb"] as const) {
+              const added = (await cdp.send("WebAuthn.addVirtualAuthenticator", {
+                options: {
+                  protocol: "ctap2",
+                  transport,
+                  hasResidentKey: true,
+                  hasUserVerification: true,
+                  isUserVerified: true,
+                  automaticPresenceSimulation: true,
+                },
+              })) as { readonly authenticatorId?: string };
+              if (
+                typeof added.authenticatorId === "string" &&
+                added.authenticatorId.length > 0 &&
+                !authenticatorIds.includes(added.authenticatorId)
+              ) {
+                authenticatorIds.push(added.authenticatorId);
+              }
+            }
+            if (authenticatorIds.length === 0) {
               throw new Error("CDP did not return a virtual authenticatorId.");
             }
-            authenticatorId = added.authenticatorId;
           },
           catch: (cause) =>
             new VaultOperationError({
@@ -689,7 +721,7 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
         }
 
         const baselineCredentials = yield* Effect.tryPromise({
-          try: () => readVirtualCredentials(cdp, authenticatorId!),
+          try: () => readVirtualCredentialsFromAll(cdp, authenticatorIds),
           catch: (cause) =>
             new VaultOperationError({
               code: "execution_failed",
@@ -806,8 +838,8 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
         let submittedTotp = false;
         let securityNavAttempts = 0;
         let lastSecurityNavAtMs = 0;
+        let firstSeenPortalAtMs = 0;
         let clickedRegisterDevice = false;
-        let clickedUserMenu = false;
         let submittedPasskeyOption = false;
 
         const runOneAutofillStep = async (currentUrl: string, currentMs: number): Promise<void> => {
@@ -855,15 +887,22 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
             }
           }
 
-          // 2. AWS Access Portal (*.awsapps.com): wait for shell, open /#/security, click Register device.
+          // 2. AWS Access Portal (*.awsapps.com): open /#/security and click Register device.
           let currentHost = "";
+          let currentHash = "";
           try {
-            currentHost = new URL(currentUrl).hostname.toLowerCase();
+            const parsedUrl = new URL(currentUrl);
+            currentHost = parsedUrl.hostname.toLowerCase();
+            currentHash = parsedUrl.hash;
           } catch {
             currentHost = "";
+            currentHash = "";
           }
 
           if (idpAdapter === "aws_sso" && currentHost.endsWith(".awsapps.com")) {
+            if (firstSeenPortalAtMs === 0) {
+              firstSeenPortalAtMs = currentMs;
+            }
             const registerSelectors = [
               'button:has-text("Register device")',
               'a:has-text("Register device")',
@@ -878,49 +917,34 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
               return;
             }
 
-            const portalReady = await hasAnyVisibleSelector(page, AWS_PORTAL_READY_SELECTORS);
-            if (!portalReady) {
-              lastStep = "waiting_for_aws_portal_ready";
-              return;
-            }
-
             const securityUrl = buildAwsSecurityUrl(currentUrl);
+            // Once the SPA has populated "#/" (or after 2.5s on "/start/"), navigate straight to "#/security".
+            const readyForSecurityNav =
+              currentHash.startsWith("#/") || currentMs - firstSeenPortalAtMs >= 2_500;
             if (
+              readyForSecurityNav &&
               securityUrl !== null &&
-              securityNavAttempts < 3 &&
-              currentMs - lastSecurityNavAtMs >= 2_500
+              securityNavAttempts < 4 &&
+              currentMs - lastSecurityNavAtMs >= 2_000
             ) {
               securityNavAttempts += 1;
               lastSecurityNavAtMs = currentMs;
               lastStep = "navigating_to_aws_security";
-              await page.goto(securityUrl, {
-                waitUntil: "domcontentloaded",
-                timeout: stepTimeoutMs,
-              });
+              if (currentHash.startsWith("#/") && typeof page.evaluate === "function") {
+                await page.evaluate(() => {
+                  const loc = (globalThis as { readonly location?: { hash: string } }).location;
+                  if (loc !== undefined) {
+                    loc.hash = "#/security";
+                  }
+                });
+              } else {
+                await page.goto(securityUrl, {
+                  waitUntil: "domcontentloaded",
+                  timeout: stepTimeoutMs,
+                });
+              }
               await waitBrief(600);
               return;
-            }
-
-            if (!clickedRegisterDevice && !clickedUserMenu) {
-              const openedMenu = await tryClickFirstVisible(
-                page,
-                ['button[aria-label*="User related actions" i]'],
-                2_000,
-              );
-              if (openedMenu) {
-                clickedUserMenu = true;
-                await waitBrief(300);
-                if (
-                  await tryClickFirstVisible(
-                    page,
-                    ['[role="menuitem"]:has-text("Security")', 'a:has-text("Security")'],
-                    2_000,
-                  )
-                ) {
-                  lastStep = "clicked_security_menu";
-                  await waitBrief(600);
-                }
-              }
             }
             return;
           }
@@ -1044,7 +1068,7 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
           ceremonyUrl = yield* checkPageOriginAndCaptcha;
 
           const credentials = yield* Effect.tryPromise({
-            try: () => readVirtualCredentials(cdp, authenticatorId!),
+            try: () => readVirtualCredentialsFromAll(cdp, authenticatorIds),
             catch: (cause) =>
               new VaultOperationError({
                 code: "execution_failed",
