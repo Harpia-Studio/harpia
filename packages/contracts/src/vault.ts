@@ -569,6 +569,18 @@ export const VaultDiscoverLocalClisResult = Schema.Struct({
 });
 export type VaultDiscoverLocalClisResult = typeof VaultDiscoverLocalClisResult.Type;
 
+export const VaultPreviewTotpCodeInput = Schema.Struct({
+  profileId: VaultCliProfileId,
+});
+export type VaultPreviewTotpCodeInput = typeof VaultPreviewTotpCodeInput.Type;
+
+export const VaultPreviewTotpCodeResult = Schema.Struct({
+  code: TrimmedNonEmptyString,
+  expiresInSeconds: Schema.Int,
+  periodSeconds: Schema.Int,
+});
+export type VaultPreviewTotpCodeResult = typeof VaultPreviewTotpCodeResult.Type;
+
 export const VaultRunCliInput = Schema.Struct({
   profileName: VaultProfileSlug,
   args: Schema.Array(Schema.String),

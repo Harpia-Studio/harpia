@@ -21,6 +21,7 @@ import {
   CheckCircle2Icon,
   ChevronDownIcon,
   ChevronRightIcon,
+  CopyIcon,
   DownloadIcon,
   ExternalLinkIcon,
   HelpCircleIcon,
@@ -313,9 +314,27 @@ export function VaultCliProfilesSection({
                       </Button>
                     ) : null}
                     {showWebAuthButton ? (
-                      <Button size="xs" variant="outline" onClick={() => setWebAuthTarget(profile)}>
+                      <Button
+                        size="xs"
+                        variant={
+                          isSsoEnabled &&
+                          profileWebCredential !== undefined &&
+                          activePasskeyCount === 0
+                            ? "default"
+                            : "outline"
+                        }
+                        onClick={() => setWebAuthTarget(profile)}
+                      >
                         <KeyRoundIcon className="size-3" aria-hidden />
-                        <T>Auto-Login & Passkey</T>
+                        {isSsoEnabled && activePasskeyCount === 0 ? (
+                          profileWebCredential !== undefined ? (
+                            <T>Continue setup</T>
+                          ) : (
+                            <T>Set up Auto-Login</T>
+                          )
+                        ) : (
+                          <T>Auto-Login &amp; Passkey</T>
+                        )}
                       </Button>
                     ) : null}
                     {canUpsertProfile ? (
@@ -1551,6 +1570,7 @@ function VaultWebAuthPasskeysDialog({
   const gt = useGT();
   const upsertWebCredCmd = useAtomCommand(vaultAtoms.upsertWebCredential, { reportFailure: false });
   const deleteWebCredCmd = useAtomCommand(vaultAtoms.deleteWebCredential, { reportFailure: false });
+  const previewTotpCmd = useAtomCommand(vaultAtoms.previewTotpCode, { reportFailure: false });
   const startPasskeyRegCmd = useAtomCommand(vaultAtoms.startPasskeyRegistration, {
     reportFailure: false,
   });
@@ -1563,6 +1583,7 @@ function VaultWebAuthPasskeysDialog({
   const canUpsertWebCredPerm = useAtomValue(
     vaultAtoms.upsertWebCredential.permissionAtom(environmentId),
   );
+  const canPreviewTotpPerm = useAtomValue(vaultAtoms.previewTotpCode.permissionAtom(environmentId));
   const canDeleteWebCredPerm = useAtomValue(
     vaultAtoms.deleteWebCredential.permissionAtom(environmentId),
   );
@@ -1596,6 +1617,46 @@ function VaultWebAuthPasskeysDialog({
   const [credError, setCredError] = useState<string | null>(null);
   const [savingCred, setSavingCred] = useState(false);
   const [deletingCred, setDeletingCred] = useState(false);
+  const [totpPreview, setTotpPreview] = useState<{
+    readonly code: string;
+    readonly expiresInSeconds: number;
+  } | null>(null);
+  const [loadingTotpPreview, setLoadingTotpPreview] = useState(false);
+
+  const handleFetchTotpPreview = async () => {
+    if (!canPreviewTotpPerm || loadingTotpPreview) return;
+    setLoadingTotpPreview(true);
+    setCredError(null);
+    const res = await previewTotpCmd({
+      environmentId,
+      input: { profileId: profile.id },
+    });
+    setLoadingTotpPreview(false);
+    if (AsyncResult.isSuccess(res)) {
+      setTotpPreview({
+        code: res.value.code,
+        expiresInSeconds: res.value.expiresInSeconds,
+      });
+    } else {
+      setCredError(String(res.cause));
+    }
+  };
+
+  const handleCopyTotpCode = async () => {
+    if (totpPreview === null) return;
+    try {
+      await navigator.clipboard.writeText(totpPreview.code);
+      toastManager.add({
+        type: "success",
+        title: gt`Copied 6-digit code`,
+      });
+    } catch {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not copy code to clipboard`,
+      });
+    }
+  };
 
   const [registrationUrl, setRegistrationUrl] = useState(securityPageUrl ?? "");
   const [passkeyError, setPasskeyError] = useState<string | null>(null);
@@ -1644,13 +1705,20 @@ function VaultWebAuthPasskeysDialog({
     });
     setSavingCred(false);
     if (AsyncResult.isSuccess(res)) {
+      const savedHasTotp = res.value.hasTotp;
       setPassword("");
       setTotpSecret("");
       setClearTotp(false);
+      if (!savedHasTotp) {
+        setTotpPreview(null);
+      }
       toastManager.add({
         type: "success",
         title: gt`Sign-in credentials saved for ${{ name: profile.name }}`,
       });
+      if (savedHasTotp && canPreviewTotpPerm) {
+        void handleFetchTotpPreview();
+      }
     } else {
       setCredError(String(res.cause));
     }
@@ -2025,6 +2093,62 @@ function VaultWebAuthPasskeysDialog({
                     />
                     <T>Remove saved 2FA key on save</T>
                   </label>
+                ) : null}
+
+                {webCredential?.hasTotp && canPreviewTotpPerm ? (
+                  <div className="mt-1 grid gap-2 rounded-md bg-muted/40 p-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-foreground">
+                        <T>6-digit Authenticator code</T>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {totpPreview !== null ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() => void handleCopyTotpCode()}
+                          >
+                            <CopyIcon className="size-3" aria-hidden />
+                            <T>Copy code</T>
+                          </Button>
+                        ) : null}
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={loadingTotpPreview}
+                          onClick={() => void handleFetchTotpPreview()}
+                        >
+                          <RefreshCwIcon
+                            className={`size-3 ${loadingTotpPreview ? "animate-spin motion-reduce:animate-none" : ""}`}
+                            aria-hidden
+                          />
+                          {totpPreview !== null ? <T>Refresh</T> : <T>Show 6-digit code</T>}
+                        </Button>
+                      </div>
+                    </div>
+                    {totpPreview !== null ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <code className="font-mono text-base font-semibold tracking-widest text-foreground">
+                          {totpPreview.code.length === 6
+                            ? `${totpPreview.code.slice(0, 3)} ${totpPreview.code.slice(3)}`
+                            : totpPreview.code}
+                        </code>
+                        <span className="text-muted-foreground">
+                          <T>
+                            Valid for ~<Var>{totpPreview.expiresInSeconds}</Var>s
+                          </T>
+                        </span>
+                      </div>
+                    ) : null}
+                    <p className="text-muted-foreground">
+                      <T>
+                        Use this code to finish &quot;Assign MFA&quot; in your provider&apos;s
+                        Authenticator setup.
+                      </T>
+                    </p>
+                  </div>
                 ) : null}
               </div>
 

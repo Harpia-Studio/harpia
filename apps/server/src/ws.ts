@@ -4390,6 +4390,8 @@ export const layerWsRpc = (
         [WS_METHODS.vaultStartCliSsoLogin]: (input) =>
           withVaultSsoBroker((broker) => broker.startCliSsoLogin(input, { actor: "user" })),
         [WS_METHODS.vaultDiscoverLocalClis]: () => withVaultService((v) => v.discoverLocalClis()),
+        [WS_METHODS.vaultPreviewTotpCode]: (input) =>
+          withVaultService((v) => v.previewTotpCode(input, { actor: "user" })),
         [WS_METHODS.securityGetAuditLog]: (input) =>
           withSealedAudit((a) => a.list({ domain: input.domain, limit: input.limit })),
         [WS_METHODS.securityVerifyAuditLog]: () => withSealedAudit((a) => a.verify()),

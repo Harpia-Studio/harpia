@@ -25681,6 +25681,8 @@
   "5b6a9c94f3bc6780": ["Imported ", ["count"], " CLI profiles"],
   "00879399389b2f2d": ["Some profiles failed to import: ", ["detail"]],
   "71036b2d86013f71": "Rescan local CLIs",
+  "21857215b1fa7b0f": "Copied 6-digit code",
+  "d4ea5febf7ccf5d4": "Could not copy code to clipboard",
   "dba2f35bebd51d23": "Enter your email or username.",
   "fe363cb15b9391d0": ["Sign-in credentials saved for ", ["name"]],
   "e5e23adda3b8210a": ["Sign-in credentials removed for ", ["name"]],
@@ -25725,6 +25727,8 @@
   ],
   "d767248f5efc3505": "Starting...",
   "2914e776e3c143c7": "Start SSO Login",
+  "fdc7266eeaaaf170": "Continue setup",
+  "1d817e36ea41d89f": "Set up Auto-Login",
   "38a10d9661ea1d08": "Auto-Login & Passkey",
   "c3a8043e2f57b245": [
     "Delete CLI profile ",
@@ -25819,6 +25823,17 @@
   "4d8f0b88c6cbb893": "Click \"Can't scan it?\" and paste the setup key below.",
   "64a60222fb1b3fd1": "In your account's 2FA / Authenticator app setup, click \"Enter a setup key\" or \"Can't scan QR code\" and paste the key below.",
   "94bae08a1eae144a": "Remove saved 2FA key on save",
+  "9b128ff334a7e8b4": "6-digit Authenticator code",
+  "28fbfafe95ecf9bd": "Show 6-digit code",
+  "100ad89a19baa4f7": [
+    "Valid for ~",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "s"
+  ],
+  "a38d64385df994f7": "Use this code to finish \"Assign MFA\" in your provider's Authenticator setup.",
   "ece5e10bd5b5769d": "Saving...",
   "214c18859bee15fa": "Save credentials",
   "c7a83675c662ae1f": "2. Harpia Passkey (optional)",
