@@ -316,6 +316,27 @@ export function VaultSsoChallengeCard({
         </div>
       ) : null}
 
+      {challenge.status === "authenticating" || busyAction === "approve_auto_login" ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-start gap-2.5 rounded-lg border border-border/70 bg-muted/40 px-3 py-2.5 text-xs transition-opacity duration-200 ease-out motion-reduce:transition-none"
+        >
+          <Spinner size="xs" className="mt-0.5 shrink-0" aria-hidden />
+          <div className="grid gap-0.5">
+            <span className="font-medium text-foreground">
+              <T>Signing in automatically in the background...</T>
+            </span>
+            <span className="text-muted-foreground">
+              <T>
+                Using your sealed credentials and 2FA key. No browser window needed. Usually
+                finishes in 5-15 seconds.
+              </T>
+            </span>
+          </div>
+        </div>
+      ) : null}
+
       {showCaptchaBanner ? (
         <Alert variant="warning" size="compact">
           <AlertTriangleIcon aria-hidden />
