@@ -2,12 +2,20 @@ name: Desktop Release
 
 on:
   push:
-    tags:
-      - "v*.*.*"
+    branches:
+      - main
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - "apps/marketing/**"
+      - "apps/mobile/**"
+      - "apps/mobile-nitro/**"
+      - "LICENSE"
+      - "TRADEMARK.md"
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading v (e.g. 0.1.16). Defaults to apps/desktop/package.json."
+        description: "Release version without leading v (e.g. 0.1.16). Leave empty to auto-bump from latest tag."
         required: false
         type: string
       prerelease:
@@ -29,6 +37,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
+      should_release: ${{ steps.meta.outputs.should_release }}
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
@@ -36,10 +45,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          fetch-depth: 0
           sparse-checkout: |
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
+
+      - name: Setup Node toolchain
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install: "false"
 
       - name: Resolve release metadata
         id: meta
@@ -51,10 +66,23 @@ jobs:
           set -euo pipefail
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             version="${GITHUB_REF_NAME#v}"
+            should_release="true"
           elif [[ -n "${INPUT_VERSION}" ]]; then
             version="${INPUT_VERSION#v}"
+            should_release="true"
           else
-            version="$(node -p 'require("./apps/desktop/package.json").version')"
+            resolved="$(node scripts/resolve-next-desktop-version.ts)"
+            skip="$(node -e 'console.log(JSON.parse(process.argv[1]).skip)' "$resolved")"
+            if [[ "$skip" == "true" ]]; then
+              echo "Skipping release due to [skip release] in commit message."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              echo "version=" >> "$GITHUB_OUTPUT"
+              echo "tag=" >> "$GITHUB_OUTPUT"
+              echo "prerelease=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            version="$(node -e 'console.log(JSON.parse(process.argv[1]).version)' "$resolved")"
+            should_release="true"
           fi
 
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
@@ -67,25 +95,30 @@ jobs:
             prerelease="true"
           fi
 
+          echo "should_release=$should_release" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
       - name: Setup dependencies
+        if: steps.meta.outputs.should_release == 'true'
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=harpia... --filter=@harpia/web... --filter=@harpia/desktop... --filter=@harpia/scripts...
 
       - name: Align package versions
+        if: steps.meta.outputs.should_release == 'true'
         run: node scripts/update-release-package-versions.ts "${{ steps.meta.outputs.version }}"
 
       - name: Build JS bundle
+        if: steps.meta.outputs.should_release == 'true'
         env:
           HARPIA_TELEMETRY_CHANNEL: ${{ steps.meta.outputs.prerelease == 'true' && 'nightly' || 'stable' }}
         run: vp run build:desktop:bundle
 
       # upload-artifact omits hidden directories by default; stage the Vite manifest with a visible name.
       - name: Stage Vite manifest
+        if: steps.meta.outputs.should_release == 'true'
         shell: bash
         run: |
           client=apps/server/dist/client
@@ -94,6 +127,7 @@ jobs:
           fi
 
       - name: Upload JS bundle
+        if: steps.meta.outputs.should_release == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: js-bundle
@@ -106,6 +140,7 @@ jobs:
   build_desktop:
     name: Build ${{ matrix.label }}
     needs: [prepare]
+    if: needs.prepare.outputs.should_release == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -280,6 +315,7 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: [prepare, build_desktop]
+    if: needs.prepare.outputs.should_release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
