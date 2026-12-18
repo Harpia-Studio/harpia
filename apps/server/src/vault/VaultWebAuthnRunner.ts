@@ -26,6 +26,7 @@ import {
   resolveIdpAdapter,
   type IdpAdapter,
 } from "./VaultSsoIdpAdapters.ts";
+import { expandTrustedAuthOrigins } from "./VaultSsoParsers.ts";
 import { generateTotp, generateTotpWindow } from "./VaultTotp.ts";
 
 const MAX_STEP_ITERATIONS = 20;
@@ -220,9 +221,10 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
   const runAutoLoginUnlocked = Effect.fn("VaultWebAuthnRunner.runAutoLoginUnlocked")(function* (
     input: VaultWebAuthnRunInput,
   ) {
-    const { challenge, allowedAuthOrigins } = input;
+    const { challenge } = input;
     const threadId = challenge.threadId ?? undefined;
     const adapter: IdpAdapter = resolveIdpAdapter(challenge.provider, input.idpAdapter);
+    const allowedAuthOrigins = expandTrustedAuthOrigins(input.allowedAuthOrigins, adapter.id);
     const stepTimeoutMs = options.stepTimeoutMs ?? adapter.stepTimeoutMs;
     const totalTimeoutMs = options.totalTimeoutMs ?? adapter.totalTimeoutMs;
 
@@ -555,7 +557,7 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
               material.webCredential !== null &&
               isOriginAllowed(
                 currentUrl,
-                material.webCredential.allowedAuthOrigins,
+                expandTrustedAuthOrigins(material.webCredential.allowedAuthOrigins, adapter.id),
                 allowLoopbackHttpForTest,
               );
 

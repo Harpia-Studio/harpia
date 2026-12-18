@@ -140,6 +140,8 @@ const AWS_SSO_ADAPTER: IdpAdapter = {
       'input[name="totp"]',
       'input[name="otp"]',
       'input[autocomplete="one-time-code"]',
+      'input[inputmode="numeric"]',
+      "input#awsui-input-0",
     ],
     totpSubmit: [
       'button[data-testid="test-primary-button"]',

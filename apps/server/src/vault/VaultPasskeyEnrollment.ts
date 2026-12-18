@@ -22,7 +22,7 @@ import { getPublicSuffix } from "tldts";
 import * as ServerBrowser from "../preview/ServerBrowser.ts";
 import { scrubSensitiveMaterial, type ScrubTarget } from "./VaultScrubber.ts";
 import { VaultService, type VaultActorContext } from "./VaultService.ts";
-import { isUrlAllowedByOrigins } from "./VaultSsoParsers.ts";
+import { expandTrustedAuthOrigins, isUrlAllowedByOrigins } from "./VaultSsoParsers.ts";
 import { generateTotp, generateTotpWindow } from "./VaultTotp.ts";
 
 const DEFAULT_REGISTRATION_TIMEOUT_MS = 120_000;
@@ -43,6 +43,7 @@ const CAPTCHA_SELECTORS = [
 ] as const;
 
 const USERNAME_SELECTORS = [
+  "input#awsui-input-0",
   'input[autocomplete="username"]',
   'input[type="email"]',
   'input[name="login"]',
@@ -59,7 +60,68 @@ const TOTP_SELECTORS = [
   'input[name*="totp" i]',
   'input[name*="otp" i]',
   'input[name*="mfa" i]',
+  'input[inputmode="numeric"]',
+  "input#awsui-input-0",
 ] as const;
+
+const SUBMIT_SELECTORS = [
+  'button[data-testid="test-primary-button"]',
+  "button#next_button",
+  "button#signin_button",
+  "button#mfa_submit",
+  'button[type="submit"]',
+  'input[type="submit"]',
+] as const;
+
+function formatSafeOrigin(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).origin;
+  } catch {
+    return "(invalid-url)";
+  }
+}
+
+async function tryClickFirstVisible(
+  page: Page,
+  selectors: ReadonlyArray<string>,
+  timeoutMs: number,
+): Promise<boolean> {
+  for (const selector of selectors) {
+    try {
+      const locator = page.locator(selector).first();
+      const visible = await locator.isVisible({ timeout: Math.min(timeoutMs, 1000) });
+      if (visible) {
+        await locator.click({ timeout: timeoutMs });
+        return true;
+      }
+    } catch {
+      // Try next selector.
+    }
+  }
+  return false;
+}
+
+async function tryWaitForAnySelector(
+  page: Page,
+  selectors: ReadonlyArray<string>,
+  timeoutMs: number,
+): Promise<boolean> {
+  const maxAttempts = Math.max(1, Math.ceil(timeoutMs / 250));
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    for (const selector of selectors) {
+      try {
+        const visible = await page.locator(selector).first().isVisible({ timeout: 200 });
+        if (visible) return true;
+      } catch {
+        // Keep polling.
+      }
+    }
+    if (attempt + 1 < maxAttempts && typeof page.waitForTimeout === "function") {
+      await page.waitForTimeout(250);
+    }
+  }
+  return false;
+}
 
 const isVaultOperationError = Schema.is(VaultOperationError);
 
@@ -317,7 +379,9 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
         { profileId: input.profileId },
         actorCtx,
       );
-      const { profile, allowedAuthOrigins } = resolved;
+      const { profile } = resolved;
+      const idpAdapter = profile.sso?.idpAdapter;
+      const allowedAuthOrigins = expandTrustedAuthOrigins(resolved.allowedAuthOrigins, idpAdapter);
       const scopeLabel = `${profile.scope}${profile.scopeKey ? `:${profile.scopeKey}` : ""}`;
 
       if (!isUrlAllowedByOrigins(input.registrationUrl, allowedAuthOrigins)) {
@@ -453,8 +517,13 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
               page.route("**/*", async (route: Route) => {
                 const req = route.request();
                 const reqUrl = req.url();
+                const isMainFrame =
+                  typeof req.frame !== "function" ||
+                  typeof page.mainFrame !== "function" ||
+                  req.frame() === page.mainFrame();
                 if (
                   req.isNavigationRequest() &&
+                  isMainFrame &&
                   !isUrlAllowedByOrigins(reqUrl, allowedAuthOrigins)
                 ) {
                   blockedOriginUrl = reqUrl;
@@ -497,8 +566,7 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
             if (blockedOriginUrl !== null) {
               return new VaultOperationError({
                 code: "origin_not_allowed",
-                detail:
-                  "Passkey registration redirected to an origin outside the profile's allowed auth origins.",
+                detail: `Passkey registration redirected to an unallowed origin (${formatSafeOrigin(blockedOriginUrl)}). Add it to Allowed HTTPS domains in Edit -> Advanced options.`,
               });
             }
             return new VaultOperationError({
@@ -515,16 +583,14 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
           if (blockedOriginUrl !== null) {
             return yield* new VaultOperationError({
               code: "origin_not_allowed",
-              detail:
-                "Passkey registration redirected to an origin outside the profile's allowed auth origins.",
+              detail: `Passkey registration redirected to an unallowed origin (${formatSafeOrigin(blockedOriginUrl)}). Add it to Allowed HTTPS domains in Edit -> Advanced options.`,
             });
           }
           const currentUrl = typeof page.url === "function" ? page.url() : input.registrationUrl;
           if (!isUrlAllowedByOrigins(currentUrl, allowedAuthOrigins)) {
             return yield* new VaultOperationError({
               code: "origin_not_allowed",
-              detail:
-                "Passkey registration navigated to an origin outside the profile's allowed auth origins.",
+              detail: `Passkey registration navigated to an unallowed origin (${formatSafeOrigin(currentUrl)}). Add it to Allowed HTTPS domains in Edit -> Advanced options.`,
             });
           }
           const hasCaptcha = yield* Effect.promise(() => detectCaptchaOnPage(page));
@@ -556,34 +622,114 @@ const make = Effect.fn("VaultPasskeyEnrollment.make")(function* (
               }
             }
 
-            if (!isUrlAllowedByOrigins(loadedUrl, webCred.allowedAuthOrigins)) {
+            const effectiveWebCredOrigins = expandTrustedAuthOrigins(
+              webCred.allowedAuthOrigins,
+              idpAdapter,
+            );
+            if (!isUrlAllowedByOrigins(loadedUrl, effectiveWebCredOrigins)) {
               return yield* new VaultOperationError({
                 code: "origin_not_allowed",
-                detail:
-                  "Current registration origin is not listed in the sealed web credential's allowed auth origins.",
+                detail: `Current registration origin (${formatSafeOrigin(loadedUrl)}) is not listed in the sealed web credential's allowed auth origins.`,
               });
             }
 
             yield* Effect.tryPromise({
               try: async () => {
-                await tryFillFirstVisible(
+                // Wait briefly for SPA redirect/form render (e.g. AWS Access Portal -> signin.aws).
+                await tryWaitForAnySelector(
+                  page,
+                  [...USERNAME_SELECTORS, ...PASSWORD_SELECTORS],
+                  Math.min(stepTimeoutMs, 6_000),
+                );
+                if (!isUrlAllowedByOrigins(page.url(), effectiveWebCredOrigins)) return;
+
+                const filledUser = await tryFillFirstVisible(
                   page,
                   USERNAME_SELECTORS,
                   webCred.username,
                   stepTimeoutMs,
                 );
+                if (filledUser && webCred.password !== null) {
+                  const hasPasswordNow = await tryWaitForAnySelector(page, PASSWORD_SELECTORS, 800);
+                  if (!hasPasswordNow) {
+                    await tryClickFirstVisible(page, SUBMIT_SELECTORS, stepTimeoutMs);
+                    await tryWaitForAnySelector(
+                      page,
+                      PASSWORD_SELECTORS,
+                      Math.min(stepTimeoutMs, 8_000),
+                    );
+                  }
+                }
+                if (!isUrlAllowedByOrigins(page.url(), effectiveWebCredOrigins)) return;
+
                 if (webCred.password !== null) {
-                  await tryFillFirstVisible(
+                  const filledPass = await tryFillFirstVisible(
                     page,
                     PASSWORD_SELECTORS,
                     webCred.password,
                     stepTimeoutMs,
                   );
+                  if (filledPass) {
+                    await tryClickFirstVisible(page, SUBMIT_SELECTORS, stepTimeoutMs);
+                  }
                 }
+
                 if (webCred.totpSecret !== null) {
-                  const code = generateTotp(webCred.totpSecret);
-                  dynamicSecrets.push({ name: "TOTP_CODE", value: code });
-                  await tryFillFirstVisible(page, TOTP_SELECTORS, code, stepTimeoutMs);
+                  const hasTotp = await tryWaitForAnySelector(
+                    page,
+                    TOTP_SELECTORS,
+                    Math.min(stepTimeoutMs, 8_000),
+                  );
+                  if (hasTotp && isUrlAllowedByOrigins(page.url(), effectiveWebCredOrigins)) {
+                    const code = generateTotp(webCred.totpSecret);
+                    dynamicSecrets.push({ name: "TOTP_CODE", value: code });
+                    const filledTotp = await tryFillFirstVisible(
+                      page,
+                      TOTP_SELECTORS,
+                      code,
+                      stepTimeoutMs,
+                    );
+                    if (filledTotp) {
+                      await tryClickFirstVisible(page, SUBMIT_SELECTORS, stepTimeoutMs);
+                    }
+                  }
+                }
+
+                // For AWS IAM Identity Center, navigate from the Access Portal to MFA devices -> Register device -> Passkey/Security key.
+                if (idpAdapter === "aws_sso") {
+                  await page.waitForTimeout(2_000);
+                  await tryClickFirstVisible(
+                    page,
+                    [
+                      'a:has-text("MFA devices")',
+                      'button:has-text("MFA devices")',
+                      '[data-testid*="mfa"]',
+                    ],
+                    Math.min(stepTimeoutMs, 8_000),
+                  );
+                  await page.waitForTimeout(1_000);
+                  await tryClickFirstVisible(
+                    page,
+                    ['button:has-text("Register device")', 'a:has-text("Register device")'],
+                    Math.min(stepTimeoutMs, 8_000),
+                  );
+                  await page.waitForTimeout(1_000);
+                  await tryClickFirstVisible(
+                    page,
+                    [
+                      'label:has-text("Security key")',
+                      'label:has-text("Passkey")',
+                      'label:has-text("Built-in")',
+                      'input[value*="WEBAUTHN" i]',
+                      'input[value*="FIDO" i]',
+                    ],
+                    Math.min(stepTimeoutMs, 6_000),
+                  );
+                  await tryClickFirstVisible(
+                    page,
+                    ['button:has-text("Next")', ...SUBMIT_SELECTORS],
+                    Math.min(stepTimeoutMs, 6_000),
+                  );
                 }
               },
               catch: (cause) =>

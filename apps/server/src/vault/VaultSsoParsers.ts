@@ -265,6 +265,78 @@ export function isUrlAllowedByOrigins(url: string, allowedOrigins: ReadonlyArray
   return false;
 }
 
+const AWS_REGION_HOST_PATTERNS: ReadonlyArray<RegExp> = [
+  /^(?:device|oidc|portal)\.sso\.([a-z]{2}(?:-[a-z]+)+-\d+)\.amazonaws\.com$/i,
+  /^([a-z]{2}(?:-[a-z]+)+-\d+)\.signin\.aws(?:\.amazon\.com)?$/i,
+];
+
+function isOfficialAwsAuthHost(host: string): boolean {
+  const lower = host.toLowerCase();
+  return (
+    lower.endsWith(".awsapps.com") ||
+    lower.endsWith(".amazonaws.com") ||
+    lower === "signin.aws" ||
+    lower.endsWith(".signin.aws") ||
+    lower === "signin.aws.amazon.com" ||
+    lower.endsWith(".signin.aws.amazon.com")
+  );
+}
+
+/**
+ * AWS IAM Identity Center portals (`*.awsapps.com`) redirect across regional AWS Sign-In
+ * (`<region>.signin.aws` and `<region>.signin.aws.amazon.com`) and SSO endpoints
+ * (`device.sso`, `portal.sso`, `oidc`). Expand trusted AWS companion origins automatically
+ * when an `aws_sso` profile already trusts an official AWS origin.
+ */
+export function expandTrustedAuthOrigins(
+  origins: ReadonlyArray<string>,
+  idpAdapter?: VaultCliSsoIdpAdapter,
+): ReadonlyArray<string> {
+  if (idpAdapter !== "aws_sso") return origins;
+
+  let hasAwsOrigin = false;
+  let detectedRegion: string | null = null;
+  for (const raw of origins) {
+    let parsed: URL;
+    try {
+      parsed = new URL(raw.trim());
+    } catch {
+      continue;
+    }
+    if (parsed.protocol !== "https:") continue;
+    if (isOfficialAwsAuthHost(parsed.hostname)) {
+      hasAwsOrigin = true;
+    }
+    if (detectedRegion === null) {
+      for (const pattern of AWS_REGION_HOST_PATTERNS) {
+        const match = pattern.exec(parsed.hostname);
+        if (match?.[1]) {
+          detectedRegion = match[1].toLowerCase();
+          break;
+        }
+      }
+    }
+  }
+
+  if (!hasAwsOrigin) return origins;
+
+  const region = detectedRegion ?? "us-east-1";
+  const expanded = new Set<string>(origins);
+  for (const companion of [
+    `https://device.sso.${region}.amazonaws.com`,
+    `https://${region}.signin.aws`,
+    "https://signin.aws",
+    `https://${region}.signin.aws.amazon.com`,
+    "https://signin.aws.amazon.com",
+    `https://portal.sso.${region}.amazonaws.com`,
+    `https://oidc.${region}.amazonaws.com`,
+    "https://identitycenter.amazonaws.com",
+  ]) {
+    expanded.add(companion);
+  }
+  return Array.from(expanded);
+}
+
 function hasConsecutiveTokens(args: ReadonlyArray<string>, first: string, second: string): boolean {
   for (let i = 0; i < args.length - 1; i += 1) {
     if (args[i] === first && args[i + 1] === second) {
