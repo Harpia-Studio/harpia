@@ -1434,6 +1434,7 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
           arguments: { kind: "bug", subject: "", expected: "a", actual: "b", workaround: "" },
         });
 
+      yield* settings.updateSettings({ agentFeedback: { mode: "off" } });
       expect(yield* found).toEqual([]);
       for (const token of ["agentToken", "cliToken"]) {
         expect(yield* listed(token)).toEqual([]);
