@@ -386,6 +386,10 @@
       "types": "./src/state/aiMemory.ts",
       "default": "./src/state/aiMemory.ts"
     },
+    "./state/code-graph": {
+      "types": "./src/state/codeGraph.ts",
+      "default": "./src/state/codeGraph.ts"
+    },
     "./state/wakatime": {
       "types": "./src/state/wakatime.ts",
       "default": "./src/state/wakatime.ts"

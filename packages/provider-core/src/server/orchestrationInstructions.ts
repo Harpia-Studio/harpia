@@ -91,11 +91,23 @@ const HARPIA_ACP_PLAN_MODE_INSTRUCTIONS = `## Harpia interaction mode: Plan
 
 Investigate with read-only actions and do not edit files or otherwise execute the implementation. Resolve discoverable facts before asking questions. When the requirements are decision complete, return a concrete implementation plan and do not start implementing it. Treat this mode as active until Harpia supplies a different interaction-mode instruction.`;
 
+const codeGraphToolInstructions = (loadTools: string) => `## Harpia CodeGraph
+
+CodeGraph is enabled for this environment.${loadTools} For structural code exploration (call graphs, cross-file tracing, callers, dependencies, or blast radius before editing), use \`codegraph_explore\` (discover via \`tool_search({ query: "codegraph" })\` and call via \`tool_call\`, or call directly when listed) before falling back to multi-file grep/read loops. On multi-root workspaces, pass \`path\` (relative subfolder or repo path) to target one repository, or omit \`path\` to search indexed repositories in the workspace.`;
+
+export const HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS = codeGraphToolInstructions("");
+
+/** Claude Code defers MCP tools behind ToolSearch, so Claude's copy says how to load them. */
+export const HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = codeGraphToolInstructions(
+  " Load it with ToolSearch `select:mcp__harpia__codegraph_explore`.",
+);
+
 export interface HarpiaAcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly hasHarpiaMcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
+  readonly hasCodeGraph?: boolean | undefined;
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
@@ -112,6 +124,7 @@ export function harpiaAcpPromptWithInstructions(input: {
     input.previousState.hasHarpiaMcp === input.state.hasHarpiaMcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
+    (input.previousState.hasCodeGraph === true) === (input.state.hasCodeGraph === true) &&
     input.previousState.toolExposure === input.state.toolExposure
   ) {
     return input.prompt;
@@ -124,6 +137,7 @@ export function harpiaAcpPromptWithInstructions(input: {
       ? [
           ...(input.state.hasBrowserTools ? [HARPIA_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(input.state.hasDeviceTools ? [HARPIA_DEVICE_TOOL_INSTRUCTIONS] : []),
+          ...(input.state.hasCodeGraph ? [HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS] : []),
           HARPIA_ORCHESTRATION_INSTRUCTIONS.trim(),
           ...(input.state.toolExposure === "deferred-proxy"
             ? [HARPIA_ACP_DEFERRED_PROXY_INSTRUCTIONS]
@@ -139,10 +153,12 @@ const orchestrationInstructions = (
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
   deferredProxy = false,
+  hasCodeGraph = false,
 ) =>
   HARPIA_ORCHESTRATION_INSTRUCTIONS +
   (hasBrowserTools ? `\n${HARPIA_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
   (hasDeviceTools ? `\n${HARPIA_DEVICE_TOOL_INSTRUCTIONS}\n` : "") +
+  (hasCodeGraph ? `\n${HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS}\n` : "") +
   (deferredProxy ? `\n${HARPIA_DEFERRED_PROXY_INSTRUCTIONS}\n` : "");
 
 function prependHarpiaOrchestrationInstructions(prompt: string, instructions: string): string {
@@ -155,9 +171,11 @@ export function harpiaOrchestrationPrompt(input: {
   readonly hasHarpiaMcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
+  readonly hasCodeGraph?: boolean;
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
   readonly browserInstructionsDelivered: boolean;
+  readonly codeGraphInstructionsDelivered?: boolean;
   readonly deferredProxyInstructionsDelivered?: boolean;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
@@ -174,6 +192,9 @@ export function harpiaOrchestrationPrompt(input: {
           input.hasDeviceTools && !input.deviceInstructionsDelivered
             ? HARPIA_DEVICE_TOOL_INSTRUCTIONS
             : undefined,
+          input.hasCodeGraph === true && input.codeGraphInstructionsDelivered !== true
+            ? HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS
+            : undefined,
           input.deferredProxy === true && input.deferredProxyInstructionsDelivered !== true
             ? HARPIA_DEFERRED_PROXY_INSTRUCTIONS
             : undefined,
@@ -183,6 +204,7 @@ export function harpiaOrchestrationPrompt(input: {
             input.hasDeviceTools,
             input.hasBrowserTools,
             input.deferredProxy === true,
+            input.hasCodeGraph === true,
           ),
         ]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
@@ -197,8 +219,9 @@ export function harpiaOrchestrationSystemPrompt(
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
   deferredProxy = false,
+  hasCodeGraph = false,
 ): string | undefined {
   return hasHarpiaMcp
-    ? orchestrationInstructions(hasDeviceTools, hasBrowserTools, deferredProxy)
+    ? orchestrationInstructions(hasDeviceTools, hasBrowserTools, deferredProxy, hasCodeGraph)
     : undefined;
 }

@@ -147,7 +147,10 @@ import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolki
 import * as StudioHandlers from "./toolkits/studio/handlers.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CollabClientService from "../collab/CollabClientService.ts";
+import * as CodeGraphService from "../codegraph/CodeGraphService.ts";
 import * as EmailService from "../email/EmailService.ts";
+import * as CodeGraphHandlers from "./toolkits/codeGraph/handlers.ts";
+import { CodeGraphToolkit } from "./toolkits/codeGraph/tools.ts";
 import * as CollabHandlers from "./toolkits/collab/handlers.ts";
 import { CollabToolkit } from "./toolkits/collab/tools.ts";
 import * as EmailHandlers from "./toolkits/email/handlers.ts";
@@ -378,6 +381,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
+  const codeGraph = yield* Effect.serviceOption(CodeGraphService.CodeGraphService);
   const secrets = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
   const issueTrackerBindings = yield* Effect.serviceOption(
     IssueTrackerBindings.IssueTrackerBindingsRepository,
@@ -412,7 +416,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     return readFailed ? undefined : false;
   });
   const connectionStateCache = yield* Cache.make({
-    capacity: 8,
+    capacity: 12,
     timeToLive: Duration.seconds(10),
     lookup: (
       integration: "linear" | "collab" | "email" | "email_send",
@@ -532,6 +536,9 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const collabConnected = yield* Cache.get(connectionStateCache, "collab");
     const emailConnected = yield* Cache.get(connectionStateCache, "email");
     const emailSendAllowed = yield* Cache.get(connectionStateCache, "email_send");
+    const codeGraphEnabled = Option.isNone(codeGraph)
+      ? false
+      : yield* codeGraph.value.isEnabled().pipe(Effect.orElseSucceed(() => undefined));
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
@@ -545,6 +552,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       ...(collabConnected === undefined ? {} : { collabConnected }),
       ...(emailConnected === undefined ? {} : { emailConnected }),
       ...(emailSendAllowed === undefined ? {} : { emailSendAllowed }),
+      ...(codeGraphEnabled === undefined ? {} : { codeGraphEnabled }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
     };
   });
@@ -1676,6 +1684,8 @@ const layerEmailToolkit = toolkitRegistration(EmailToolkit, EmailHandlers.layer)
   Layer.provide(EmailService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
 );
 
+const layerCodeGraphToolkit = toolkitRegistration(CodeGraphToolkit, CodeGraphHandlers.layer);
+
 const layerPreviewStandardToolkitRegistration = toolkitRegistration(
   PreviewStandardToolkit,
   PreviewHandlers.layerStandard,
@@ -1830,6 +1840,7 @@ export const layerTools = Layer.mergeAll(
   layerStudioToolkit,
   layerCollabToolkit,
   layerEmailToolkit,
+  layerCodeGraphToolkit,
   layerMessageToolkit,
 );
 

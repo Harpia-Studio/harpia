@@ -31,6 +31,7 @@ export type SettingsPath =
   | "/settings/project-policy"
   | "/settings/global-rules"
   | "/settings/ai-memory"
+  | "/settings/codegraph"
   | "/settings/wakatime"
   | "/settings/collab"
   | "/settings/providers"
@@ -121,6 +122,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/project-policy": msg("Project Policy"),
   "/settings/global-rules": msg("Global Rules"),
   "/settings/ai-memory": msg("AI Memory"),
+  "/settings/codegraph": msg("CodeGraph"),
   "/settings/wakatime": msg("WakaTime"),
   "/settings/collab": msg("Collab"),
   "/settings/providers": msg("Providers"),
@@ -178,6 +180,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/project-policy",
       "/settings/global-rules",
       "/settings/ai-memory",
+      "/settings/codegraph",
       "/settings/wakatime",
       "/settings/collab",
     ],
@@ -1460,6 +1463,40 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("ai-memory.toml auto-link git remote multi-root workspace project slug")],
   },
   {
+    id: "codegraph",
+    title: msg("CodeGraph"),
+    to: "/settings/codegraph",
+    targetId: "codegraph",
+    searchTerms: [
+      msg(
+        "codegraph code graph symbol index ast dependencies call graph references worktree multi-root",
+      ),
+    ],
+  },
+  {
+    id: "codegraph-binary",
+    title: msg("CodeGraph binary"),
+    to: "/settings/codegraph",
+    targetId: "codegraph-binary",
+    searchTerms: [msg("codegraph binary install path override managed version")],
+  },
+  {
+    id: "codegraph-indexing",
+    title: msg("CodeGraph indexing and worktrees"),
+    to: "/settings/codegraph",
+    targetId: "codegraph-indexing",
+    searchTerms: [
+      msg("codegraph worktree mode base repository isolated parse workers parallel resolve ram"),
+    ],
+  },
+  {
+    id: "codegraph-projects",
+    title: msg("CodeGraph indexed repositories"),
+    to: "/settings/codegraph",
+    targetId: "codegraph-projects",
+    searchTerms: [msg("codegraph repositories index sync clear queue database size multi-root")],
+  },
+  {
     id: "agent-browser-access",
     title: msg("Agent browser access"),
     to: "/settings/browser",
@@ -2008,6 +2045,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/project-policy": null,
   "/settings/global-rules": null,
   "/settings/ai-memory": null,
+  "/settings/codegraph": null,
   "/settings/wakatime": null,
   "/settings/collab": null,
   "/settings/keybindings": null,

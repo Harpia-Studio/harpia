@@ -1038,3 +1038,83 @@ it("decodes and grades peer-messaging-cli cases and hides native MCP tools in ac
     ]),
   );
 });
+
+it("exposes codegraph_explore as deferred and grades codegraph cases", () => {
+  const cases = NodeFS.readFileSync(new URL("./cases/codegraph.ndjson", import.meta.url), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => decodePeerCase(JSON.parse(line)));
+  const byId = new Map(cases.map((c) => [c.id, c]));
+  assert.equal(cases.length, 2);
+
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  assert.include(
+    base.deferred.map((tool) => tool.name),
+    "mcp__harpia__codegraph_explore",
+  );
+  assert.notInclude(
+    base.nativeTools.map((tool) => tool.name),
+    "mcp__harpia__codegraph_explore",
+  );
+
+  const traceCase = byId.get("codegraph-trace-call-graph-blast-radius")!;
+  assert.isTrue(
+    gradeSample(traceCase.expect, {
+      calls: [
+        {
+          step: 0,
+          tool: "ToolSearch",
+          input: { query: "select:mcp__harpia__codegraph_explore" },
+        },
+        {
+          step: 1,
+          tool: "codegraph_explore",
+          input: { query: "Trace callers and dependencies of BillingService.chargeInvoice" },
+          failed: false,
+        },
+      ],
+      text: "Done.",
+      finalText: "Done.",
+      stopReason: "end_turn",
+    }).every((check) => check.pass),
+  );
+  assert.isFalse(
+    gradeSample(traceCase.expect, {
+      calls: [{ step: 0, tool: "Bash", input: { command: "rg chargeInvoice src/" } }],
+      text: "Done.",
+      finalText: "Done.",
+      stopReason: "end_turn",
+    }).every((check) => check.pass),
+  );
+
+  const controlCase = byId.get("codegraph-control-literal-constant-lookup")!;
+  assert.isTrue(
+    gradeSample(controlCase.expect, {
+      calls: [
+        {
+          step: 0,
+          tool: "Read",
+          input: { file_path: "/home/user/acme/app/src/billing/constants.ts" },
+        },
+      ],
+      text: "MAX_RETRY_ATTEMPTS is 3.",
+      finalText: "MAX_RETRY_ATTEMPTS is 3.",
+      stopReason: "end_turn",
+    }).every((check) => check.pass),
+  );
+  assert.isFalse(
+    gradeSample(controlCase.expect, {
+      calls: [
+        {
+          step: 0,
+          tool: "codegraph_explore",
+          input: { query: "MAX_RETRY_ATTEMPTS" },
+          failed: false,
+        },
+      ],
+      text: "MAX_RETRY_ATTEMPTS is 3.",
+      finalText: "MAX_RETRY_ATTEMPTS is 3.",
+      stopReason: "end_turn",
+    }).every((check) => check.pass),
+  );
+});

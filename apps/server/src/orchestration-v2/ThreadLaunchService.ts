@@ -60,6 +60,7 @@ import {
 } from "@harpia/shared/git";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as CodeGraphService from "../codegraph/CodeGraphService.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { parseGitCloneProgressLine } from "../project/gitCloneProgress.ts";
@@ -1507,48 +1508,61 @@ const make = Effect.gen(function* () {
             const removedPath = createdWorktreePath;
             const removedBranch = createdBranch;
             const removedTaskFolder = createdTaskFolder;
-            const remove = Effect.suspend(
-              (): Effect.Effect<void, GitCommandError | TaskFolderError> =>
-                removedTaskFolder === null
-                  ? git
-                      .removeWorktree({
-                        cwd: project.workspaceRoot,
-                        path: removedPath,
-                        force: true,
-                      })
-                      .pipe(
-                        Effect.andThen(
-                          removedBranch === null
-                            ? Effect.void
-                            : git
-                                .deleteLocalBranch({
-                                  cwd: project.workspaceRoot,
-                                  refName: removedBranch,
-                                  force: true,
-                                })
-                                .pipe(Effect.ignoreCause({ log: true })),
+            const drainCodeGraph = Effect.gen(function* () {
+              const codeGraphOption = yield* Effect.serviceOption(
+                CodeGraphService.CodeGraphService,
+              );
+              if (Option.isSome(codeGraphOption)) {
+                yield* codeGraphOption.value.drainAndCancelForPath(
+                  removedTaskFolder ?? removedPath,
+                );
+              }
+            });
+            const remove = drainCodeGraph.pipe(
+              Effect.andThen(
+                Effect.suspend((): Effect.Effect<void, GitCommandError | TaskFolderError> =>
+                  removedTaskFolder === null
+                    ? git
+                        .removeWorktree({
+                          cwd: project.workspaceRoot,
+                          path: removedPath,
+                          force: true,
+                        })
+                        .pipe(
+                          Effect.andThen(
+                            removedBranch === null
+                              ? Effect.void
+                              : git
+                                  .deleteLocalBranch({
+                                    cwd: project.workspaceRoot,
+                                    refName: removedBranch,
+                                    force: true,
+                                  })
+                                  .pipe(Effect.ignoreCause({ log: true })),
+                          ),
+                        )
+                    : taskFolders
+                        .remove({
+                          root: removedTaskFolder,
+                          force: true,
+                          forget: true,
+                          projectCommands: projectCommandsNow,
+                          deleteBranch: removedBranch ?? undefined,
+                        })
+                        .pipe(
+                          Effect.flatMap(({ kept }) =>
+                            kept.length === 0
+                              ? Effect.void
+                              : Effect.fail(
+                                  new TaskFolderError({
+                                    operation: "remove",
+                                    detail: `Kept ${kept.map((entry) => entry.path).join(", ")}.`,
+                                  }),
+                                ),
+                          ),
                         ),
-                      )
-                  : taskFolders
-                      .remove({
-                        root: removedTaskFolder,
-                        force: true,
-                        forget: true,
-                        projectCommands: projectCommandsNow,
-                        deleteBranch: removedBranch ?? undefined,
-                      })
-                      .pipe(
-                        Effect.flatMap(({ kept }) =>
-                          kept.length === 0
-                            ? Effect.void
-                            : Effect.fail(
-                                new TaskFolderError({
-                                  operation: "remove",
-                                  detail: `Kept ${kept.map((entry) => entry.path).join(", ")}.`,
-                                }),
-                              ),
-                        ),
-                      ),
+                ),
+              ),
             );
             yield* Effect.gen(function* () {
               // An explicit launch can bind a repository inside a task folder during setup.
@@ -2562,27 +2576,35 @@ const make = Effect.gen(function* () {
             if (createdWorktreePath === null) return Effect.void;
             const pathToRemove = createdWorktreePath;
             const branchToDelete = createdBranch;
-            return git
-              .removeWorktree({
-                cwd: project.workspaceRoot,
-                path: pathToRemove,
-                force: true,
-              })
-              .pipe(
-                withRepositoryHooksNow,
-                Effect.andThen(
-                  branchToDelete === null
-                    ? Effect.void
-                    : git
-                        .deleteLocalBranch({
-                          cwd: project.workspaceRoot,
-                          refName: branchToDelete,
-                          force: true,
-                        })
-                        .pipe(withRepositoryHooksNow),
-                ),
-                Effect.ignoreCause({ log: true }),
+            return Effect.gen(function* () {
+              const codeGraphOption = yield* Effect.serviceOption(
+                CodeGraphService.CodeGraphService,
               );
+              if (Option.isSome(codeGraphOption)) {
+                yield* codeGraphOption.value.drainAndCancelForPath(pathToRemove);
+              }
+            }).pipe(
+              Effect.andThen(
+                git.removeWorktree({
+                  cwd: project.workspaceRoot,
+                  path: pathToRemove,
+                  force: true,
+                }),
+              ),
+              withRepositoryHooksNow,
+              Effect.andThen(
+                branchToDelete === null
+                  ? Effect.void
+                  : git
+                      .deleteLocalBranch({
+                        cwd: project.workspaceRoot,
+                        refName: branchToDelete,
+                        force: true,
+                      })
+                      .pipe(withRepositoryHooksNow),
+              ),
+              Effect.ignoreCause({ log: true }),
+            );
           });
 
           const created = yield* Effect.uninterruptibleMask((restore) =>

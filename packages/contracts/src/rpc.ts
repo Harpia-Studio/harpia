@@ -54,6 +54,23 @@ import {
   AiMemoryUpdateConfigInput,
 } from "./aiMemory.ts";
 import {
+  CodeGraphActionResult,
+  CodeGraphCancelQueueInput,
+  CodeGraphCancelQueueResult,
+  CodeGraphCheckStatusInput,
+  CodeGraphError,
+  CodeGraphGetSnapshotInput,
+  CodeGraphIndexInput,
+  CodeGraphInstallBinaryInput,
+  CodeGraphRemoveIndexInput,
+  CodeGraphRemoveIndexResult,
+  CodeGraphSnapshot,
+  CodeGraphStatusEvent,
+  CodeGraphSubscribeStatusInput,
+  CodeGraphSyncInput,
+  CodeGraphUpdateConfigInput,
+} from "./codeGraph.ts";
+import {
   CollabAddMemberInput,
   CollabBackupKeyExportResult,
   CollabConnectInput,
@@ -954,6 +971,15 @@ export const WS_METHODS = {
   aiMemoryQuery: "aiMemory.query",
   aiMemoryRecent: "aiMemory.recent",
   aiMemoryReadPage: "aiMemory.readPage",
+  codeGraphGetSnapshot: "codeGraph.getSnapshot",
+  codeGraphUpdateConfig: "codeGraph.updateConfig",
+  codeGraphCheckStatus: "codeGraph.checkStatus",
+  codeGraphInstallBinary: "codeGraph.installBinary",
+  codeGraphIndex: "codeGraph.index",
+  codeGraphSync: "codeGraph.sync",
+  codeGraphCancelQueue: "codeGraph.cancelQueue",
+  codeGraphRemoveIndex: "codeGraph.removeIndex",
+  codeGraphSubscribeStatus: "codeGraph.subscribeStatus",
   wakatimeGetSnapshot: "wakatime.getSnapshot",
   wakatimeUpdateConfig: "wakatime.updateConfig",
   wakatimeTestConnection: "wakatime.testConnection",
@@ -2011,6 +2037,63 @@ const WsAiMemoryReadPageRpc = Rpc.make(WS_METHODS.aiMemoryReadPage, {
   payload: AiMemoryReadPageInput,
   success: AiMemoryPage,
   error: Schema.Union([AiMemoryError, EnvironmentAuthorizationError]),
+});
+
+const CodeGraphRpcError = Schema.Union([CodeGraphError, EnvironmentAuthorizationError]);
+
+const WsCodeGraphGetSnapshotRpc = Rpc.make(WS_METHODS.codeGraphGetSnapshot, {
+  payload: CodeGraphGetSnapshotInput,
+  success: CodeGraphSnapshot,
+  error: CodeGraphRpcError,
+});
+
+const WsCodeGraphUpdateConfigRpc = Rpc.make(WS_METHODS.codeGraphUpdateConfig, {
+  payload: CodeGraphUpdateConfigInput,
+  success: CodeGraphSnapshot,
+  error: CodeGraphRpcError,
+});
+
+const WsCodeGraphCheckStatusRpc = Rpc.make(WS_METHODS.codeGraphCheckStatus, {
+  payload: CodeGraphCheckStatusInput,
+  success: CodeGraphSnapshot,
+  error: CodeGraphRpcError,
+});
+
+const WsCodeGraphInstallBinaryRpc = Rpc.make(WS_METHODS.codeGraphInstallBinary, {
+  payload: CodeGraphInstallBinaryInput,
+  success: CodeGraphSnapshot,
+  error: CodeGraphRpcError,
+});
+
+const WsCodeGraphIndexRpc = Rpc.make(WS_METHODS.codeGraphIndex, {
+  payload: CodeGraphIndexInput,
+  success: CodeGraphActionResult,
+  error: CodeGraphRpcError,
+});
+
+const WsCodeGraphSyncRpc = Rpc.make(WS_METHODS.codeGraphSync, {
+  payload: CodeGraphSyncInput,
+  success: CodeGraphActionResult,
+  error: CodeGraphRpcError,
+});
+
+const WsCodeGraphCancelQueueRpc = Rpc.make(WS_METHODS.codeGraphCancelQueue, {
+  payload: CodeGraphCancelQueueInput,
+  success: CodeGraphCancelQueueResult,
+  error: CodeGraphRpcError,
+});
+
+const WsCodeGraphRemoveIndexRpc = Rpc.make(WS_METHODS.codeGraphRemoveIndex, {
+  payload: CodeGraphRemoveIndexInput,
+  success: CodeGraphRemoveIndexResult,
+  error: CodeGraphRpcError,
+});
+
+const WsCodeGraphSubscribeStatusRpc = Rpc.make(WS_METHODS.codeGraphSubscribeStatus, {
+  payload: CodeGraphSubscribeStatusInput,
+  success: CodeGraphStatusEvent,
+  error: CodeGraphRpcError,
+  stream: true,
 });
 
 const WakaTimeRpcError = Schema.Union([WakaTimeError, EnvironmentAuthorizationError]);
@@ -3963,6 +4046,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsAiMemoryQueryRpc,
   WsAiMemoryRecentRpc,
   WsAiMemoryReadPageRpc,
+  WsCodeGraphGetSnapshotRpc,
+  WsCodeGraphUpdateConfigRpc,
+  WsCodeGraphCheckStatusRpc,
+  WsCodeGraphInstallBinaryRpc,
+  WsCodeGraphIndexRpc,
+  WsCodeGraphSyncRpc,
+  WsCodeGraphCancelQueueRpc,
+  WsCodeGraphRemoveIndexRpc,
+  WsCodeGraphSubscribeStatusRpc,
   WsWakaTimeGetSnapshotRpc,
   WsWakaTimeUpdateConfigRpc,
   WsWakaTimeTestConnectionRpc,

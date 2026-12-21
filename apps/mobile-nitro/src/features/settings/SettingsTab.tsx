@@ -36,6 +36,7 @@ import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./Pre
 import { PluginsSkillsScreen } from "./PluginsSkillsScreen.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
+import { CodeGraphSettingsScreen } from "./CodeGraphSettingsScreen.tsx";
 import { VaultSsoSettingsScreen } from "./VaultSsoSettingsScreen.tsx";
 import { CollabScreen } from "../collab/CollabScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
@@ -83,6 +84,7 @@ const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
 const StandardProvidersScreen = standardSettings(ProvidersScreen);
 const StandardPluginsSkillsScreen = standardSettings(PluginsSkillsScreen);
 const StandardVaultSsoSettingsScreen = standardSettings(VaultSsoSettingsScreen);
+const StandardCodeGraphSettingsScreen = standardSettings(CodeGraphSettingsScreen);
 const StandardCollabScreen = standardSettings(CollabScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
@@ -214,6 +216,12 @@ export function SettingsTab() {
         component={StandardVaultSsoSettingsScreen}
         getId={() => "VaultSso"}
         options={{ title: m(msg("Vault CLI & Passkeys")) }}
+      />
+      <SettingsStack.Screen
+        name="CodeGraph"
+        component={StandardCodeGraphSettingsScreen}
+        getId={() => "CodeGraph"}
+        options={{ title: m(msg("CodeGraph")) }}
       />
       <SettingsStack.Screen
         name="Collab"

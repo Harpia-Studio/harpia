@@ -11906,6 +11906,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             hasHarpiaMcp: mcpSession !== undefined,
             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
+            hasCodeGraph: mcpSession?.capabilities?.has("codegraph") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies HarpiaAcpInstructionState;
           const userText = yield* resolveAcpUserTextWithSkills({

@@ -45,6 +45,7 @@ import * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
 import {
   HARPIA_BROWSER_TOOL_INSTRUCTIONS,
+  HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS,
   HARPIA_DEFERRED_PROXY_INSTRUCTIONS,
 } from "@harpia/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@harpia/provider-core/server/runtimeInstructions";
@@ -363,6 +364,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       let thread: OrchestrationV2ProviderThread | undefined;
       let hasHarpiaMcp = false;
       let hasBrowserTools = false;
+      let hasCodeGraph = false;
       let active: ActiveTurn | undefined;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       let latestSubscriptionUsage: MuseSubscriptionUsage | undefined;
@@ -2074,6 +2076,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               };
           hasHarpiaMcp = mcpSession !== undefined;
           hasBrowserTools = mcpSession?.capabilities?.has("preview") === true;
+          hasCodeGraph = mcpSession?.capabilities?.has("codegraph") === true;
           session = {
             ...session,
             model: result.session.modelId ?? args.modelSelection.model,
@@ -2260,6 +2263,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                         runtimePolicy: turnInput.runtimePolicy,
                       }) +
                       (hasBrowserTools ? `\n${HARPIA_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
+                      (hasCodeGraph ? `\n${HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS}\n` : "") +
                       (hasHarpiaMcp ? `\n${HARPIA_DEFERRED_PROXY_INSTRUCTIONS}\n` : ""),
                   },
                   ...parts,

@@ -90,6 +90,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.workspaceSubscribeTaskFolders
   | typeof WS_METHODS.subscribeProjectClones
   | typeof WS_METHODS.collabSubscribe
+  | typeof WS_METHODS.codeGraphSubscribeStatus
   | typeof WS_METHODS.vaultSubscribeSsoChallenges
   | typeof WS_METHODS.terminalAttach
   | typeof WS_METHODS.terminalObserve;

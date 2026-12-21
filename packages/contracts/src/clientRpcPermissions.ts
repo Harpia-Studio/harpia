@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { CodeGraphUpdateConfigInput } from "./codeGraph.ts";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
   AuthAccessWriteScope,
@@ -193,6 +194,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.aiMemoryUpdateConfig]: AuthProvidersManageScope,
   [WS_METHODS.aiMemoryTestConnection]: AuthProvidersManageScope,
   [WS_METHODS.aiMemorySetProjectLink]: AuthProvidersManageScope,
+  // CodeGraph configuration and binary install change host executables; indexing mutates repo indexes.
+  [WS_METHODS.codeGraphUpdateConfig]: AuthProvidersManageScope,
+  [WS_METHODS.codeGraphInstallBinary]: AuthProvidersManageScope,
+  [WS_METHODS.codeGraphIndex]: AuthOrchestrationOperateScope,
+  [WS_METHODS.codeGraphSync]: AuthOrchestrationOperateScope,
+  [WS_METHODS.codeGraphCancelQueue]: AuthOrchestrationOperateScope,
+  [WS_METHODS.codeGraphRemoveIndex]: AuthOrchestrationOperateScope,
   [WS_METHODS.collabConnect]: AuthProvidersManageScope,
   [WS_METHODS.collabDisconnect]: AuthProvidersManageScope,
   [WS_METHODS.collabExportBackupKey]: AuthProvidersManageScope,
@@ -219,6 +227,7 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
+const decodeCodeGraphUpdateConfig = Schema.decodeUnknownSync(CodeGraphUpdateConfigInput);
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -251,6 +260,15 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.wakatimeUpdateConfig ||
     method === WS_METHODS.wakatimeTestConnection
   ) {
+    return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  }
+  if (method === WS_METHODS.codeGraphUpdateConfig) {
+    if (input !== undefined) {
+      const payload = decodeCodeGraphUpdateConfig(input);
+      if (typeof payload.binaryPath === "string" && payload.binaryPath.trim().length > 0) {
+        return [AuthSettingsWriteScope, AuthProvidersManageScope, AuthTerminalOperateScope];
+      }
+    }
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
   if (
@@ -293,6 +311,7 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.aiMemoryUpdateConfig ||
     method === WS_METHODS.aiMemoryTestConnection ||
     method === WS_METHODS.aiMemorySetProjectLink ||
+    method === WS_METHODS.codeGraphInstallBinary ||
     method === WS_METHODS.pluginsAddSource ||
     method === WS_METHODS.pluginsSyncSource ||
     method === WS_METHODS.pluginsRemoveSource ||

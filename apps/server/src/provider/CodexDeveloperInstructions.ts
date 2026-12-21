@@ -4,6 +4,7 @@ import { buildRuntimeInstructions } from "@harpia/provider-core/server/runtimeIn
 
 import {
   HARPIA_BROWSER_TOOL_INSTRUCTIONS,
+  HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS,
   HARPIA_DEVICE_TOOL_INSTRUCTIONS,
   harpiaOrchestrationSections,
 } from "@harpia/provider-core/server/orchestrationInstructions";
@@ -14,6 +15,7 @@ export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
 export interface HarpiaToolAvailability {
   readonly browser: boolean;
   readonly device: boolean;
+  readonly codeGraph?: boolean | undefined;
   readonly nativeSubagents?: boolean;
 }
 
@@ -27,6 +29,7 @@ const toolInstructions = (tools: HarpiaToolAvailability): string =>
   [
     tools.browser ? HARPIA_BROWSER_TOOL_INSTRUCTIONS : "",
     tools.device ? HARPIA_DEVICE_TOOL_INSTRUCTIONS : "",
+    tools.codeGraph ? HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS : "",
   ]
     .filter(Boolean)
     .join("\n\n");

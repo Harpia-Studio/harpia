@@ -256,6 +256,7 @@ import {
 import type { ManagedServerProvider } from "@harpia/provider-core/server/snapshot";
 import {
   HARPIA_BROWSER_TOOL_INSTRUCTIONS,
+  HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   HARPIA_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   HARPIA_ORCHESTRATION_INSTRUCTIONS,
 } from "@harpia/provider-core/server/orchestrationInstructions";
@@ -2845,6 +2846,8 @@ export function makeClaudeQueryOptions(input: {
   readonly browserToolsAvailable?: boolean;
   /** The thread's Harpia MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
+  /** The thread's Harpia MCP session holds the `codegraph` capability. */
+  readonly codeGraphAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -2984,6 +2987,7 @@ export function makeClaudeQueryOptions(input: {
   const browserInstructions =
     input.mcpServers !== undefined && input.browserToolsAvailable === true;
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
+  const codeGraphInstructions = input.mcpServers !== undefined && input.codeGraphAvailable === true;
   const baseEnvironment =
     input.claudeInChrome === true && browserInstructions && input.environment !== undefined
       ? { ...input.environment, CLAUDE_CODE_ENABLE_CFC: "1" }
@@ -3068,14 +3072,20 @@ export function makeClaudeQueryOptions(input: {
               (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
               (deviceInstructions
                 ? `\n${HARPIA_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
+                : "") +
+              (codeGraphInstructions
+                ? `\n${HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    browserInstructions ||
+    codeGraphInstructions ||
+    input.onStop !== undefined
       ? {
           hooks: {
-            ...(deviceInstructions || browserInstructions
+            ...(deviceInstructions || browserInstructions || codeGraphInstructions
               ? {
                   SubagentStart: [
                     {
@@ -3085,6 +3095,9 @@ export function makeClaudeQueryOptions(input: {
                             ...(browserInstructions ? [CLAUDE_BROWSER_INSTRUCTIONS] : []),
                             ...(deviceInstructions
                               ? [HARPIA_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH]
+                              : []),
+                            ...(codeGraphInstructions
+                              ? [HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH]
                               : []),
                           ].join("\n\n"),
                         ),
@@ -3220,6 +3233,7 @@ export const CLAUDE_READ_ONLY_HARPIA_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = 
   "mcp__harpia__studio_ui_render",
   "mcp__harpia__studio_db_introspect",
   "mcp__harpia__studio_db_diagram",
+  "mcp__harpia__codegraph_explore",
   "mcp__harpia__harpia_collab_list_threads",
   "mcp__harpia__harpia_collab_get_feedback",
   "mcp__harpia__email_get_account",
@@ -15759,6 +15773,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : { mcpServers: mcpOverrides.mcpServers }),
             browserToolsAvailable: mcpSession?.capabilities?.has("preview") === true,
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
+            codeGraphAvailable: mcpSession?.capabilities?.has("codegraph") === true,
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

@@ -108,6 +108,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "plugins-skills";
     case "VaultSso":
       return "vault-sso";
+    case "CodeGraph":
+      return "code-graph";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;
     case "ScheduledTasks":
@@ -414,6 +416,23 @@ function settingsSections(input: {
             "gcloud",
           ],
           open: openPage("VaultSso"),
+        },
+        {
+          id: "code-graph",
+          icon: "point.3.connected.trianglepath.dotted",
+          title: m(msg("CodeGraph")),
+          disabled: noServer,
+          terms: [
+            msg({ context: "settings search keyword" })`code`,
+            msg({ context: "settings search keyword" })`index`,
+            msg({ context: "settings search keyword" })`graph`,
+            msg({ context: "settings search keyword" })`worktree`,
+            msg({ context: "settings search keyword" })`ast`,
+            msg({ context: "settings search keyword" })`symbols`,
+            msg({ context: "settings search keyword" })`dependencies`,
+            msg({ context: "settings search keyword" })`call graph`,
+          ],
+          open: openPage("CodeGraph"),
         },
         {
           id: "threads",

@@ -1144,6 +1144,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly orchestration: boolean;
           readonly device: boolean;
           readonly browser: boolean;
+          readonly codeGraph: boolean;
           readonly deferredProxy: boolean;
           readonly backgroundWait: boolean;
           readonly runtime: string | undefined;
@@ -2579,6 +2580,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   orchestration: false,
                   device: false,
                   browser: false,
+                  codeGraph: false,
                   deferredProxy: false,
                   backgroundWait: false,
                   runtime: undefined,
@@ -2999,10 +3001,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           mcpServers: Record<string, McpServerConfig> | undefined,
           hasDeviceTools: boolean,
           hasBrowserTools: boolean,
+          hasCodeGraph: boolean,
           delivered: {
             readonly orchestration: boolean;
             readonly device: boolean;
             readonly browser: boolean;
+            readonly codeGraph: boolean;
             readonly deferredProxy: boolean;
             readonly backgroundWait: boolean;
             readonly runtime: string | undefined;
@@ -3030,9 +3034,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             deferredProxy: mcpServers !== undefined,
             hasDeviceTools,
             hasBrowserTools,
+            hasCodeGraph,
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
             browserInstructionsDelivered: delivered.browser,
+            codeGraphInstructionsDelivered: delivered.codeGraph,
             deferredProxyInstructionsDelivered: delivered.deferredProxy,
             providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
             providerInstructionsDelivered: delivered.backgroundWait,
@@ -3126,6 +3132,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     orchestration: turnInput.nativeThreadHasTurns ?? turnInput.runOrdinal > 1,
                     device: false,
                     browser: false,
+                    codeGraph: false,
                     deferredProxy: false,
                     backgroundWait: false,
                     runtime: undefined,
@@ -3168,6 +3175,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
               const hasBrowserTools =
                 mcpServers !== undefined && mcpSession?.capabilities?.has("preview") === true;
+              const hasCodeGraph =
+                mcpServers !== undefined && mcpSession?.capabilities?.has("codegraph") === true;
               // A replay resends the stopped request as written, Harpia instructions included.
               const { message, prompt, runtimeInstructions } =
                 resume === "native"
@@ -3190,6 +3199,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                         mcpServers,
                         hasDeviceTools,
                         hasBrowserTools,
+                        hasCodeGraph,
                         delivered,
                         dropped?.text,
                       );
@@ -3234,6 +3244,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 mcpServers,
                 hasDeviceTools,
                 hasBrowserTools,
+                hasCodeGraph,
                 message,
                 prompt,
                 runtimeInstructions,
@@ -3248,6 +3259,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               mcpServers,
               hasDeviceTools,
               hasBrowserTools,
+              hasCodeGraph,
               message,
               prompt,
               runtimeInstructions,
@@ -3288,6 +3300,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 orchestration: !compacted && (delivered.orchestration || mcpServers !== undefined),
                 device: !compacted && hasDeviceTools,
                 browser: !compacted && hasBrowserTools,
+                codeGraph: !compacted && hasCodeGraph,
                 deferredProxy: !compacted && (delivered.deferredProxy || mcpServers !== undefined),
                 backgroundWait:
                   !compacted && (delivered.backgroundWait || mcpServers !== undefined),
@@ -3848,6 +3861,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     orchestration: false,
                     device: false,
                     browser: false,
+                    codeGraph: false,
                     deferredProxy: false,
                     backgroundWait: false,
                     runtime: undefined,

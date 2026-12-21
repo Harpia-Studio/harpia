@@ -26,6 +26,7 @@ const ALL_MCP_CAPABILITIES = [
   "pull-requests",
   "issues",
   "background-wait",
+  "codegraph",
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
@@ -216,6 +217,8 @@ export interface McpInvocationScope {
   readonly emailConnected?: boolean;
   /** False when Built-in Email is in draft_only mode; `/mcp` reads it per request. */
   readonly emailSendAllowed?: boolean;
+  /** False when CodeGraph is disabled on this server; `/mcp` reads it per request. */
+  readonly codeGraphEnabled?: boolean;
   /** Set from `harpia-tool-exposure` when an ACP client defers optional Harpia MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
@@ -372,6 +375,9 @@ export const isToolDiscoverableForScope = (
     if (scope.emailConnected === false) return false;
     if (toolName === "email_send_message" && scope.emailSendAllowed === false) return false;
     return true;
+  }
+  if (toolName.startsWith("codegraph_")) {
+    return scope.codeGraphEnabled !== false;
   }
   if (toolName.startsWith("harpia_worktree_")) {
     return scope.capabilities.has("worktree");

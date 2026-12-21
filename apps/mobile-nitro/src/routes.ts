@@ -329,6 +329,7 @@ export type SettingsRoutes = {
   Providers: undefined;
   PluginsSkills: undefined;
   VaultSso: undefined;
+  CodeGraph: undefined;
   Collab: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {

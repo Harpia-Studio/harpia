@@ -38,6 +38,7 @@ export type ToolCategory =
   | "studio"
   | "collab"
   | "email"
+  | "codegraph"
   | "vault"
   | "telemetry"
   | "orchestrator"
@@ -57,6 +58,7 @@ export const BUILT_IN_TOOL_CATEGORIES: ReadonlySet<string> = new Set<ToolCategor
   "studio",
   "collab",
   "email",
+  "codegraph",
   "vault",
   "telemetry",
   "orchestrator",
@@ -170,6 +172,7 @@ export function categorizeTool(name: string): ToolCategory {
   }
   if (name.startsWith("harpia_collab_")) return "collab";
   if (name.startsWith("email_")) return "email";
+  if (name.startsWith("codegraph_")) return "codegraph";
   if (name.startsWith("harpia_vault_") || name === "request_secret") return "vault";
   if (name.startsWith("harpia_telemetry_")) return "telemetry";
   if (
@@ -304,7 +307,28 @@ const SYNONYM_EXPANSIONS: Readonly<Record<string, ReadonlyArray<string>>> = {
   diagram: ["studio_db_diagram"],
   mockup: ["studio_ui_render"],
   chart: ["html_preview", "html_render"],
-  graph: ["html_preview", "html_render"],
+  graph: ["html_preview", "html_render", "codegraph_explore"],
+  codegraph: ["codegraph_explore"],
+  callgraph: ["codegraph_explore"],
+  "call graph": ["codegraph_explore"],
+  caller: ["codegraph_explore"],
+  callers: ["codegraph_explore"],
+  callee: ["codegraph_explore"],
+  callees: ["codegraph_explore"],
+  blast: ["codegraph_explore"],
+  "blast radius": ["codegraph_explore"],
+  impact: ["codegraph_explore"],
+  symbol: ["codegraph_explore"],
+  symbols: ["codegraph_explore"],
+  reference: ["codegraph_explore"],
+  references: ["codegraph_explore"],
+  dependency: ["codegraph_explore"],
+  dependencies: ["codegraph_explore"],
+  ast: ["codegraph_explore"],
+  architecture: ["codegraph_explore"],
+  trace: ["codegraph_explore"],
+  import: ["codegraph_explore"],
+  imports: ["codegraph_explore"],
   gmail: ["email"],
   mail: ["email"],
   inbox: ["email", "email_search_messages"],
