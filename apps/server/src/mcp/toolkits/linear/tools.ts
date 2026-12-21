@@ -6,6 +6,8 @@ import {
   TrimmedNonEmptyString,
 } from "@harpia/contracts";
 import * as LinearApi from "@harpia/issue-tracker-linear/server/LinearApi";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
@@ -21,6 +23,8 @@ const dependencies = [
   Orchestrator.OrchestratorV2,
   ThreadIssueService.ThreadIssueService,
   ThreadManagementService.ThreadManagementService,
+  FileSystem.FileSystem,
+  Path.Path,
 ];
 
 export const LinearToolError = Schema.Union([
@@ -72,12 +76,53 @@ const LinearIssueSummary = Schema.Struct({
   canceledAt: Schema.NullOr(Schema.String),
 });
 
+const LinearReactionSummary = Schema.Struct({
+  id: Schema.String,
+  emoji: Schema.String,
+  user: Schema.NullOr(LinearUserSummary),
+});
+
 const LinearCommentSummary = Schema.Struct({
   id: Schema.String,
   body: Schema.String,
   url: Schema.String,
   createdAt: Schema.String,
   author: Schema.NullOr(Schema.String),
+  parentId: Schema.optional(Schema.NullOr(Schema.String)),
+  resolvedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  reactions: Schema.optional(Schema.Array(LinearReactionSummary)),
+});
+
+const LinearProjectMilestoneOut = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  description: Schema.NullOr(Schema.String),
+  status: Schema.String,
+  progress: Schema.Number,
+  sortOrder: Schema.Number,
+  targetDate: Schema.NullOr(Schema.String),
+  project: Schema.Struct({ id: Schema.String, name: Schema.String }),
+});
+
+const LinearProjectUpdateOut = Schema.Struct({
+  id: Schema.String,
+  body: Schema.String,
+  health: Schema.String,
+  url: Schema.String,
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+  user: LinearUserSummary,
+  project: Schema.Struct({ id: Schema.String, name: Schema.String }),
+});
+
+const LinearInitiativeOut = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  description: Schema.NullOr(Schema.String),
+  status: Schema.String,
+  targetDate: Schema.NullOr(Schema.String),
+  url: Schema.String,
+  owner: Schema.NullOr(LinearUserSummary),
 });
 
 const LinearProjectOut = Schema.Struct({
@@ -155,7 +200,10 @@ const LinearListIssuesTool = Tool.make("linear_list_issues", {
     label: Schema.optional(TrimmedNonEmptyString),
     priority: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 }))),
     projectId: Schema.optional(TrimmedNonEmptyString),
+    projectMilestoneId: Schema.optional(TrimmedNonEmptyString),
     cycleId: Schema.optional(TrimmedNonEmptyString),
+    parentId: Schema.optional(TrimmedNonEmptyString),
+    includeArchived: Schema.optional(Schema.Boolean),
     query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
     orderBy: Schema.optional(Schema.Literals(["updatedAt", "createdAt"])),
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
@@ -193,6 +241,14 @@ const LinearGetIssueTool = Tool.make("linear_get_issue", {
         name: Schema.String,
         state: Schema.String,
         url: Schema.String,
+      }),
+    ),
+    projectMilestone: Schema.NullOr(
+      Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        targetDate: Schema.NullOr(Schema.String),
+        status: Schema.String,
       }),
     ),
     cycle: Schema.NullOr(
@@ -235,6 +291,19 @@ const LinearGetIssueTool = Tool.make("linear_get_issue", {
         }),
       }),
     ),
+    inverseRelations: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        type: Schema.String,
+        issue: Schema.Struct({
+          id: Schema.String,
+          identifier: Schema.String,
+          title: Schema.String,
+          url: Schema.String,
+        }),
+      }),
+    ),
+    reactions: Schema.Array(LinearReactionSummary),
     teamStates: Schema.Array(LinearStateSummary),
     attachments: Schema.Array(
       Schema.Struct({
@@ -282,8 +351,12 @@ const LinearCreateIssueTool = Tool.make("linear_create_issue", {
     ),
     labels: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
     projectId: Schema.optional(TrimmedNonEmptyString),
+    projectMilestoneId: Schema.optional(TrimmedNonEmptyString),
     cycleId: Schema.optional(TrimmedNonEmptyString),
     parentId: Schema.optional(TrimmedNonEmptyString),
+    templateId: Schema.optional(TrimmedNonEmptyString),
+    subscriberIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    sortOrder: Schema.optional(Schema.Number),
     linkToThread: Schema.optional(Schema.Boolean),
   }),
   success: Schema.Struct({
@@ -305,6 +378,8 @@ const LinearUpdateIssueTool = Tool.make("linear_update_issue", {
     "Update any field of an existing Linear issue by identifier (e.g. BID-123) or UUID: title, description, state, priority (0-4), estimate, dueDate, assignee (null to unassign), labels, projectId, cycleId, parentId.",
   parameters: Schema.Struct({
     id: TrimmedNonEmptyString.annotate({ description: "Issue identifier (e.g. BID-123) or UUID." }),
+    teamKey: Schema.optional(TrimmedNonEmptyString),
+    teamId: Schema.optional(TrimmedNonEmptyString),
     title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
     description: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
     stateName: Schema.optional(TrimmedNonEmptyString),
@@ -314,9 +389,14 @@ const LinearUpdateIssueTool = Tool.make("linear_update_issue", {
     dueDate: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     assignee: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     labels: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    addedLabels: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    removedLabels: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
     projectId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    projectMilestoneId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     cycleId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     parentId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    snoozedUntilAt: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    subscriberIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   }),
   success: OkResult,
   failure: LinearToolError,
@@ -363,7 +443,13 @@ const LinearCreateCommentTool = Tool.make("linear_create_comment", {
     body: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(65_536)),
     parentId: Schema.optional(TrimmedNonEmptyString),
   }),
-  success: OkResult,
+  success: Schema.Struct({
+    success: Schema.Boolean,
+    id: Schema.String,
+    url: Schema.String,
+    body: Schema.String,
+    createdAt: Schema.String,
+  }),
   failure: LinearToolError,
   dependencies,
 })
@@ -433,13 +519,13 @@ const LinearRemoveReactionTool = Tool.make("linear_remove_reaction", {
   .annotate(Tool.OpenWorld, true);
 
 const LinearCreateRelationTool = Tool.make("linear_create_relation", {
-  description: "Create a relation between two Linear issues (blocks, duplicate, related).",
+  description: "Create a relation between two Linear issues (blocks, duplicate, related, similar).",
   parameters: Schema.Struct({
     issueId: TrimmedNonEmptyString.annotate({ description: "Source issue identifier or UUID." }),
     relatedIssueId: TrimmedNonEmptyString.annotate({
       description: "Target issue identifier or UUID.",
     }),
-    type: Schema.Literals(["blocks", "duplicate", "related"]),
+    type: Schema.Literals(["blocks", "duplicate", "related", "similar"]),
   }),
   success: Schema.Struct({ id: Schema.String, type: Schema.String }),
   failure: LinearToolError,
@@ -586,7 +672,11 @@ const LinearCreateProjectTool = Tool.make("linear_create_project", {
     name: TrimmedNonEmptyString,
     teamIds: Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1)),
     description: Schema.optional(Schema.String),
+    content: Schema.optional(Schema.String),
     state: Schema.optional(TrimmedNonEmptyString),
+    priority: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 }))),
+    icon: Schema.optional(TrimmedNonEmptyString),
+    color: Schema.optional(TrimmedNonEmptyString),
     startDate: Schema.optional(TrimmedNonEmptyString),
     targetDate: Schema.optional(TrimmedNonEmptyString),
     leadId: Schema.optional(TrimmedNonEmptyString),
@@ -607,7 +697,11 @@ const LinearUpdateProjectTool = Tool.make("linear_update_project", {
     id: TrimmedNonEmptyString,
     name: Schema.optional(TrimmedNonEmptyString),
     description: Schema.optional(Schema.String),
+    content: Schema.optional(Schema.String),
     state: Schema.optional(TrimmedNonEmptyString),
+    priority: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 }))),
+    icon: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    color: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     startDate: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     targetDate: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     leadId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -705,11 +799,16 @@ const LinearGetDocumentTool = Tool.make("linear_get_document", {
   .annotate(Tool.OpenWorld, true);
 
 const LinearCreateDocumentTool = Tool.make("linear_create_document", {
-  description: "Create a new Linear document (optionally attached to a project).",
+  description:
+    "Create a new Linear document (optionally attached to a project, issue, or initiative).",
   parameters: Schema.Struct({
     title: TrimmedNonEmptyString,
     content: Schema.optional(Schema.String),
     projectId: Schema.optional(TrimmedNonEmptyString),
+    issueId: Schema.optional(TrimmedNonEmptyString),
+    initiativeId: Schema.optional(TrimmedNonEmptyString),
+    icon: Schema.optional(TrimmedNonEmptyString),
+    color: Schema.optional(TrimmedNonEmptyString),
   }),
   success: LinearDocumentOut,
   failure: LinearToolError,
@@ -738,33 +837,922 @@ const LinearUpdateDocumentTool = Tool.make("linear_update_document", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true);
 
+const LinearDeleteDocumentTool = Tool.make("linear_delete_document", {
+  description: "Delete (archive) a Linear document by id.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Delete document")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearUnarchiveDocumentTool = Tool.make("linear_unarchive_document", {
+  description: "Restore an archived Linear document by id.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Unarchive document")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearUploadFileTool = Tool.make("linear_upload_file", {
+  description:
+    "Upload a binary file (PNG, JPEG, WebP, GIF, PDF, MP4, etc.) from a local filePath or base64 payload directly to Linear's asset storage. Returns the permanent assetUrl and ready-to-embed markdown (![name](assetUrl)), and can optionally attach the uploaded file to a Linear issue or post it in a comment in one call.",
+  parameters: Schema.Struct({
+    filePath: Schema.optional(
+      TrimmedNonEmptyString.annotate({
+        description: "Absolute path to a local file to upload (mutually exclusive with base64).",
+      }),
+    ),
+    base64: Schema.optional(
+      TrimmedNonEmptyString.annotate({
+        description:
+          "Base64-encoded file bytes (mutually exclusive with filePath; requires filename).",
+      }),
+    ),
+    filename: Schema.optional(
+      TrimmedNonEmptyString.annotate({
+        description: "Filename for the uploaded asset (inferred from filePath if omitted).",
+      }),
+    ),
+    contentType: Schema.optional(
+      TrimmedNonEmptyString.annotate({
+        description:
+          "MIME type (e.g. image/png, application/pdf). Inferred from filename if omitted.",
+      }),
+    ),
+    makePublic: Schema.optional(Schema.Boolean),
+    issueId: Schema.optional(
+      TrimmedNonEmptyString.annotate({
+        description: "Optional issue identifier (e.g. BID-2354) or UUID to attach or comment on.",
+      }),
+    ),
+    attachToIssue: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "When true with issueId, creates a Linear attachment pointing to the uploaded assetUrl.",
+      }),
+    ),
+    attachmentTitle: Schema.optional(TrimmedNonEmptyString),
+    attachmentSubtitle: Schema.optional(Schema.String),
+    commentOnIssue: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "When true with issueId, posts a comment on the issue embedding the uploaded asset.",
+      }),
+    ),
+    commentPrefix: Schema.optional(
+      Schema.String.annotate({
+        description:
+          "Optional markdown text placed above the embedded asset when commentOnIssue is true.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    assetUrl: Schema.String,
+    filename: Schema.String,
+    contentType: Schema.String,
+    size: Schema.Number,
+    markdown: Schema.String,
+    attachment: Schema.NullOr(
+      Schema.Struct({ id: Schema.String, url: Schema.String, title: Schema.String }),
+    ),
+    comment: Schema.NullOr(
+      Schema.Struct({ id: Schema.String, url: Schema.String, createdAt: Schema.String }),
+    ),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Upload file")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearPrepareFileUploadTool = Tool.make("linear_prepare_file_upload", {
+  description:
+    "Request a pre-signed Linear file upload URL (fileUpload mutation) with required PUT headers and permanent assetUrl. Prefer linear_upload_file for direct uploads.",
+  parameters: Schema.Struct({
+    filename: TrimmedNonEmptyString,
+    contentType: TrimmedNonEmptyString,
+    size: Schema.Int.check(Schema.isGreaterThan(0)),
+    makePublic: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({
+    uploadUrl: Schema.String,
+    assetUrl: Schema.String,
+    filename: Schema.String,
+    contentType: Schema.String,
+    size: Schema.Number,
+    headers: Schema.Array(Schema.Struct({ key: Schema.String, value: Schema.String })),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Prepare file upload")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearUpdateAttachmentTool = Tool.make("linear_update_attachment", {
+  description: "Update an existing Linear attachment's title, subtitle, or iconUrl.",
+  parameters: Schema.Struct({
+    id: TrimmedNonEmptyString,
+    title: TrimmedNonEmptyString,
+    subtitle: Schema.optional(Schema.NullOr(Schema.String)),
+    iconUrl: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  }),
+  success: Schema.Struct({
+    id: Schema.String,
+    url: Schema.String,
+    title: Schema.String,
+    subtitle: Schema.NullOr(Schema.String),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Update attachment")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearSearchIssuesTool = Tool.make("linear_search_issues", {
+  description:
+    "Full-text search Linear issues across title, description, identifier, and optionally comments.",
+  parameters: Schema.Struct({
+    query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+    teamKey: Schema.optional(TrimmedNonEmptyString),
+    includeArchived: Schema.optional(Schema.Boolean),
+    includeComments: Schema.optional(Schema.Boolean),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+    cursor: Schema.optional(TrimmedNonEmptyString),
+  }),
+  success: Schema.Struct({
+    issues: Schema.Array(LinearIssueSummary),
+    nextCursor: Schema.NullOr(Schema.String),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Search issues")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearGetIssueHistoryTool = Tool.make("linear_get_issue_history", {
+  description:
+    "Read the activity and audit history of a Linear issue (state, assignee, label, and title changes).",
+  parameters: Schema.Struct({
+    id: TrimmedNonEmptyString.annotate({ description: "Issue identifier (e.g. BID-123) or UUID." }),
+  }),
+  success: Schema.Struct({
+    history: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        createdAt: Schema.String,
+        actor: Schema.NullOr(Schema.String),
+        fromState: Schema.NullOr(Schema.String),
+        toState: Schema.NullOr(Schema.String),
+        fromAssignee: Schema.NullOr(Schema.String),
+        toAssignee: Schema.NullOr(Schema.String),
+        addedLabels: Schema.Array(Schema.String),
+        removedLabels: Schema.Array(Schema.String),
+        fromTitle: Schema.NullOr(Schema.String),
+        toTitle: Schema.NullOr(Schema.String),
+      }),
+    ),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Get issue history")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearUnarchiveIssueTool = Tool.make("linear_unarchive_issue", {
+  description: "Restore an archived Linear issue by identifier or UUID.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Unarchive issue")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearBatchUpdateIssuesTool = Tool.make("linear_batch_update_issues", {
+  description:
+    "Batch-update multiple Linear issues at once (state, priority, assignee, labels, project, milestone, cycle, dueDate, estimate).",
+  parameters: Schema.Struct({
+    ids: Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+    teamKey: Schema.optional(
+      TrimmedNonEmptyString.annotate({
+        description: "Team key used to resolve stateName, assignee, or label names.",
+      }),
+    ),
+    stateName: Schema.optional(TrimmedNonEmptyString),
+    stateId: Schema.optional(TrimmedNonEmptyString),
+    priority: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 }))),
+    estimate: Schema.optional(Schema.NullOr(Schema.Number)),
+    dueDate: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    assignee: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    labels: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    addedLabels: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    removedLabels: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    projectId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    projectMilestoneId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    cycleId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  }),
+  success: Schema.Struct({
+    issues: Schema.Array(
+      Schema.Struct({ id: Schema.String, identifier: Schema.String, url: Schema.String }),
+    ),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Batch update issues")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearSubscribeIssueTool = Tool.make("linear_subscribe_issue", {
+  description: "Subscribe the authenticated viewer to notifications on a Linear issue.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Subscribe to issue")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearUnsubscribeIssueTool = Tool.make("linear_unsubscribe_issue", {
+  description: "Unsubscribe the authenticated viewer from notifications on a Linear issue.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Unsubscribe from issue")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearListCommentsTool = Tool.make("linear_list_comments", {
+  description:
+    "List paginated comments on a Linear issue, including thread parentId, resolvedAt, and reactions.",
+  parameters: Schema.Struct({
+    issueId: TrimmedNonEmptyString.annotate({ description: "Issue identifier or UUID." }),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+    cursor: Schema.optional(TrimmedNonEmptyString),
+  }),
+  success: Schema.Struct({
+    comments: Schema.Array(LinearCommentSummary),
+    nextCursor: Schema.NullOr(Schema.String),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: List comments")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearResolveCommentTool = Tool.make("linear_resolve_comment", {
+  description: "Resolve a Linear comment thread by comment id.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Resolve comment")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearUnresolveCommentTool = Tool.make("linear_unresolve_comment", {
+  description: "Unresolve a previously resolved Linear comment thread by comment id.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Unresolve comment")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearUpdateLabelTool = Tool.make("linear_update_label", {
+  description: "Update an existing Linear issue label's name, color, or description.",
+  parameters: Schema.Struct({
+    id: TrimmedNonEmptyString,
+    name: Schema.optional(TrimmedNonEmptyString),
+    color: Schema.optional(TrimmedNonEmptyString),
+    description: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+  success: LinearLabelSummary,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Update label")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearDeleteLabelTool = Tool.make("linear_delete_label", {
+  description: "Delete a Linear issue label by id.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Delete label")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearCreateWorkflowStateTool = Tool.make("linear_create_workflow_state", {
+  description: "Create a new workflow state for a Linear team.",
+  parameters: Schema.Struct({
+    teamKey: Schema.optional(TrimmedNonEmptyString),
+    teamId: Schema.optional(TrimmedNonEmptyString),
+    name: TrimmedNonEmptyString,
+    type: Schema.Literals(["triage", "backlog", "unstarted", "started", "completed", "canceled"]),
+    color: TrimmedNonEmptyString.annotate({ description: "Hex color like #3b82f6." }),
+    description: Schema.optional(Schema.String),
+    position: Schema.optional(Schema.Number),
+  }),
+  success: LinearStateSummary,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Create workflow state")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearUpdateWorkflowStateTool = Tool.make("linear_update_workflow_state", {
+  description: "Update a Linear workflow state's name, color, description, or position.",
+  parameters: Schema.Struct({
+    id: TrimmedNonEmptyString,
+    name: Schema.optional(TrimmedNonEmptyString),
+    color: Schema.optional(TrimmedNonEmptyString),
+    description: Schema.optional(Schema.NullOr(Schema.String)),
+    position: Schema.optional(Schema.Number),
+  }),
+  success: LinearStateSummary,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Update workflow state")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearArchiveWorkflowStateTool = Tool.make("linear_archive_workflow_state", {
+  description: "Archive a Linear workflow state by id.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Archive workflow state")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearArchiveProjectTool = Tool.make("linear_archive_project", {
+  description: "Archive a Linear project by id.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Archive project")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearUnarchiveProjectTool = Tool.make("linear_unarchive_project", {
+  description: "Restore an archived Linear project by id.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Unarchive project")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearDeleteProjectTool = Tool.make("linear_delete_project", {
+  description: "Delete (trash) a Linear project by id.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Delete project")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearListProjectMilestonesTool = Tool.make("linear_list_project_milestones", {
+  description: "List Linear project milestones, optionally filtered by projectId.",
+  parameters: Schema.Struct({
+    projectId: Schema.optional(TrimmedNonEmptyString),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+    cursor: Schema.optional(TrimmedNonEmptyString),
+  }),
+  success: Schema.Struct({
+    milestones: Schema.Array(LinearProjectMilestoneOut),
+    nextCursor: Schema.NullOr(Schema.String),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: List project milestones")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearCreateProjectMilestoneTool = Tool.make("linear_create_project_milestone", {
+  description: "Create a milestone inside a Linear project.",
+  parameters: Schema.Struct({
+    projectId: TrimmedNonEmptyString,
+    name: TrimmedNonEmptyString,
+    description: Schema.optional(Schema.String),
+    targetDate: Schema.optional(
+      TrimmedNonEmptyString.annotate({ description: "ISO date YYYY-MM-DD." }),
+    ),
+    sortOrder: Schema.optional(Schema.Number),
+  }),
+  success: LinearProjectMilestoneOut,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Create project milestone")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearUpdateProjectMilestoneTool = Tool.make("linear_update_project_milestone", {
+  description: "Update an existing Linear project milestone.",
+  parameters: Schema.Struct({
+    id: TrimmedNonEmptyString,
+    name: Schema.optional(TrimmedNonEmptyString),
+    description: Schema.optional(Schema.NullOr(Schema.String)),
+    targetDate: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    sortOrder: Schema.optional(Schema.Number),
+  }),
+  success: LinearProjectMilestoneOut,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Update project milestone")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearDeleteProjectMilestoneTool = Tool.make("linear_delete_project_milestone", {
+  description: "Delete a Linear project milestone by id.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Delete project milestone")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearListProjectUpdatesTool = Tool.make("linear_list_project_updates", {
+  description: "List Linear project status updates, optionally filtered by projectId.",
+  parameters: Schema.Struct({
+    projectId: Schema.optional(TrimmedNonEmptyString),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+    cursor: Schema.optional(TrimmedNonEmptyString),
+  }),
+  success: Schema.Struct({
+    updates: Schema.Array(LinearProjectUpdateOut),
+    nextCursor: Schema.NullOr(Schema.String),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: List project updates")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearCreateProjectUpdateTool = Tool.make("linear_create_project_update", {
+  description: "Post a status update (onTrack, atRisk, offTrack) on a Linear project.",
+  parameters: Schema.Struct({
+    projectId: TrimmedNonEmptyString,
+    body: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(65_536)),
+    health: Schema.optional(Schema.Literals(["onTrack", "atRisk", "offTrack"])),
+  }),
+  success: LinearProjectUpdateOut,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Create project update")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearUpdateProjectUpdateTool = Tool.make("linear_update_project_update", {
+  description: "Update an existing Linear project status update.",
+  parameters: Schema.Struct({
+    id: TrimmedNonEmptyString,
+    body: Schema.optional(Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(65_536))),
+    health: Schema.optional(Schema.Literals(["onTrack", "atRisk", "offTrack"])),
+  }),
+  success: LinearProjectUpdateOut,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Update project update")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearArchiveProjectUpdateTool = Tool.make("linear_archive_project_update", {
+  description: "Archive a Linear project status update by id.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Archive project update")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearGetCycleTool = Tool.make("linear_get_cycle", {
+  description: "Get a Linear cycle's details, dates, progress, and issues.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: Schema.Struct({
+    ...LinearCycleOut.fields,
+    description: Schema.NullOr(Schema.String),
+    completedAt: Schema.NullOr(Schema.String),
+    issues: Schema.Array(LinearIssueSummary),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Get cycle")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearUpdateCycleTool = Tool.make("linear_update_cycle", {
+  description: "Update a Linear cycle's name, description, or start/end dates.",
+  parameters: Schema.Struct({
+    id: TrimmedNonEmptyString,
+    name: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    description: Schema.optional(Schema.NullOr(Schema.String)),
+    startsAt: Schema.optional(TrimmedNonEmptyString),
+    endsAt: Schema.optional(TrimmedNonEmptyString),
+  }),
+  success: LinearCycleOut,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Update cycle")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearArchiveCycleTool = Tool.make("linear_archive_cycle", {
+  description: "Archive a Linear cycle by id.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Archive cycle")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearListInitiativesTool = Tool.make("linear_list_initiatives", {
+  description: "List Linear initiatives in the workspace.",
+  parameters: Schema.Struct({
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+    cursor: Schema.optional(TrimmedNonEmptyString),
+    includeArchived: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({
+    initiatives: Schema.Array(LinearInitiativeOut),
+    nextCursor: Schema.NullOr(Schema.String),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: List initiatives")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearGetInitiativeTool = Tool.make("linear_get_initiative", {
+  description: "Get a Linear initiative's details, markdown content, and associated projects.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: Schema.Struct({
+    ...LinearInitiativeOut.fields,
+    content: Schema.NullOr(Schema.String),
+    projects: Schema.Array(LinearProjectOut),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Get initiative")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearCreateInitiativeTool = Tool.make("linear_create_initiative", {
+  description: "Create a new Linear initiative.",
+  parameters: Schema.Struct({
+    name: TrimmedNonEmptyString,
+    description: Schema.optional(Schema.String),
+    content: Schema.optional(Schema.String),
+    status: Schema.optional(
+      Schema.Literals(["Active", "Canceled", "Completed", "Planned", "Proposed"]),
+    ),
+    targetDate: Schema.optional(TrimmedNonEmptyString),
+    ownerId: Schema.optional(TrimmedNonEmptyString),
+  }),
+  success: LinearInitiativeOut,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Create initiative")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearUpdateInitiativeTool = Tool.make("linear_update_initiative", {
+  description: "Update an existing Linear initiative.",
+  parameters: Schema.Struct({
+    id: TrimmedNonEmptyString,
+    name: Schema.optional(TrimmedNonEmptyString),
+    description: Schema.optional(Schema.NullOr(Schema.String)),
+    content: Schema.optional(Schema.NullOr(Schema.String)),
+    status: Schema.optional(
+      Schema.Literals(["Active", "Canceled", "Completed", "Planned", "Proposed"]),
+    ),
+    targetDate: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    ownerId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  }),
+  success: LinearInitiativeOut,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Update initiative")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearDeleteInitiativeTool = Tool.make("linear_delete_initiative", {
+  description: "Delete a Linear initiative by id.",
+  parameters: Schema.Struct({ id: TrimmedNonEmptyString }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Delete initiative")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearListCustomViewsTool = Tool.make("linear_list_custom_views", {
+  description: "List saved Linear custom views in the workspace.",
+  parameters: Schema.Struct({
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+    cursor: Schema.optional(TrimmedNonEmptyString),
+    includeArchived: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({
+    views: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        description: Schema.NullOr(Schema.String),
+        icon: Schema.NullOr(Schema.String),
+        color: Schema.NullOr(Schema.String),
+        modelName: Schema.String,
+        filterData: Schema.Unknown,
+        creator: LinearUserSummary,
+      }),
+    ),
+    nextCursor: Schema.NullOr(Schema.String),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: List custom views")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearListNotificationsTool = Tool.make("linear_list_notifications", {
+  description: "List inbox notifications for the authenticated Linear viewer.",
+  parameters: Schema.Struct({
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+    cursor: Schema.optional(TrimmedNonEmptyString),
+    includeArchived: Schema.optional(Schema.Boolean),
+    unreadOnly: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({
+    notifications: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        type: Schema.String,
+        category: Schema.String,
+        title: Schema.String,
+        subtitle: Schema.String,
+        url: Schema.String,
+        readAt: Schema.NullOr(Schema.String),
+        snoozedUntilAt: Schema.NullOr(Schema.String),
+        createdAt: Schema.String,
+        actor: Schema.NullOr(LinearUserSummary),
+      }),
+    ),
+    nextCursor: Schema.NullOr(Schema.String),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: List notifications")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearMarkNotificationReadTool = Tool.make("linear_mark_notification_read", {
+  description:
+    "Mark a Linear inbox notification as read (or unread by passing read: false) or snooze it.",
+  parameters: Schema.Struct({
+    id: TrimmedNonEmptyString,
+    read: Schema.optional(Schema.Boolean),
+    snoozedUntilAt: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  }),
+  success: OkResult,
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Update notification")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const LinearGraphqlTool = Tool.make("linear_graphql", {
+  description:
+    "Execute any arbitrary Linear GraphQL query or mutation using Harpia's authenticated Linear connection. Use this for any Linear API capability not covered by a dedicated linear_* tool (webhooks, customers, templates, favorites, roadmaps, SLAs, custom views mutations, etc.).",
+  parameters: Schema.Struct({
+    query: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(65_536)),
+    variables: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+    operationName: Schema.optional(TrimmedNonEmptyString),
+  }),
+  success: Schema.Struct({
+    data: Schema.Unknown,
+    errors: Schema.Array(
+      Schema.Struct({
+        message: Schema.String,
+        path: Schema.optional(Schema.Array(Schema.Union([Schema.String, Schema.Number]))),
+        extensions: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+      }),
+    ),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Execute GraphQL")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
 export const LinearToolkit = Toolkit.make(
   LinearGetViewerTool,
   LinearListIssuesTool,
+  LinearSearchIssuesTool,
   LinearGetIssueTool,
+  LinearGetIssueHistoryTool,
   LinearCreateIssueTool,
   LinearUpdateIssueTool,
+  LinearBatchUpdateIssuesTool,
   LinearArchiveIssueTool,
+  LinearUnarchiveIssueTool,
   LinearDeleteIssueTool,
+  LinearSubscribeIssueTool,
+  LinearUnsubscribeIssueTool,
+  LinearListCommentsTool,
   LinearCreateCommentTool,
   LinearUpdateCommentTool,
   LinearDeleteCommentTool,
+  LinearResolveCommentTool,
+  LinearUnresolveCommentTool,
   LinearAddReactionTool,
   LinearRemoveReactionTool,
   LinearCreateRelationTool,
   LinearDeleteRelationTool,
+  LinearUploadFileTool,
+  LinearPrepareFileUploadTool,
   LinearCreateAttachmentTool,
+  LinearUpdateAttachmentTool,
   LinearDeleteAttachmentTool,
   LinearListTeamMetadataTool,
   LinearCreateLabelTool,
+  LinearUpdateLabelTool,
+  LinearDeleteLabelTool,
+  LinearCreateWorkflowStateTool,
+  LinearUpdateWorkflowStateTool,
+  LinearArchiveWorkflowStateTool,
   LinearListProjectsTool,
   LinearGetProjectTool,
   LinearCreateProjectTool,
   LinearUpdateProjectTool,
+  LinearArchiveProjectTool,
+  LinearUnarchiveProjectTool,
+  LinearDeleteProjectTool,
+  LinearListProjectMilestonesTool,
+  LinearCreateProjectMilestoneTool,
+  LinearUpdateProjectMilestoneTool,
+  LinearDeleteProjectMilestoneTool,
+  LinearListProjectUpdatesTool,
+  LinearCreateProjectUpdateTool,
+  LinearUpdateProjectUpdateTool,
+  LinearArchiveProjectUpdateTool,
   LinearListCyclesTool,
+  LinearGetCycleTool,
+  LinearUpdateCycleTool,
+  LinearArchiveCycleTool,
+  LinearListInitiativesTool,
+  LinearGetInitiativeTool,
+  LinearCreateInitiativeTool,
+  LinearUpdateInitiativeTool,
+  LinearDeleteInitiativeTool,
   LinearListUsersTool,
   LinearListDocumentsTool,
   LinearGetDocumentTool,
   LinearCreateDocumentTool,
   LinearUpdateDocumentTool,
+  LinearDeleteDocumentTool,
+  LinearUnarchiveDocumentTool,
+  LinearListCustomViewsTool,
+  LinearListNotificationsTool,
+  LinearMarkNotificationReadTool,
+  LinearGraphqlTool,
 );

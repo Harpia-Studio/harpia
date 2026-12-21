@@ -28,6 +28,9 @@ export const TimelessDate = Schema.String
 /** Represents a date in ISO 8601 format or a duration. Accepts shortcuts like `2021` to represent midnight Fri Jan 01 2021. Also accepts ISO 8601 durations strings (e.g '-P2W1D'), which are not converted to dates. */
 export const TimelessDateOrDuration = Schema.String
 
+/** A universally unique identifier as specified by RFC 4122. */
+export const UUID = Schema.Json
+
 /**
  * - `after`
  * - `before`
@@ -71,6 +74,16 @@ export const FrequencyResolutionType = Schema.Literals(["daily", "weekly"])
 export type FrequencyResolutionType = typeof FrequencyResolutionType.Type
 
 /**
+ * - `Active`
+ * - `Canceled`
+ * - `Completed`
+ * - `Planned`
+ * - `Proposed`
+ */
+export const InitiativeStatus = Schema.Literals(["Active", "Canceled", "Completed", "Planned", "Proposed"])
+export type InitiativeStatus = typeof InitiativeStatus.Type
+
+/**
  * The type of the issue relation.
  *
  * - `blocks`
@@ -91,6 +104,30 @@ export const LabelGroupType = Schema.Literals(["multiSelect", "singleSelect"])
 export type LabelGroupType = typeof LabelGroupType.Type
 
 /**
+ * The categories of notifications a user can subscribe to.
+ *
+ * - `appsAndIntegrations`
+ * - `assignments`
+ * - `billing`
+ * - `commentsAndReplies`
+ * - `customers`
+ * - `documentChanges`
+ * - `feed`
+ * - `loops`
+ * - `mentions`
+ * - `postsAndUpdates`
+ * - `reactions`
+ * - `reminders`
+ * - `reviews`
+ * - `statusChanges`
+ * - `subscriptions`
+ * - `system`
+ * - `triage`
+ */
+export const NotificationCategory = Schema.Literals(["appsAndIntegrations", "assignments", "billing", "commentsAndReplies", "customers", "documentChanges", "feed", "loops", "mentions", "postsAndUpdates", "reactions", "reminders", "reviews", "statusChanges", "subscriptions", "system", "triage"])
+export type NotificationCategory = typeof NotificationCategory.Type
+
+/**
  * By which field should the pagination order by
  *
  * - `createdAt`
@@ -98,6 +135,27 @@ export type LabelGroupType = typeof LabelGroupType.Type
  */
 export const PaginationOrderBy = Schema.Literals(["createdAt", "updatedAt"])
 export type PaginationOrderBy = typeof PaginationOrderBy.Type
+
+/**
+ * The status of a project milestone.
+ *
+ * - `done`
+ * - `next`
+ * - `overdue`
+ * - `unstarted`
+ */
+export const ProjectMilestoneStatus = Schema.Literals(["done", "next", "overdue", "unstarted"])
+export type ProjectMilestoneStatus = typeof ProjectMilestoneStatus.Type
+
+/**
+ * The health type when the project update is created.
+ *
+ * - `atRisk`
+ * - `offTrack`
+ * - `onTrack`
+ */
+export const ProjectUpdateHealthType = Schema.Literals(["atRisk", "offTrack", "onTrack"])
+export type ProjectUpdateHealthType = typeof ProjectUpdateHealthType.Type
 
 /**
  * The type of a release pipeline, which determines how releases are created and managed. Continuous pipelines create a new completed release for each sync. Scheduled pipelines accumulate issues into a started release that is explicitly completed.
@@ -177,6 +235,19 @@ export const AttachmentCreateInput = Schema.Struct({
   url: Schema.String
 })
 export interface AttachmentCreateInput extends Schema.Struct.Type<typeof AttachmentCreateInput.fields> {}
+
+/** Input for updating an existing issue attachment. */
+export const AttachmentUpdateInput = Schema.Struct({
+  /** An icon url to display with the attachment. Should be of jpg or png format. Maximum of 1MB in size. Dimensions should be 20x20px for optimal display quality. */
+  iconUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Attachment metadata object with string and number values. */
+  metadata: Schema.optional(Schema.NullOr(JSONObject)),
+  /** The attachment subtitle. */
+  subtitle: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The attachment title. */
+  title: Schema.String
+})
+export interface AttachmentUpdateInput extends Schema.Struct.Type<typeof AttachmentUpdateInput.fields> {}
 
 /** Input for creating a new comment. */
 export const CommentCreateInput = Schema.Struct({
@@ -5361,6 +5432,21 @@ export interface CommentFilterEncoded {
   readonly user?: UserFilterEncoded | null | undefined
 }
 
+/** Input for updating an existing cycle. */
+export const CycleUpdateInput = Schema.Struct({
+  /** The completion time of the cycle. If null, the cycle hasn't been completed. */
+  completedAt: Schema.optional(Schema.NullOr(DateTime)),
+  /** The description of the cycle. */
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The end time of the cycle. */
+  endsAt: Schema.optional(Schema.NullOr(DateTime)),
+  /** The custom name of the cycle. */
+  name: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The start time of the cycle. */
+  startsAt: Schema.optional(Schema.NullOr(DateTime))
+})
+export interface CycleUpdateInput extends Schema.Struct.Type<typeof CycleUpdateInput.fields> {}
+
 /** Input for creating a new document. */
 export const DocumentCreateInput = Schema.Struct({
   /** The color of the icon. */
@@ -5446,6 +5532,88 @@ export const DocumentUpdateInput = Schema.Struct({
   trashed: Schema.optional(Schema.NullOr(Schema.Boolean))
 })
 export interface DocumentUpdateInput extends Schema.Struct.Type<typeof DocumentUpdateInput.fields> {}
+
+/** The properties of the initiative to create. */
+export const InitiativeCreateInput = Schema.Struct({
+  /** The initiative's color. */
+  color: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The initiative's content in markdown format. */
+  content: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The description of the initiative. */
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The initiative's icon. */
+  icon: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifier in UUID v4 format. If none is provided, the backend will generate one. */
+  id: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifiers of the initiative labels associated with this initiative. */
+  labelIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  /** The team that leads the initiative. */
+  leadTeamId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The name of the initiative. */
+  name: Schema.String,
+  /** The owner of the initiative. */
+  ownerId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The priority of the initiative. 0 = No priority, 1 = Urgent, 2 = High, 3 = Medium, 4 = Low. */
+  priority: Schema.optional(Schema.NullOr(Int)),
+  /** The sort order of the initiative within the workspace, when ordered by priority. */
+  prioritySortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** The sort order of the initiative within the workspace. */
+  sortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** The initiative's status. */
+  status: Schema.optional(Schema.NullOr(InitiativeStatus)),
+  /** The estimated completion date of the initiative. */
+  targetDate: Schema.optional(Schema.NullOr(TimelessDate)),
+  /** The resolution of the initiative's estimated completion date. */
+  targetDateResolution: Schema.optional(Schema.NullOr(DateResolutionType))
+})
+export interface InitiativeCreateInput extends Schema.Struct.Type<typeof InitiativeCreateInput.fields> {}
+
+/** The properties of the initiative to update. */
+export const InitiativeUpdateInput = Schema.Struct({
+  /** The initiative's color. */
+  color: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The initiative's content in markdown format. */
+  content: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] Sets or clears the custom identifier override for the initiative. Pass null to revert to the workspace default. */
+  customIdentifier: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The description of the initiative. */
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The resolution type for the update reminder frequency (e.g., weekly, biweekly). */
+  frequencyResolution: Schema.optional(Schema.NullOr(FrequencyResolutionType)),
+  /** The initiative's icon. */
+  icon: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifiers of the initiative labels associated with this initiative. */
+  labelIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  /** The team that leads the initiative. Set to null to clear. */
+  leadTeamId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The name of the initiative. */
+  name: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The owner of the initiative. */
+  ownerId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The priority of the initiative. 0 = No priority, 1 = Urgent, 2 = High, 3 = Medium, 4 = Low. */
+  priority: Schema.optional(Schema.NullOr(Int)),
+  /** The sort order of the initiative within the workspace, when ordered by priority. */
+  prioritySortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** The sort order of the initiative within the workspace. */
+  sortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** The initiative's status. */
+  status: Schema.optional(Schema.NullOr(InitiativeStatus)),
+  /** The estimated completion date of the initiative. Set to null to clear. */
+  targetDate: Schema.optional(Schema.NullOr(TimelessDate)),
+  /** The resolution of the initiative's estimated completion date. */
+  targetDateResolution: Schema.optional(Schema.NullOr(DateResolutionType)),
+  /** Whether the initiative has been trashed. Set to true to trash, or null to restore. */
+  trashed: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** The frequency at which to prompt for initiative updates. When not set, reminders are inherited from workspace settings. */
+  updateReminderFrequency: Schema.optional(Schema.NullOr(Float)),
+  /** The n-weekly frequency at which to prompt for initiative updates. When not set, reminders are inherited from workspace settings. */
+  updateReminderFrequencyInWeeks: Schema.optional(Schema.NullOr(Float)),
+  /** The day of the week on which to prompt for initiative updates. */
+  updateRemindersDay: Schema.optional(Schema.NullOr(Day)),
+  /** The hour of the day (0-23) at which to prompt for initiative updates. */
+  updateRemindersHour: Schema.optional(Schema.NullOr(Int))
+})
+export interface InitiativeUpdateInput extends Schema.Struct.Type<typeof InitiativeUpdateInput.fields> {}
 
 /** Input for creating a new issue. At minimum, a team must be specified. A title is required unless a template is provided. All other fields are optional and will use defaults from the team or template if not specified. */
 export const IssueCreateInput = Schema.Struct({
@@ -5547,6 +5715,25 @@ export const IssueLabelCreateInput = Schema.Struct({
 })
 export interface IssueLabelCreateInput extends Schema.Struct.Type<typeof IssueLabelCreateInput.fields> {}
 
+/** Input for updating an existing label. All fields are optional; only provided fields will be updated. */
+export const IssueLabelUpdateInput = Schema.Struct({
+  /** The color of the label. */
+  color: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The description of the label. */
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The selection mode of the label group. Omit to keep the current value. Null resets groups to singleSelect. Regular labels always use null. */
+  groupType: Schema.optional(Schema.NullOr(LabelGroupType)),
+  /** Whether the label is a group. */
+  isGroup: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** The name of the label. */
+  name: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifier of the parent label. */
+  parentId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The time at which the label was retired. Set to null to restore a retired label. */
+  retiredAt: Schema.optional(Schema.NullOr(DateTime))
+})
+export interface IssueLabelUpdateInput extends Schema.Struct.Type<typeof IssueLabelUpdateInput.fields> {}
+
 /** Input for creating a new issue relation between two issues. Both the source issue and related issue must be specified along with the relationship type. */
 export const IssueRelationCreateInput = Schema.Struct({
   /** The identifier in UUID v4 format. If none is provided, the backend will generate one. */
@@ -5633,6 +5820,19 @@ export const IssueUpdateInput = Schema.Struct({
 })
 export interface IssueUpdateInput extends Schema.Struct.Type<typeof IssueUpdateInput.fields> {}
 
+/** Input for updating a notification's read and snooze state. */
+export const NotificationUpdateInput = Schema.Struct({
+  /** The id of the initiative update related to the notification. */
+  initiativeUpdateId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The id of the project update related to the notification. */
+  projectUpdateId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The time when notification was marked as read. */
+  readAt: Schema.optional(Schema.NullOr(DateTime)),
+  /** The time until a notification will be snoozed. After that it will appear in the inbox again. */
+  snoozedUntilAt: Schema.optional(Schema.NullOr(DateTime))
+})
+export interface NotificationUpdateInput extends Schema.Struct.Type<typeof NotificationUpdateInput.fields> {}
+
 /** Input for creating a new project. A name and at least one team are required. All other fields are optional and will use defaults if not specified. */
 export const ProjectCreateInput = Schema.Struct({
   /** The color of the project. */
@@ -5683,6 +5883,99 @@ export const ProjectCreateInput = Schema.Struct({
   useDefaultTemplate: Schema.optional(Schema.NullOr(Schema.Boolean))
 })
 export interface ProjectCreateInput extends Schema.Struct.Type<typeof ProjectCreateInput.fields> {}
+
+/** Input for creating a new project milestone. */
+export const ProjectMilestoneCreateInput = Schema.Struct({
+  /** The description of the project milestone in markdown format. */
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] The description of the project milestone as a Prosemirror document. */
+  descriptionData: Schema.optional(Schema.NullOr(JSONObject)),
+  /** The identifier in UUID v4 format. If none is provided, the backend will generate one. */
+  id: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The name of the project milestone. */
+  name: Schema.String,
+  /** Related project for the project milestone. Can be a UUID or project identifier (e.g., 'P-LIN-123'). */
+  projectId: Schema.String,
+  /** The sort order for the project milestone within a project. */
+  sortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** The planned target date of the project milestone. */
+  targetDate: Schema.optional(Schema.NullOr(TimelessDate))
+})
+export interface ProjectMilestoneCreateInput extends Schema.Struct.Type<typeof ProjectMilestoneCreateInput.fields> {}
+
+/** Input for updating an existing project milestone. */
+export const ProjectMilestoneUpdateInput = Schema.Struct({
+  /** The description of the project milestone in markdown format. */
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] The description of the project milestone as a Prosemirror document. */
+  descriptionData: Schema.optional(Schema.NullOr(JSONObject)),
+  /** The name of the project milestone. */
+  name: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Related project for the project milestone. Can be a UUID or project identifier (e.g., 'P-LIN-123'). */
+  projectId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The sort order for the project milestone within a project. */
+  sortOrder: Schema.optional(Schema.NullOr(Float)),
+  /** The planned target date of the project milestone. */
+  targetDate: Schema.optional(Schema.NullOr(TimelessDate))
+})
+export interface ProjectMilestoneUpdateInput extends Schema.Struct.Type<typeof ProjectMilestoneUpdateInput.fields> {}
+
+/** Input for creating a new project update. */
+export const ProjectUpdateCreateInput = Schema.Struct({
+  /** The content of the project update in markdown format. */
+  body: Schema.optional(Schema.NullOr(Schema.String)),
+  /** [Internal] The content of the project update as a Prosemirror document. */
+  bodyData: Schema.optional(Schema.NullOr(JSON)),
+  /** The health of the project at the time of the update. */
+  health: Schema.optional(Schema.NullOr(ProjectUpdateHealthType)),
+  /** The identifier. If none is provided, the backend will generate one. */
+  id: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Whether the diff between the current update and the previous one should be hidden. */
+  isDiffHidden: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** The project to associate the project update with. Can be a UUID or project identifier (e.g., 'P-LIN-123'). */
+  projectId: Schema.String
+})
+export interface ProjectUpdateCreateInput extends Schema.Struct.Type<typeof ProjectUpdateCreateInput.fields> {}
+
+/** Options for filtering project updates. */
+export const ProjectUpdateFilter: Schema.Codec<ProjectUpdateFilter, ProjectUpdateFilterEncoded> = Schema.Struct({
+  and: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ProjectUpdateFilter)))),
+  createdAt: Schema.optional(Schema.NullOr(DateComparator)),
+  id: Schema.optional(Schema.NullOr(IDComparator)),
+  or: Schema.optional(Schema.NullOr(Schema.Array(Schema.suspend(() => ProjectUpdateFilter)))),
+  project: Schema.optional(Schema.NullOr(ProjectFilter)),
+  reactions: Schema.optional(Schema.NullOr(ReactionCollectionFilter)),
+  updatedAt: Schema.optional(Schema.NullOr(DateComparator)),
+  user: Schema.optional(Schema.NullOr(UserFilter))
+})
+export interface ProjectUpdateFilter {
+  /** Compound filters, all of which need to be matched by the ProjectUpdate. */
+  readonly and?: readonly ProjectUpdateFilter[] | null | undefined
+  /** Comparator for the created at date. */
+  readonly createdAt?: DateComparator | null | undefined
+  /** Comparator for the identifier. */
+  readonly id?: IDComparator | null | undefined
+  /** Compound filters, one of which need to be matched by the ProjectUpdate. */
+  readonly or?: readonly ProjectUpdateFilter[] | null | undefined
+  /** Filters that the project update project must satisfy. */
+  readonly project?: ProjectFilter | null | undefined
+  /** Filters that the project updates reactions must satisfy. */
+  readonly reactions?: ReactionCollectionFilter | null | undefined
+  /** Comparator for the updated at date. */
+  readonly updatedAt?: DateComparator | null | undefined
+  /** Filters that the project update creator must satisfy. */
+  readonly user?: UserFilter | null | undefined
+}
+export interface ProjectUpdateFilterEncoded {
+  readonly and?: readonly ProjectUpdateFilterEncoded[] | null | undefined
+  readonly createdAt?: typeof DateComparator.Encoded | null | undefined
+  readonly id?: typeof IDComparator.Encoded | null | undefined
+  readonly or?: readonly ProjectUpdateFilterEncoded[] | null | undefined
+  readonly project?: ProjectFilterEncoded | null | undefined
+  readonly reactions?: ReactionCollectionFilterEncoded | null | undefined
+  readonly updatedAt?: typeof DateComparator.Encoded | null | undefined
+  readonly user?: UserFilterEncoded | null | undefined
+}
 
 /** Input for updating an existing project. All fields are optional; only provided fields will be updated. Setting a field to null (where supported) will clear the value. */
 export const ProjectUpdateInput = Schema.Struct({
@@ -5753,6 +6046,17 @@ export const ProjectUpdateInput = Schema.Struct({
 })
 export interface ProjectUpdateInput extends Schema.Struct.Type<typeof ProjectUpdateInput.fields> {}
 
+/** Input for updating an existing project update. */
+export const ProjectUpdateUpdateInput = Schema.Struct({
+  /** The content of the project update in markdown format. */
+  body: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The content of the project update as a Prosemirror document. */
+  bodyData: Schema.optional(Schema.NullOr(JSON)),
+  /** The health of the project at the time of the update. */
+  health: Schema.optional(Schema.NullOr(ProjectUpdateHealthType))
+})
+export interface ProjectUpdateUpdateInput extends Schema.Struct.Type<typeof ProjectUpdateUpdateInput.fields> {}
+
 /** Input for creating a new reaction. */
 export const ReactionCreateInput = Schema.Struct({
   /** The comment to associate the reaction with. */
@@ -5775,3 +6079,45 @@ export const ReactionCreateInput = Schema.Struct({
   pullRequestId: Schema.optional(Schema.NullOr(Schema.String))
 })
 export interface ReactionCreateInput extends Schema.Struct.Type<typeof ReactionCreateInput.fields> {}
+
+/** Input for creating a new workflow state (issue status) in a team. The name, type, color, and team are required. */
+export const WorkflowStateCreateInput = Schema.Struct({
+  /** The color of the state. */
+  color: Schema.String,
+  /** The description of the state. */
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The identifier in UUID v4 format. If none is provided, the backend will generate one. */
+  id: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The name of the state. */
+  name: Schema.String,
+  /** The position of the state. */
+  position: Schema.optional(Schema.NullOr(Float)),
+  /** The team associated with the state. */
+  teamId: Schema.String,
+  /** The workflow state type, which categorizes the state. Valid values: backlog, unstarted, started, completed, canceled. The type determines how the state is treated in workflow progression and reporting. */
+  type: Schema.String
+})
+export interface WorkflowStateCreateInput extends Schema.Struct.Type<typeof WorkflowStateCreateInput.fields> {}
+
+/** Input for updating an existing workflow state. All fields are optional; only provided fields will be updated. The state type cannot be changed after creation. */
+export const WorkflowStateUpdateInput = Schema.Struct({
+  /** The color of the state. */
+  color: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The description of the state. */
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The name of the state. */
+  name: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The position of the state. */
+  position: Schema.optional(Schema.NullOr(Float))
+})
+export interface WorkflowStateUpdateInput extends Schema.Struct.Type<typeof WorkflowStateUpdateInput.fields> {}
+
+/** The possible `__typename` values of each interface and union the operations select from. */
+export declare namespace Typename {
+  /** Every possible `__typename` of interface `Notification`. */
+  export type Notification =
+    | "CustomerNeedNotification" | "CustomerNotification" | "DocumentNotification" | "InitiativeNotification"
+    | "IssueNotification" | "OauthClientApprovalNotification" | "PostNotification" | "ProductAnnouncementNotification"
+    | "ProjectNotification" | "PullRequestNotification" | "UsageAlertNotification" | "WelcomeMessageNotification"
+    | "WorkflowDefinitionNotification" | "WorkspaceAnnouncementNotification"
+}

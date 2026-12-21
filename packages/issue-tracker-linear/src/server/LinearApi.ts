@@ -16,7 +16,7 @@ import {
   GraphQLMiddleware,
   GraphQLProtocol,
 } from "effect/graphql";
-import { HttpClient } from "effect/http";
+import { HttpClient, HttpClientRequest } from "effect/http";
 import * as Headers from "effect/http/Headers";
 import { LINEAR_KIND } from "../shared/issueUrl.ts";
 import { IssueTrackerError } from "@harpia/source-control-core/server/IssueTracker";
@@ -24,18 +24,32 @@ import * as IssueTrackerHost from "@harpia/source-control-core/server/IssueTrack
 
 import type {
   AttachmentCreateInput,
+  AttachmentUpdateInput,
   CommentCreateInput,
   CommentUpdateInput,
   CycleFilter,
+  CycleUpdateInput,
   DocumentCreateInput,
   DocumentUpdateInput,
+  InitiativeCreateInput,
+  InitiativeUpdateInput,
   IssueCreateInput,
   IssueFilter,
   IssueLabelCreateInput,
+  IssueLabelUpdateInput,
   IssueRelationCreateInput,
   IssueUpdateInput,
+  NotificationUpdateInput,
   ProjectCreateInput,
+  ProjectMilestoneCreateInput,
+  ProjectMilestoneFilter,
+  ProjectMilestoneUpdateInput,
+  ProjectUpdateCreateInput,
+  ProjectUpdateFilter,
   ProjectUpdateInput,
+  ProjectUpdateUpdateInput,
+  WorkflowStateCreateInput,
+  WorkflowStateUpdateInput,
 } from "../../schema/linear.graphql.ts";
 import {
   LinearApiGraphQLGroup,
@@ -43,40 +57,67 @@ import {
   type LinearComment,
   type LinearCycleSummary,
   type LinearDocumentSummary,
+  type LinearInitiativeSummary,
   type LinearIssue,
+  type LinearProjectMilestoneSummary,
   type LinearProjectSummary,
+  type LinearProjectUpdateSummary,
   type LinearReaction,
   type LinearTeamLabel,
   type LinearUser,
+  type LinearWorkflowState,
+  type T3CustomViews,
+  type T3Cycle,
   type T3Document,
+  type T3Initiative,
   type T3Issue,
+  type T3IssueCommentsRich,
   type T3IssueRich,
+  type T3Notifications,
   type T3Project,
+  type T3SearchIssues,
   type T3Team,
   type Template,
 } from "./LinearApi.graphql.ts";
 
 export type {
   AttachmentCreateInput,
+  AttachmentUpdateInput,
   CommentCreateInput,
   CommentUpdateInput,
   CycleFilter,
+  CycleUpdateInput,
   DocumentCreateInput,
   DocumentUpdateInput,
+  InitiativeCreateInput,
+  InitiativeUpdateInput,
   IssueCreateInput,
   IssueFilter,
   IssueLabelCreateInput,
+  IssueLabelUpdateInput,
   IssueRelationCreateInput,
   IssueUpdateInput,
+  NotificationUpdateInput,
   ProjectCreateInput,
+  ProjectMilestoneCreateInput,
+  ProjectMilestoneFilter,
+  ProjectMilestoneUpdateInput,
+  ProjectUpdateCreateInput,
+  ProjectUpdateFilter,
   ProjectUpdateInput,
+  ProjectUpdateUpdateInput,
+  WorkflowStateCreateInput,
+  WorkflowStateUpdateInput,
 } from "../../schema/linear.graphql.ts";
 export type {
   LinearComment,
   LinearCycleSummary,
   LinearDocumentSummary,
+  LinearInitiativeSummary,
   LinearIssue,
+  LinearProjectMilestoneSummary,
   LinearProjectSummary,
+  LinearProjectUpdateSummary,
   LinearReaction,
   LinearTeamLabel,
   LinearUser,
@@ -87,8 +128,38 @@ export type LinearHistoryEntry = IssueHistory;
 export type LinearRichIssue = Omit<NonNullable<T3IssueRich.Result["issue"]>, "allLabels"> & {
   readonly labels: NonNullable<T3IssueRich.Result["issue"]>["allLabels"];
 };
+export type LinearRichComment = NonNullable<
+  T3IssueCommentsRich.Result["issue"]
+>["comments"]["nodes"][number];
+export type LinearSearchIssueNode = T3SearchIssues.Result["searchIssues"]["nodes"][number];
 export type LinearProjectDetail = NonNullable<T3Project.Result["project"]>;
+export type LinearCycleDetail = NonNullable<T3Cycle.Result["cycle"]>;
+export type LinearInitiativeDetail = NonNullable<T3Initiative.Result["initiative"]>;
 export type LinearDocumentDetail = NonNullable<T3Document.Result["document"]>;
+export type LinearCustomViewNode = T3CustomViews.Result["customViews"]["nodes"][number];
+export type LinearNotificationNode = T3Notifications.Result["notifications"]["nodes"][number];
+export interface LinearPreparedUpload {
+  readonly uploadUrl: string;
+  readonly assetUrl: string;
+  readonly filename: string;
+  readonly contentType: string;
+  readonly size: number;
+  readonly headers: ReadonlyArray<{ readonly key: string; readonly value: string }>;
+}
+export interface LinearUploadedAsset {
+  readonly assetUrl: string;
+  readonly filename: string;
+  readonly contentType: string;
+  readonly size: number;
+}
+export interface LinearGraphqlResponse {
+  readonly data: unknown;
+  readonly errors: ReadonlyArray<{
+    readonly message: string;
+    readonly path?: ReadonlyArray<string | number>;
+    readonly extensions?: Record<string, unknown>;
+  }>;
+}
 
 export const KIND = LINEAR_KIND;
 const DEFAULT_API_URL = "https://api.linear.app/graphql";
@@ -149,6 +220,7 @@ export class LinearApi extends Context.Service<
       readonly first: number;
       readonly after?: string | undefined;
       readonly orderBy: "updatedAt" | "createdAt";
+      readonly includeArchived?: boolean | undefined;
     }) => Effect.Effect<
       { readonly nodes: ReadonlyArray<LinearIssue>; readonly nextCursor: string | null },
       IssueTrackerError
@@ -275,6 +347,179 @@ export class LinearApi extends Context.Service<
       id: string,
       input: DocumentUpdateInput,
     ) => Effect.Effect<LinearDocumentSummary, IssueTrackerError>;
+    readonly deleteDocument: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly unarchiveDocument: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly fileUpload: (input: {
+      readonly contentType: string;
+      readonly filename: string;
+      readonly size: number;
+      readonly makePublic?: boolean | undefined;
+    }) => Effect.Effect<LinearPreparedUpload, IssueTrackerError>;
+    readonly uploadFile: (input: {
+      readonly filename: string;
+      readonly contentType: string;
+      readonly bytes: Uint8Array;
+      readonly makePublic?: boolean | undefined;
+    }) => Effect.Effect<LinearUploadedAsset, IssueTrackerError>;
+    readonly updateAttachment: (
+      id: string,
+      input: AttachmentUpdateInput,
+    ) => Effect.Effect<
+      {
+        readonly id: string;
+        readonly url: string;
+        readonly title: string;
+        readonly subtitle: string | null;
+      },
+      IssueTrackerError
+    >;
+    readonly searchIssues: (input: {
+      readonly term: string;
+      readonly first?: number | undefined;
+      readonly after?: string | undefined;
+      readonly teamId?: string | undefined;
+      readonly includeArchived?: boolean | undefined;
+      readonly includeComments?: boolean | undefined;
+    }) => Effect.Effect<
+      { readonly nodes: ReadonlyArray<LinearSearchIssueNode>; readonly nextCursor: string | null },
+      IssueTrackerError
+    >;
+    readonly unarchiveIssue: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly batchUpdateIssues: (
+      ids: ReadonlyArray<string>,
+      input: IssueUpdateInput,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly id: string; readonly identifier: string; readonly url: string }>,
+      IssueTrackerError
+    >;
+    readonly subscribeIssue: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly unsubscribeIssue: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly createCommentRich: (input: CommentCreateInput) => Effect.Effect<
+      {
+        readonly id: string;
+        readonly body: string;
+        readonly url: string;
+        readonly createdAt: string;
+      },
+      IssueTrackerError
+    >;
+    readonly listCommentsRich: (input: {
+      readonly identifier: string;
+      readonly first?: number | undefined;
+      readonly after?: string | undefined;
+    }) => Effect.Effect<
+      { readonly nodes: ReadonlyArray<LinearRichComment>; readonly nextCursor: string | null },
+      IssueTrackerError
+    >;
+    readonly resolveComment: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly unresolveComment: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly updateLabel: (
+      id: string,
+      input: IssueLabelUpdateInput,
+    ) => Effect.Effect<LinearTeamLabel, IssueTrackerError>;
+    readonly deleteLabel: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly createWorkflowState: (
+      input: WorkflowStateCreateInput,
+    ) => Effect.Effect<LinearWorkflowState, IssueTrackerError>;
+    readonly updateWorkflowState: (
+      id: string,
+      input: WorkflowStateUpdateInput,
+    ) => Effect.Effect<LinearWorkflowState, IssueTrackerError>;
+    readonly archiveWorkflowState: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly archiveProject: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly unarchiveProject: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly deleteProject: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly listProjectMilestones: (input: {
+      readonly first?: number | undefined;
+      readonly after?: string | undefined;
+      readonly filter?: ProjectMilestoneFilter | undefined;
+    }) => Effect.Effect<
+      {
+        readonly nodes: ReadonlyArray<LinearProjectMilestoneSummary>;
+        readonly nextCursor: string | null;
+      },
+      IssueTrackerError
+    >;
+    readonly createProjectMilestone: (
+      input: ProjectMilestoneCreateInput,
+    ) => Effect.Effect<LinearProjectMilestoneSummary, IssueTrackerError>;
+    readonly updateProjectMilestone: (
+      id: string,
+      input: ProjectMilestoneUpdateInput,
+    ) => Effect.Effect<LinearProjectMilestoneSummary, IssueTrackerError>;
+    readonly deleteProjectMilestone: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly listProjectUpdates: (input: {
+      readonly first?: number | undefined;
+      readonly after?: string | undefined;
+      readonly filter?: ProjectUpdateFilter | undefined;
+    }) => Effect.Effect<
+      {
+        readonly nodes: ReadonlyArray<LinearProjectUpdateSummary>;
+        readonly nextCursor: string | null;
+      },
+      IssueTrackerError
+    >;
+    readonly createProjectUpdate: (
+      input: ProjectUpdateCreateInput,
+    ) => Effect.Effect<LinearProjectUpdateSummary, IssueTrackerError>;
+    readonly updateProjectUpdate: (
+      id: string,
+      input: ProjectUpdateUpdateInput,
+    ) => Effect.Effect<LinearProjectUpdateSummary, IssueTrackerError>;
+    readonly archiveProjectUpdate: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly getCycle: (id: string) => Effect.Effect<LinearCycleDetail | null, IssueTrackerError>;
+    readonly updateCycle: (
+      id: string,
+      input: CycleUpdateInput,
+    ) => Effect.Effect<LinearCycleSummary, IssueTrackerError>;
+    readonly archiveCycle: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly listInitiatives: (input: {
+      readonly first?: number | undefined;
+      readonly after?: string | undefined;
+      readonly includeArchived?: boolean | undefined;
+    }) => Effect.Effect<
+      {
+        readonly nodes: ReadonlyArray<LinearInitiativeSummary>;
+        readonly nextCursor: string | null;
+      },
+      IssueTrackerError
+    >;
+    readonly getInitiative: (
+      id: string,
+    ) => Effect.Effect<LinearInitiativeDetail | null, IssueTrackerError>;
+    readonly createInitiative: (
+      input: InitiativeCreateInput,
+    ) => Effect.Effect<LinearInitiativeSummary, IssueTrackerError>;
+    readonly updateInitiative: (
+      id: string,
+      input: InitiativeUpdateInput,
+    ) => Effect.Effect<LinearInitiativeSummary, IssueTrackerError>;
+    readonly deleteInitiative: (id: string) => Effect.Effect<void, IssueTrackerError>;
+    readonly listCustomViews: (input: {
+      readonly first?: number | undefined;
+      readonly after?: string | undefined;
+      readonly includeArchived?: boolean | undefined;
+    }) => Effect.Effect<
+      { readonly nodes: ReadonlyArray<LinearCustomViewNode>; readonly nextCursor: string | null },
+      IssueTrackerError
+    >;
+    readonly listNotifications: (input: {
+      readonly first?: number | undefined;
+      readonly after?: string | undefined;
+      readonly includeArchived?: boolean | undefined;
+    }) => Effect.Effect<
+      { readonly nodes: ReadonlyArray<LinearNotificationNode>; readonly nextCursor: string | null },
+      IssueTrackerError
+    >;
+    readonly updateNotification: (
+      id: string,
+      input: NotificationUpdateInput,
+    ) => Effect.Effect<void, IssueTrackerError>;
+    readonly graphql: (input: {
+      readonly query: string;
+      readonly variables?: Record<string, unknown> | undefined;
+      readonly operationName?: string | undefined;
+    }) => Effect.Effect<LinearGraphqlResponse, IssueTrackerError>;
   }
 >()("@harpia/issue-tracker-linear/server/LinearApi") {}
 
@@ -429,6 +674,7 @@ export const make = Effect.gen(function* () {
         after: input.after ?? null,
         filter: input.filter,
         orderBy: input.orderBy,
+        ...(input.includeArchived === undefined ? {} : { includeArchived: input.includeArchived }),
       }),
     ).pipe(
       Effect.map((data) => ({
@@ -732,6 +978,517 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const deleteDocument: LinearApi["Service"]["deleteDocument"] = (id) =>
+    call("deleteDocument", (linear) => linear.T3DocumentDelete({ id })).pipe(
+      Effect.flatMap(({ documentDelete }) => applied("deleteDocument", documentDelete)),
+    );
+
+  const unarchiveDocument: LinearApi["Service"]["unarchiveDocument"] = (id) =>
+    call("unarchiveDocument", (linear) => linear.T3DocumentUnarchive({ id })).pipe(
+      Effect.flatMap(({ documentUnarchive }) => applied("unarchiveDocument", documentUnarchive)),
+    );
+
+  const fileUpload: LinearApi["Service"]["fileUpload"] = (input) =>
+    call("fileUpload", (linear) =>
+      linear.T3FileUpload({
+        contentType: input.contentType,
+        filename: input.filename,
+        size: input.size,
+        makePublic: input.makePublic ?? false,
+      }),
+    ).pipe(
+      Effect.flatMap(({ fileUpload: payload }) =>
+        payload.success && payload.uploadFile !== null
+          ? Effect.succeed(payload.uploadFile)
+          : Effect.fail(fail("fileUpload", "failed", "Linear did not prepare the file upload.")),
+      ),
+    );
+
+  const uploadFile: LinearApi["Service"]["uploadFile"] = Effect.fn("LinearApi.uploadFile")(
+    function* (input) {
+      const prepared = yield* fileUpload({
+        filename: input.filename,
+        contentType: input.contentType,
+        size: input.bytes.byteLength,
+        makePublic: input.makePublic,
+      });
+      let req = HttpClientRequest.put(prepared.uploadUrl).pipe(
+        HttpClientRequest.setHeader("content-type", input.contentType),
+        HttpClientRequest.setHeader("cache-control", "public, max-age=31536000"),
+      );
+      for (const header of prepared.headers) {
+        req = HttpClientRequest.setHeader(req, header.key, header.value);
+      }
+      req = HttpClientRequest.bodyUint8Array(req, input.bytes, input.contentType);
+      const response = yield* httpClient.execute(req).pipe(
+        Effect.mapError((cause) =>
+          fail("uploadFile", "failed", "Failed to upload binary bytes to Linear storage.", {
+            cause,
+          }),
+        ),
+      );
+      if (response.status < 200 || response.status >= 300) {
+        const bodyText = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
+        return yield* fail(
+          "uploadFile",
+          "failed",
+          `Linear storage PUT failed with HTTP ${response.status}${bodyText ? `: ${bodyText.slice(0, 300)}` : "."}`,
+        );
+      }
+      return {
+        assetUrl: prepared.assetUrl,
+        filename: input.filename,
+        contentType: prepared.contentType,
+        size: prepared.size,
+      };
+    },
+  );
+
+  const updateAttachment: LinearApi["Service"]["updateAttachment"] = (id, input) =>
+    call("updateAttachment", (linear) => linear.T3AttachmentUpdate({ id, input })).pipe(
+      Effect.flatMap(({ attachmentUpdate }) =>
+        attachmentUpdate.success
+          ? Effect.succeed(attachmentUpdate.attachment)
+          : Effect.fail(
+              fail("updateAttachment", "failed", "Linear did not update the attachment."),
+            ),
+      ),
+    );
+
+  const searchIssues: LinearApi["Service"]["searchIssues"] = (input) =>
+    call("searchIssues", (linear) =>
+      linear.T3SearchIssues({
+        term: input.term,
+        first: input.first ?? 50,
+        after: input.after ?? null,
+        teamId: input.teamId ?? null,
+        includeArchived: input.includeArchived ?? false,
+        includeComments: input.includeComments ?? false,
+      }),
+    ).pipe(
+      Effect.map((data) => ({
+        nodes: data.searchIssues.nodes,
+        nextCursor: nextCursor(data.searchIssues.pageInfo),
+      })),
+    );
+
+  const unarchiveIssue: LinearApi["Service"]["unarchiveIssue"] = (id) =>
+    call("unarchiveIssue", (linear) => linear.T3IssueUnarchive({ id })).pipe(
+      Effect.flatMap(({ issueUnarchive }) => applied("unarchiveIssue", issueUnarchive)),
+    );
+
+  const batchUpdateIssues: LinearApi["Service"]["batchUpdateIssues"] = (ids, input) =>
+    call("batchUpdateIssues", (linear) => linear.T3IssueBatchUpdate({ ids: [...ids], input })).pipe(
+      Effect.flatMap(({ issueBatchUpdate }) =>
+        issueBatchUpdate.success
+          ? Effect.succeed(issueBatchUpdate.issues)
+          : Effect.fail(fail("batchUpdateIssues", "failed", "Linear did not batch-update issues.")),
+      ),
+    );
+
+  const subscribeIssue: LinearApi["Service"]["subscribeIssue"] = (id) =>
+    call("subscribeIssue", (linear) => linear.T3IssueSubscribe({ id })).pipe(
+      Effect.flatMap(({ issueSubscribe }) => applied("subscribeIssue", issueSubscribe)),
+    );
+
+  const unsubscribeIssue: LinearApi["Service"]["unsubscribeIssue"] = (id) =>
+    call("unsubscribeIssue", (linear) => linear.T3IssueUnsubscribe({ id })).pipe(
+      Effect.flatMap(({ issueUnsubscribe }) => applied("unsubscribeIssue", issueUnsubscribe)),
+    );
+
+  const createCommentRich: LinearApi["Service"]["createCommentRich"] = (input) =>
+    call("createComment", (linear) => linear.T3CommentCreateRich({ input })).pipe(
+      Effect.flatMap(({ commentCreate }) =>
+        commentCreate.success
+          ? Effect.succeed(commentCreate.comment)
+          : Effect.fail(fail("createComment", "failed", "Linear did not create the comment.")),
+      ),
+    );
+
+  const listCommentsRich: LinearApi["Service"]["listCommentsRich"] = (input) =>
+    call("listComments", (linear) =>
+      linear.T3IssueCommentsRich({
+        id: input.identifier,
+        first: input.first ?? 50,
+        after: input.after ?? null,
+      }),
+    ).pipe(
+      Effect.flatMap((data) =>
+        data.issue === null
+          ? Effect.fail(fail("listComments", "not-found", "This issue no longer exists."))
+          : Effect.succeed({
+              nodes: data.issue.comments.nodes,
+              nextCursor: nextCursor(data.issue.comments.pageInfo),
+            }),
+      ),
+    );
+
+  const resolveComment: LinearApi["Service"]["resolveComment"] = (id) =>
+    call("resolveComment", (linear) => linear.T3CommentResolve({ id })).pipe(
+      Effect.flatMap(({ commentResolve }) => applied("resolveComment", commentResolve)),
+    );
+
+  const unresolveComment: LinearApi["Service"]["unresolveComment"] = (id) =>
+    call("unresolveComment", (linear) => linear.T3CommentUnresolve({ id })).pipe(
+      Effect.flatMap(({ commentUnresolve }) => applied("unresolveComment", commentUnresolve)),
+    );
+
+  const updateLabel: LinearApi["Service"]["updateLabel"] = (id, input) =>
+    call("updateLabel", (linear) => linear.T3LabelUpdate({ id, input })).pipe(
+      Effect.flatMap(({ issueLabelUpdate }) =>
+        issueLabelUpdate.success && issueLabelUpdate.issueLabel !== null
+          ? Effect.succeed(issueLabelUpdate.issueLabel)
+          : Effect.fail(fail("updateLabel", "failed", "Linear did not update the label.")),
+      ),
+    );
+
+  const deleteLabel: LinearApi["Service"]["deleteLabel"] = (id) =>
+    call("deleteLabel", (linear) => linear.T3LabelDelete({ id })).pipe(
+      Effect.flatMap(({ issueLabelDelete }) => applied("deleteLabel", issueLabelDelete)),
+    );
+
+  const createWorkflowState: LinearApi["Service"]["createWorkflowState"] = (input) =>
+    call("createWorkflowState", (linear) => linear.T3WorkflowStateCreate({ input })).pipe(
+      Effect.flatMap(({ workflowStateCreate }) =>
+        workflowStateCreate.success
+          ? Effect.succeed(workflowStateCreate.workflowState)
+          : Effect.fail(
+              fail("createWorkflowState", "failed", "Linear did not create the workflow state."),
+            ),
+      ),
+    );
+
+  const updateWorkflowState: LinearApi["Service"]["updateWorkflowState"] = (id, input) =>
+    call("updateWorkflowState", (linear) => linear.T3WorkflowStateUpdate({ id, input })).pipe(
+      Effect.flatMap(({ workflowStateUpdate }) =>
+        workflowStateUpdate.success
+          ? Effect.succeed(workflowStateUpdate.workflowState)
+          : Effect.fail(
+              fail("updateWorkflowState", "failed", "Linear did not update the workflow state."),
+            ),
+      ),
+    );
+
+  const archiveWorkflowState: LinearApi["Service"]["archiveWorkflowState"] = (id) =>
+    call("archiveWorkflowState", (linear) => linear.T3WorkflowStateArchive({ id })).pipe(
+      Effect.flatMap(({ workflowStateArchive }) =>
+        applied("archiveWorkflowState", workflowStateArchive),
+      ),
+    );
+
+  const archiveProject: LinearApi["Service"]["archiveProject"] = (id) =>
+    call("archiveProject", (linear) => linear.T3ProjectArchive({ id })).pipe(
+      Effect.flatMap(({ projectArchive }) => applied("archiveProject", projectArchive)),
+    );
+
+  const unarchiveProject: LinearApi["Service"]["unarchiveProject"] = (id) =>
+    call("unarchiveProject", (linear) => linear.T3ProjectUnarchive({ id })).pipe(
+      Effect.flatMap(({ projectUnarchive }) => applied("unarchiveProject", projectUnarchive)),
+    );
+
+  const deleteProject: LinearApi["Service"]["deleteProject"] = (id) =>
+    call("deleteProject", (linear) => linear.T3ProjectDelete({ id })).pipe(
+      Effect.flatMap(({ projectDelete }) => applied("deleteProject", projectDelete)),
+    );
+
+  const listProjectMilestones: LinearApi["Service"]["listProjectMilestones"] = (input) =>
+    call("listProjectMilestones", (linear) =>
+      linear.T3ProjectMilestones({
+        first: input.first ?? 50,
+        after: input.after ?? null,
+        filter: input.filter ?? null,
+      }),
+    ).pipe(
+      Effect.map((data) => ({
+        nodes: data.projectMilestones.nodes,
+        nextCursor: nextCursor(data.projectMilestones.pageInfo),
+      })),
+    );
+
+  const createProjectMilestone: LinearApi["Service"]["createProjectMilestone"] = (input) =>
+    call("createProjectMilestone", (linear) => linear.T3ProjectMilestoneCreate({ input })).pipe(
+      Effect.flatMap(({ projectMilestoneCreate }) =>
+        projectMilestoneCreate.success
+          ? Effect.succeed(projectMilestoneCreate.projectMilestone)
+          : Effect.fail(
+              fail(
+                "createProjectMilestone",
+                "failed",
+                "Linear did not create the project milestone.",
+              ),
+            ),
+      ),
+    );
+
+  const updateProjectMilestone: LinearApi["Service"]["updateProjectMilestone"] = (id, input) =>
+    call("updateProjectMilestone", (linear) => linear.T3ProjectMilestoneUpdate({ id, input })).pipe(
+      Effect.flatMap(({ projectMilestoneUpdate }) =>
+        projectMilestoneUpdate.success
+          ? Effect.succeed(projectMilestoneUpdate.projectMilestone)
+          : Effect.fail(
+              fail(
+                "updateProjectMilestone",
+                "failed",
+                "Linear did not update the project milestone.",
+              ),
+            ),
+      ),
+    );
+
+  const deleteProjectMilestone: LinearApi["Service"]["deleteProjectMilestone"] = (id) =>
+    call("deleteProjectMilestone", (linear) => linear.T3ProjectMilestoneDelete({ id })).pipe(
+      Effect.flatMap(({ projectMilestoneDelete }) =>
+        applied("deleteProjectMilestone", projectMilestoneDelete),
+      ),
+    );
+
+  const listProjectUpdates: LinearApi["Service"]["listProjectUpdates"] = (input) =>
+    call("listProjectUpdates", (linear) =>
+      linear.T3ProjectUpdates({
+        first: input.first ?? 50,
+        after: input.after ?? null,
+        filter: input.filter ?? null,
+      }),
+    ).pipe(
+      Effect.map((data) => ({
+        nodes: data.projectUpdates.nodes,
+        nextCursor: nextCursor(data.projectUpdates.pageInfo),
+      })),
+    );
+
+  const createProjectUpdate: LinearApi["Service"]["createProjectUpdate"] = (input) =>
+    call("createProjectUpdate", (linear) => linear.T3ProjectUpdateCreate({ input })).pipe(
+      Effect.flatMap(({ projectUpdateCreate }) =>
+        projectUpdateCreate.success
+          ? Effect.succeed(projectUpdateCreate.projectUpdate)
+          : Effect.fail(
+              fail("createProjectUpdate", "failed", "Linear did not create the project update."),
+            ),
+      ),
+    );
+
+  const updateProjectUpdate: LinearApi["Service"]["updateProjectUpdate"] = (id, input) =>
+    call("updateProjectUpdate", (linear) => linear.T3ProjectUpdateUpdate({ id, input })).pipe(
+      Effect.flatMap(({ projectUpdateUpdate }) =>
+        projectUpdateUpdate.success
+          ? Effect.succeed(projectUpdateUpdate.projectUpdate)
+          : Effect.fail(
+              fail("updateProjectUpdate", "failed", "Linear did not update the project update."),
+            ),
+      ),
+    );
+
+  const archiveProjectUpdate: LinearApi["Service"]["archiveProjectUpdate"] = (id) =>
+    call("archiveProjectUpdate", (linear) => linear.T3ProjectUpdateArchive({ id })).pipe(
+      Effect.flatMap(({ projectUpdateArchive }) =>
+        applied("archiveProjectUpdate", projectUpdateArchive),
+      ),
+    );
+
+  const getCycle: LinearApi["Service"]["getCycle"] = (id) =>
+    call("getCycle", (linear) => linear.T3Cycle({ id })).pipe(
+      Effect.map((data) => data.cycle),
+      Effect.catchIf(
+        (error) => error.reason === "failed" && /not found/i.test(error.detail),
+        () => Effect.succeed(null),
+      ),
+    );
+
+  const updateCycle: LinearApi["Service"]["updateCycle"] = (id, input) =>
+    call("updateCycle", (linear) => linear.T3CycleUpdate({ id, input })).pipe(
+      Effect.flatMap(({ cycleUpdate }) =>
+        cycleUpdate.success && cycleUpdate.cycle !== null
+          ? Effect.succeed(cycleUpdate.cycle)
+          : Effect.fail(fail("updateCycle", "failed", "Linear did not update the cycle.")),
+      ),
+    );
+
+  const archiveCycle: LinearApi["Service"]["archiveCycle"] = (id) =>
+    call("archiveCycle", (linear) => linear.T3CycleArchive({ id })).pipe(
+      Effect.flatMap(({ cycleArchive }) => applied("archiveCycle", cycleArchive)),
+    );
+
+  const listInitiatives: LinearApi["Service"]["listInitiatives"] = (input) =>
+    call("listInitiatives", (linear) =>
+      linear.T3Initiatives({
+        first: input.first ?? 50,
+        after: input.after ?? null,
+        includeArchived: input.includeArchived ?? false,
+      }),
+    ).pipe(
+      Effect.map((data) => ({
+        nodes: data.initiatives.nodes,
+        nextCursor: nextCursor(data.initiatives.pageInfo),
+      })),
+    );
+
+  const getInitiative: LinearApi["Service"]["getInitiative"] = (id) =>
+    call("getInitiative", (linear) => linear.T3Initiative({ id })).pipe(
+      Effect.map((data) => data.initiative),
+      Effect.catchIf(
+        (error) => error.reason === "failed" && /not found/i.test(error.detail),
+        () => Effect.succeed(null),
+      ),
+    );
+
+  const createInitiative: LinearApi["Service"]["createInitiative"] = (input) =>
+    call("createInitiative", (linear) => linear.T3InitiativeCreate({ input })).pipe(
+      Effect.flatMap(({ initiativeCreate }) =>
+        initiativeCreate.success
+          ? Effect.succeed(initiativeCreate.initiative)
+          : Effect.fail(
+              fail("createInitiative", "failed", "Linear did not create the initiative."),
+            ),
+      ),
+    );
+
+  const updateInitiative: LinearApi["Service"]["updateInitiative"] = (id, input) =>
+    call("updateInitiative", (linear) => linear.T3InitiativeUpdate({ id, input })).pipe(
+      Effect.flatMap(({ initiativeUpdate }) =>
+        initiativeUpdate.success
+          ? Effect.succeed(initiativeUpdate.initiative)
+          : Effect.fail(
+              fail("updateInitiative", "failed", "Linear did not update the initiative."),
+            ),
+      ),
+    );
+
+  const deleteInitiative: LinearApi["Service"]["deleteInitiative"] = (id) =>
+    call("deleteInitiative", (linear) => linear.T3InitiativeDelete({ id })).pipe(
+      Effect.flatMap(({ initiativeDelete }) => applied("deleteInitiative", initiativeDelete)),
+    );
+
+  const listCustomViews: LinearApi["Service"]["listCustomViews"] = (input) =>
+    call("listCustomViews", (linear) =>
+      linear.T3CustomViews({
+        first: input.first ?? 50,
+        after: input.after ?? null,
+        includeArchived: input.includeArchived ?? false,
+      }),
+    ).pipe(
+      Effect.map((data) => ({
+        nodes: data.customViews.nodes,
+        nextCursor: nextCursor(data.customViews.pageInfo),
+      })),
+    );
+
+  const listNotifications: LinearApi["Service"]["listNotifications"] = (input) =>
+    call("listNotifications", (linear) =>
+      linear.T3Notifications({
+        first: input.first ?? 50,
+        after: input.after ?? null,
+        includeArchived: input.includeArchived ?? false,
+      }),
+    ).pipe(
+      Effect.map((data) => ({
+        nodes: data.notifications.nodes,
+        nextCursor: nextCursor(data.notifications.pageInfo),
+      })),
+    );
+
+  const updateNotification: LinearApi["Service"]["updateNotification"] = (id, input) =>
+    call("updateNotification", (linear) => linear.T3NotificationUpdate({ id, input })).pipe(
+      Effect.flatMap(({ notificationUpdate }) => applied("updateNotification", notificationUpdate)),
+    );
+
+  const graphql: LinearApi["Service"]["graphql"] = Effect.fn("LinearApi.graphql")(
+    function* (input) {
+      const key = yield* storedToken("graphql");
+      const req = yield* HttpClientRequest.post(config.apiUrl).pipe(
+        HttpClientRequest.setHeader("authorization", key),
+        HttpClientRequest.bodyJson({
+          query: input.query,
+          ...(input.variables === undefined ? {} : { variables: input.variables }),
+          ...(input.operationName === undefined ? {} : { operationName: input.operationName }),
+        }),
+        Effect.mapError((cause) =>
+          fail("graphql", "failed", "Failed to serialize Linear GraphQL request.", { cause }),
+        ),
+      );
+      const response = yield* httpClient
+        .execute(req)
+        .pipe(
+          Effect.mapError((cause) =>
+            fail("graphql", "failed", "Linear could not be reached.", { cause }),
+          ),
+        );
+      const now = yield* Clock.currentTimeMillis;
+      if (response.status === 429) {
+        const retryAt = resetAtFromHeader(
+          response.headers["x-ratelimit-requests-reset"] ??
+            response.headers["x-ratelimit-complexity-reset"],
+          now,
+        );
+        return yield* fail(
+          "graphql",
+          "rate-limited",
+          "Linear's rate limit was reached.",
+          retryAt === undefined ? {} : { retryAt },
+        );
+      }
+      if (response.status === 401 || response.status === 403) {
+        return yield* fail("graphql", "unauthenticated", "Linear rejected the API key.");
+      }
+      const parsed = yield* response.json.pipe(
+        Effect.mapError((cause) =>
+          fail(
+            "graphql",
+            "failed",
+            `Linear returned HTTP ${response.status} with an unexpected body.`,
+            {
+              cause,
+            },
+          ),
+        ),
+      );
+      if (typeof parsed !== "object" || parsed === null) {
+        return yield* fail("graphql", "failed", "Linear returned an unexpected GraphQL response.");
+      }
+      const record = parsed as Record<string, unknown>;
+      const rawErrors = Array.isArray(record["errors"]) ? record["errors"] : [];
+      const errors = rawErrors.map((err) => {
+        const entry =
+          typeof err === "object" && err !== null ? (err as Record<string, unknown>) : {};
+        return {
+          message: typeof entry["message"] === "string" ? entry["message"] : String(err),
+          ...(Array.isArray(entry["path"])
+            ? { path: entry["path"] as ReadonlyArray<string | number> }
+            : {}),
+          ...(typeof entry["extensions"] === "object" && entry["extensions"] !== null
+            ? { extensions: entry["extensions"] as Record<string, unknown> }
+            : {}),
+        };
+      });
+      if (errors.some((e) => e.extensions?.["code"] === "RATELIMITED")) {
+        const retryAt = resetAtFromHeader(
+          response.headers["x-ratelimit-requests-reset"] ??
+            response.headers["x-ratelimit-complexity-reset"],
+          now,
+        );
+        return yield* fail(
+          "graphql",
+          "rate-limited",
+          "Linear's rate limit was reached.",
+          retryAt === undefined ? {} : { retryAt },
+        );
+      }
+      if (errors.some((e) => e.extensions?.["code"] === "AUTHENTICATION_ERROR")) {
+        return yield* fail("graphql", "unauthenticated", "Linear rejected the API key.");
+      }
+      if (response.status >= 400 && record["data"] === undefined) {
+        return yield* fail(
+          "graphql",
+          "failed",
+          errors[0]?.message ?? `Linear GraphQL request failed with HTTP ${response.status}.`,
+        );
+      }
+      return {
+        data: record["data"] ?? null,
+        errors,
+      };
+    },
+  );
+
   return LinearApi.of({
     viewer,
     listIssues,
@@ -764,6 +1521,48 @@ export const make = Effect.gen(function* () {
     getDocument,
     createDocument,
     updateDocument,
+    deleteDocument,
+    unarchiveDocument,
+    fileUpload,
+    uploadFile,
+    updateAttachment,
+    searchIssues,
+    unarchiveIssue,
+    batchUpdateIssues,
+    subscribeIssue,
+    unsubscribeIssue,
+    createCommentRich,
+    listCommentsRich,
+    resolveComment,
+    unresolveComment,
+    updateLabel,
+    deleteLabel,
+    createWorkflowState,
+    updateWorkflowState,
+    archiveWorkflowState,
+    archiveProject,
+    unarchiveProject,
+    deleteProject,
+    listProjectMilestones,
+    createProjectMilestone,
+    updateProjectMilestone,
+    deleteProjectMilestone,
+    listProjectUpdates,
+    createProjectUpdate,
+    updateProjectUpdate,
+    archiveProjectUpdate,
+    getCycle,
+    updateCycle,
+    archiveCycle,
+    listInitiatives,
+    getInitiative,
+    createInitiative,
+    updateInitiative,
+    deleteInitiative,
+    listCustomViews,
+    listNotifications,
+    updateNotification,
+    graphql,
   });
 });
 
