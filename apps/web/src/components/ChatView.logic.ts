@@ -5,6 +5,7 @@ import { msg, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   findProviderHandoffAtRewindBoundary,
+  isOrchestrationV2WorkActive,
   type OrchestrationV2ProviderTurn,
   type RunAttemptId,
 } from "@harpia/contracts";
@@ -1731,7 +1732,13 @@ export function deriveThreadPendingBackgroundTasks(
     projection.runs.filter((run) => LIVE_RUN_STATUSES.has(run.status)).map((run) => run.id),
   );
   const foregroundTaskIds = new Set<string>();
+  const latestItemActiveByTaskId = new Map<string, boolean>();
   for (const item of projection.turnItems) {
+    const active = isOrchestrationV2WorkActive(item.status);
+    if (item.nativeItemRef?.nativeId) {
+      latestItemActiveByTaskId.set(item.nativeItemRef.nativeId, active);
+    }
+    latestItemActiveByTaskId.set(String(item.id), active);
     if (item.runId === null || !liveRunIds.has(item.runId)) continue;
     if (item.nativeItemRef?.nativeId) foregroundTaskIds.add(item.nativeItemRef.nativeId);
   }
@@ -1742,9 +1749,11 @@ export function deriveThreadPendingBackgroundTasks(
     latestRun,
     providerThreads: projection.providerThreads.map((thread) => ({
       ...thread,
-      pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter(
-        (task) => !foregroundTaskIds.has(task.taskId),
-      ),
+      pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter((task) => {
+        if (foregroundTaskIds.has(task.taskId)) return false;
+        const itemKey = task.nativeItemId ?? task.taskId;
+        return latestItemActiveByTaskId.get(itemKey) !== false;
+      }),
     })),
     turnItems: projection.turnItems.filter(
       (item) => item.runId === null || !liveRunIds.has(item.runId),

@@ -7728,16 +7728,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 next.delete(update.toolCallId);
                 return next;
               });
-              // When continuations are enabled, the wake turn's finalize clears the roster once
-              // the agent reacts; clearing early can finalize a delegated child before its reply.
-              if (active === null && !postSettleContinuationEnabled) {
+              // When continuations are enabled and no wake turn has started yet, keep the roster
+              // until the wake turn starts so a delegated child is not finalized before its reply.
+              if (active !== null || !postSettleContinuationEnabled) {
                 const previous = (yield* Ref.get(providerThreadByNativeSessionId)).get(
                   owner.nativeThreadId,
                 );
                 if (previous !== undefined) {
-                  const pendingBackgroundTasks = yield* pendingDetachedAwaitedTasks(
-                    owner.nativeThreadId,
-                  );
+                  const pendingBackgroundTasks = [
+                    ...(yield* pendingDetachedAwaitedTasks(
+                      owner.nativeThreadId,
+                      active ?? undefined,
+                    )),
+                    ...(owner.nativeThreadId === (yield* Ref.get(activeSessionId))
+                      ? pendingAgentBackgroundTerminals(owner.nativeThreadId)
+                      : []),
+                  ];
                   const refreshed: OrchestrationV2ProviderThread = {
                     ...previous,
                     pendingBackgroundTasks,
@@ -12660,10 +12666,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               (yield* readCapabilities).turns.supportsNativeGoals === true
                 ? parseGoalCommand(turnInput.message)
                 : null;
-            const knownPendingBackgroundTasks =
+            const rawPendingBackgroundTasks =
               turnInput.providerThread.pendingBackgroundTasks ??
               (yield* Ref.get(providerThreadByNativeSessionId)).get(requestedSessionId)
                 ?.pendingBackgroundTasks;
+            const liveAwaitedIds = yield* Ref.get(detachedAwaitedToolIds);
+            const knownPendingBackgroundTasks = rawPendingBackgroundTasks?.filter(
+              (task) => task.awaited !== true || liveAwaitedIds.has(task.taskId),
+            );
+            const hadPendingBackgroundTasks = (rawPendingBackgroundTasks?.length ?? 0) > 0;
             const activeProviderThread: OrchestrationV2ProviderThread = {
               ...turnInput.providerThread,
               providerSessionId: input.providerSessionId,
@@ -12671,7 +12682,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               contextUsage: context.contextUsage,
               nativeMetadata: context.nativeMetadata,
               ...(knownPendingBackgroundTasks !== undefined &&
-              knownPendingBackgroundTasks.length > 0
+              (knownPendingBackgroundTasks.length > 0 || hadPendingBackgroundTasks)
                 ? { pendingBackgroundTasks: knownPendingBackgroundTasks }
                 : {}),
               ...(goalCommand?.type === "set"

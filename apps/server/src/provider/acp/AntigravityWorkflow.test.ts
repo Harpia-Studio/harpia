@@ -1262,4 +1262,153 @@ phase("Phase 1: Init")
       });
     }
   });
+
+  it.effect(
+    "matches parallel workflow logs via transcript description, ignores run_command logs, detects transcript finish, and invokes onTimeout",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "agy-wf-transcript-")),
+        );
+        const convId = "conv-parallel-1";
+        const tasksDir = NodePath.join(dir, "brain", convId, ".system_generated", "tasks");
+        const logsDir = NodePath.join(dir, "brain", convId, ".system_generated", "logs");
+        yield* Effect.promise(() => NodeFSP.mkdir(tasksDir, { recursive: true }));
+        yield* Effect.promise(() => NodeFSP.mkdir(logsDir, { recursive: true }));
+
+        const backendLog = NodePath.join(tasksDir, "task-272.log");
+        const frontendLog = NodePath.join(tasksDir, "task-273.log");
+        const cmdLog = NodePath.join(tasksDir, "task-291.log");
+        const transcriptPath = NodePath.join(logsDir, "transcript.jsonl");
+
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            yield* Effect.promise(() =>
+              Promise.all([
+                NodeFSP.writeFile(backendLog, "- [phase] Review Round 1/3\n", "utf8"),
+                NodeFSP.writeFile(frontendLog, "- [phase] Review Round 1/3\n", "utf8"),
+                NodeFSP.writeFile(cmdLog, "> nest build\nPASS 131 tests\n", "utf8"),
+              ]),
+            );
+
+            const startedAtMs = yield* Clock.currentTimeMillis;
+            const createdIso = "1970-01-01T00:00:00.000Z";
+            yield* Effect.promise(() =>
+              NodeFSP.writeFile(
+                transcriptPath,
+                [
+                  JSON.stringify({
+                    step_index: 272,
+                    type: "GENERIC",
+                    status: "RUNNING",
+                    created_at: createdIso,
+                    content: `Tool is running as a background task with task id: ${convId}/task-272\nTask Description: Review backend\nTask logs are available at: file://${backendLog}`,
+                  }),
+                  JSON.stringify({
+                    step_index: 273,
+                    type: "GENERIC",
+                    status: "RUNNING",
+                    created_at: createdIso,
+                    content: `Tool is running as a background task with task id: ${convId}/task-273\nTask Description: Review frontend\nTask logs are available at: file://${frontendLog}`,
+                  }),
+                ].join("\n") + "\n",
+                "utf8",
+              ),
+            );
+
+            const discoveredFrontend = yield* Effect.promise(() =>
+              discoverAntigravityWorkflowLogPath({
+                dataDir: dir,
+                conversationId: convId,
+                startedAtMs,
+                description: "Review frontend",
+              }),
+            );
+            expect(discoveredFrontend).toBe(
+              yield* Effect.promise(() => NodeFSP.realpath(frontendLog)),
+            );
+
+            // Directory fallback must skip run_command logs even when all workflow logs are claimed.
+            const claimed = new Set([backendLog, frontendLog]);
+            const fallbackResult = yield* Effect.promise(() =>
+              discoverAntigravityWorkflowLogPath({
+                dataDir: dir,
+                conversationId: convId,
+                startedAtMs,
+                claimedPaths: claimed,
+              }),
+            );
+            expect(fallbackResult).toBeUndefined();
+
+            // Watcher detects terminal completion from transcript.jsonl when log lacks Output:.
+            const started1 = yield* Deferred.make<void>();
+            const done = yield* Deferred.make<AntigravityWorkflowSnapshot>();
+            const scope1 = yield* Scope.make();
+            yield* startAntigravityWorkflowLogWatcher({
+              scope: scope1,
+              logPath: backendLog,
+              dataDir: dir,
+              conversationId: convId,
+              callId: "call-backend",
+              getDescription: () => "Review backend",
+              getDeclaredPhases: () => [],
+              activePollMs: 50,
+              idlePollMs: 50,
+              maxWatchMs: 10_000,
+              onSnapshot: (snapshot) =>
+                Deferred.succeed(started1, undefined).pipe(
+                  Effect.andThen(
+                    snapshot.state === "completed"
+                      ? Deferred.succeed(done, snapshot).pipe(Effect.asVoid)
+                      : Effect.void,
+                  ),
+                ),
+            });
+            yield* Deferred.await(started1);
+            yield* Effect.promise(() =>
+              NodeFSP.appendFile(
+                transcriptPath,
+                JSON.stringify({
+                  step_index: 285,
+                  type: "SYSTEM_MESSAGE",
+                  status: "DONE",
+                  content: `[Message] timestamp=${createdIso} sender=${convId}/task-272 priority=HIGH content=Task id "${convId}/task-272" finished with result: done`,
+                }) + "\n",
+                "utf8",
+              ),
+            );
+            yield* Effect.yieldNow;
+            yield* TestClock.adjust("2500 millis");
+            const finishedSnapshot = yield* Deferred.await(done);
+            expect(finishedSnapshot.state).toBe("completed");
+            yield* Scope.close(scope1, Exit.void);
+
+            // Watcher invokes onTimeout when maxWatchMs elapses without terminal state.
+            const started2 = yield* Deferred.make<void>();
+            const timedOut = yield* Deferred.make<boolean>();
+            const scope2 = yield* Scope.make();
+            yield* startAntigravityWorkflowLogWatcher({
+              scope: scope2,
+              logPath: frontendLog,
+              dataDir: dir,
+              conversationId: convId,
+              callId: "call-frontend",
+              getDescription: () => "Review frontend",
+              getDeclaredPhases: () => [],
+              activePollMs: 50,
+              idlePollMs: 50,
+              maxWatchMs: 200,
+              onSnapshot: () => Deferred.succeed(started2, undefined).pipe(Effect.asVoid),
+              onTimeout: () => Deferred.succeed(timedOut, true).pipe(Effect.asVoid),
+            });
+            yield* Deferred.await(started2);
+            yield* TestClock.adjust("200 millis");
+            yield* TestClock.adjust("200 millis");
+            expect(yield* Deferred.await(timedOut)).toBe(true);
+            yield* Scope.close(scope2, Exit.void);
+          }),
+          Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true })),
+        );
+      }),
+  );
 });

@@ -92,6 +92,7 @@ export interface AntigravityWorkflowLogWatcherParams {
     snapshot: AntigravityWorkflowSnapshot,
     logContent?: string,
   ) => Effect.Effect<void>;
+  readonly onTimeout?: (() => Effect.Effect<void>) | undefined;
   readonly activePollMs?: number;
   readonly idlePollMs?: number;
   readonly maxWatchMs?: number;
@@ -101,6 +102,7 @@ export interface DiscoverAntigravityWorkflowLogPathParams {
   readonly dataDir?: string | undefined;
   readonly conversationId?: string | undefined;
   readonly startedAtMs: number;
+  readonly description?: string | undefined;
   readonly claimedPaths?: ReadonlySet<string> | undefined;
 }
 
@@ -118,7 +120,10 @@ const MAX_RESULT_PREVIEW_CHARS = 1024;
 const DEFAULT_ACTIVE_POLL_MS = 200;
 const DEFAULT_IDLE_POLL_MS = 500;
 const IDLE_BACKOFF_POLLS = 5;
-const DEFAULT_MAX_WATCH_MS = 15 * 60 * 1000;
+const DEFAULT_MAX_WATCH_MS = 60 * 60 * 1000;
+const TRANSCRIPT_POLL_INTERVAL_MS = 2_000;
+const MAX_TRANSCRIPT_TAIL_BYTES = 512 * 1024;
+const WORKFLOW_HEAD_PROBE_BYTES = 8 * 1024;
 
 const WORKFLOW_TITLE_PATTERN = /^(?:Run(?:ning)?\s+)?run_workflow\??$/i;
 const WORKFLOW_LOG_URL_PATTERN = /\b(?:Task logs are available at|Log):\s*(file:\/\/[^\s"'<>]+)/i;
@@ -608,8 +613,208 @@ function isDirectWorkflowLogFile(candidatePath: string, tasksDir: string): boole
   return /\.log$/i.test(rel);
 }
 
+function isWorkflowLogContent(content: string): boolean {
+  for (const rawLine of content.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0) continue;
+    const stripped = trimmed.startsWith("- ") ? trimmed.slice(2).trimStart() : trimmed;
+    if (
+      stripped.startsWith("[phase]") ||
+      stripped.startsWith("[agent:") ||
+      stripped.startsWith('Workflow "') ||
+      stripped.startsWith("WorkflowError:") ||
+      stripped.startsWith("Traceback (most recent call last):") ||
+      trimmed === "Output:"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function readTranscriptTail(
+  dataDir: string,
+  conversationId: string,
+): Promise<string | undefined> {
+  const logsDir = NodePath.join(
+    dataDir.trim(),
+    "brain",
+    conversationId.trim(),
+    ".system_generated",
+    "logs",
+  );
+  const canonicalLogsDir = await NodeFSP.realpath(logsDir).catch(() => undefined);
+  if (canonicalLogsDir === undefined) return undefined;
+  const transcriptPath = NodePath.join(canonicalLogsDir, "transcript.jsonl");
+  const canonicalTranscript = await NodeFSP.realpath(transcriptPath).catch(() => undefined);
+  if (
+    canonicalTranscript === undefined ||
+    NodePath.dirname(canonicalTranscript) !== canonicalLogsDir
+  ) {
+    return undefined;
+  }
+  const opened = await openRegularFileNonBlocking(canonicalTranscript);
+  if (opened === undefined) return undefined;
+  const { handle, stat } = opened;
+  try {
+    if (stat.size <= 0) return undefined;
+    const offset =
+      stat.size > MAX_TRANSCRIPT_TAIL_BYTES ? stat.size - MAX_TRANSCRIPT_TAIL_BYTES : 0;
+    const toRead = stat.size - offset;
+    const buffer = Buffer.alloc(toRead);
+    const { bytesRead } = await handle.read(buffer, 0, toRead, offset);
+    const text = buffer.subarray(0, bytesRead).toString("utf8");
+    if (offset > 0) {
+      const firstNewline = text.indexOf("\n");
+      return firstNewline === -1 ? "" : text.slice(firstNewline + 1);
+    }
+    return text;
+  } catch {
+    return undefined;
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+const TRANSCRIPT_TASK_ID_PATTERN = /^Tool is running as a background task with task id: (\S+)$/mu;
+const TRANSCRIPT_TASK_DESC_PATTERN = /^Task Description: (.*)$/mu;
+
+async function discoverWorkflowLogPathFromTranscript(params: {
+  readonly dataDir: string;
+  readonly conversationId: string;
+  readonly canonicalTasksDir: string;
+  readonly canonicalClaimed: ReadonlySet<string>;
+  readonly startedAtMs: number;
+  readonly description: string;
+}): Promise<string | undefined> {
+  const targetDesc = params.description.trim();
+  if (targetDesc.length === 0) return undefined;
+  const tail = await readTranscriptTail(params.dataDir, params.conversationId);
+  if (tail === undefined || tail.length === 0) return undefined;
+  const thresholdMs = params.startedAtMs - 10_000;
+  let best: { readonly path: string; readonly distanceMs: number } | undefined;
+
+  for (const line of tail.split("\n")) {
+    if (!line.includes("Tool is running as a background task with task id:")) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!Predicate.isObject(parsed) || Array.isArray(parsed)) continue;
+    const record = parsed as Record<string, unknown>;
+    const content = typeof record.content === "string" ? record.content : undefined;
+    if (content === undefined) continue;
+    const descMatch = TRANSCRIPT_TASK_DESC_PATTERN.exec(content);
+    if (descMatch?.[1]?.trim() !== targetDesc) continue;
+    const createdAt =
+      typeof record.created_at === "string" ? Date.parse(record.created_at) : Number.NaN;
+    if (Number.isFinite(createdAt) && createdAt < thresholdMs) continue;
+
+    let candidatePath: string | undefined;
+    const urlMatch = WORKFLOW_LOG_URL_PATTERN.exec(content);
+    if (urlMatch?.[1] !== undefined) {
+      candidatePath = parseSafeFileUrl(urlMatch[1].replace(/[).,;]+$/, ""));
+    }
+    if (candidatePath === undefined) {
+      const taskIdMatch = TRANSCRIPT_TASK_ID_PATTERN.exec(content);
+      const stepMatch =
+        taskIdMatch?.[1] !== undefined ? /\/task-(\d+)$/i.exec(taskIdMatch[1]) : null;
+      if (stepMatch?.[1] !== undefined) {
+        candidatePath = NodePath.join(params.canonicalTasksDir, `task-${stepMatch[1]}.log`);
+      }
+    }
+    if (candidatePath === undefined) continue;
+    const resolved = NodePath.resolve(candidatePath);
+    if (!isDirectWorkflowLogFile(resolved, params.canonicalTasksDir)) continue;
+    const canonical = (await NodeFSP.realpath(resolved).catch(() => undefined)) ?? resolved;
+    if (
+      !isDirectWorkflowLogFile(canonical, params.canonicalTasksDir) ||
+      params.canonicalClaimed.has(canonical)
+    ) {
+      continue;
+    }
+    const distanceMs = Number.isFinite(createdAt)
+      ? Math.abs(createdAt - params.startedAtMs)
+      : Number.MAX_SAFE_INTEGER;
+    if (best === undefined || distanceMs < best.distanceMs) {
+      best = { path: canonical, distanceMs };
+    }
+  }
+
+  return best?.path;
+}
+
+async function readWorkflowTranscriptTerminalState(
+  dataDir: string | undefined,
+  conversationId: string | undefined,
+  logPath: string | undefined,
+): Promise<AntigravityWorkflowTerminalState | undefined> {
+  if (
+    dataDir === undefined ||
+    dataDir.trim().length === 0 ||
+    conversationId === undefined ||
+    !isSafeConversationId(conversationId) ||
+    logPath === undefined
+  ) {
+    return undefined;
+  }
+  const stepMatch = /^task-(\d+)\.log$/i.exec(NodePath.basename(logPath));
+  if (stepMatch?.[1] === undefined) return undefined;
+  const taskId = `${conversationId.trim()}/task-${stepMatch[1]}`;
+  const tail = await readTranscriptTail(dataDir, conversationId);
+  if (tail === undefined || tail.length === 0) return undefined;
+
+  const finishNeedle = `Task id "${taskId}" finished with result:`;
+  const senderNeedle = `sender=${taskId} `;
+  const cancelNeedle = `Task "${taskId}" cancelled.`;
+
+  for (const line of tail.split("\n")) {
+    if (!line.includes(taskId)) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!Predicate.isObject(parsed) || Array.isArray(parsed)) continue;
+    const record = parsed as Record<string, unknown>;
+    const content = typeof record.content === "string" ? record.content : undefined;
+    if (content === undefined) continue;
+    if (record.type === "SYSTEM_MESSAGE") {
+      if (content.includes(senderNeedle) && content.includes(finishNeedle)) {
+        return { isCompleted: true, isFailed: false };
+      }
+      continue;
+    }
+    if (content.includes(cancelNeedle)) {
+      return { isCompleted: false, isFailed: true };
+    }
+  }
+  return undefined;
+}
+
+async function readLogHead(path: string): Promise<string | undefined> {
+  const opened = await openRegularFileNonBlocking(path);
+  if (opened === undefined) return undefined;
+  const { handle, stat } = opened;
+  try {
+    if (stat.size <= 0) return "";
+    const toRead = Math.min(stat.size, WORKFLOW_HEAD_PROBE_BYTES);
+    const buffer = Buffer.alloc(toRead);
+    const { bytesRead } = await handle.read(buffer, 0, toRead, 0);
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } catch {
+    return undefined;
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
 /**
- * Discovers the newest unclaimed `task-*.log` file in `<dataDir>/brain/<conversationId>/.system_generated/tasks/`
+ * Discovers the newest unclaimed workflow `task-*.log` file in `<dataDir>/brain/<conversationId>/.system_generated/tasks/`
+ * matching the workflow's description in `transcript.jsonl`, or falling back to workflow-formatted logs
  * whose mtime or birthtime is at or after `startedAtMs - 2000`.
  */
 export async function discoverAntigravityWorkflowLogPath(
@@ -642,6 +847,20 @@ export async function discoverAntigravityWorkflowLogPath(
     }
   }
 
+  if (params.description !== undefined && params.description.trim().length > 0) {
+    const fromTranscript = await discoverWorkflowLogPathFromTranscript({
+      dataDir: params.dataDir,
+      conversationId: params.conversationId,
+      canonicalTasksDir,
+      canonicalClaimed,
+      startedAtMs: params.startedAtMs,
+      description: params.description,
+    });
+    if (fromTranscript !== undefined) {
+      return fromTranscript;
+    }
+  }
+
   const entries = await NodeFSP.readdir(canonicalTasksDir, { withFileTypes: true }).catch(
     () => undefined,
   );
@@ -671,6 +890,11 @@ export async function discoverAntigravityWorkflowLogPath(
     }
     const hasBirth = Number.isFinite(lstat.birthtimeMs) && lstat.birthtimeMs > 0;
     if (lstat.mtimeMs < thresholdMs && (!hasBirth || lstat.birthtimeMs < thresholdMs)) {
+      continue;
+    }
+    // Skip non-workflow background task logs (e.g. run_command output) so they never hijack a workflow.
+    const head = await readLogHead(canonicalTarget);
+    if (head === undefined || !isWorkflowLogContent(head)) {
       continue;
     }
     if (
@@ -1250,8 +1474,11 @@ export const startAntigravityWorkflowLogWatcher = Effect.fn(
     let activeLogPath = params.logPath;
     let lastSize = 0;
     let lastMtimeMs: number | undefined;
+    let lastLogContent: string | undefined;
+    let lastTranscriptCheckMs = yield* Clock.currentTimeMillis;
     let idlePolls = 0;
-    const deadlineMs = (yield* Clock.currentTimeMillis) + maxWatchMs;
+    let settled = false;
+    const deadlineMs = lastTranscriptCheckMs + maxWatchMs;
 
     while ((yield* Clock.currentTimeMillis) < deadlineMs) {
       let changed = false;
@@ -1298,6 +1525,7 @@ export const startAntigravityWorkflowLogWatcher = Effect.fn(
         if (tail !== undefined && tail.content.length > 0) {
           lastSize = tail.size;
           lastMtimeMs = tail.mtimeMs;
+          lastLogContent = tail.content;
           changed = true;
 
           const description = params.getDescription();
@@ -1338,8 +1566,56 @@ export const startAntigravityWorkflowLogWatcher = Effect.fn(
           yield* params.onSnapshot(snapshot, tail.content).pipe(Effect.ignore);
 
           if (terminal.isCompleted || terminal.isFailed) {
+            settled = true;
             break;
           }
+        }
+      }
+
+      const nowMs = yield* Clock.currentTimeMillis;
+      if (
+        !changed &&
+        activeLogPath !== undefined &&
+        nowMs - lastTranscriptCheckMs >= TRANSCRIPT_POLL_INTERVAL_MS
+      ) {
+        lastTranscriptCheckMs = nowMs;
+        const transcriptTerminal = yield* Effect.promise(() =>
+          readWorkflowTranscriptTerminalState(params.dataDir, params.conversationId, activeLogPath),
+        );
+        if (
+          transcriptTerminal !== undefined &&
+          (transcriptTerminal.isCompleted || transcriptTerminal.isFailed)
+        ) {
+          const description = params.getDescription();
+          const declaredPhases = params.getDeclaredPhases();
+          const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+          const durationSeconds =
+            params.startedAt !== undefined
+              ? Math.max(0, (nowMs - Date.parse(params.startedAt)) / 1000)
+              : undefined;
+          const snapshot = buildAntigravityWorkflowSnapshot({
+            toolCall: {
+              toolCallId: params.callId,
+              title: description,
+              status: transcriptTerminal.isFailed ? "failed" : "completed",
+              data: { rawInput: { Description: description } },
+            },
+            ...(params.conversationId !== undefined
+              ? { conversationId: params.conversationId }
+              : {}),
+            ...(params.stepIndex !== undefined ? { stepIndex: params.stepIndex } : {}),
+            ...(lastLogContent !== undefined ? { logContent: lastLogContent } : {}),
+            declaredPhases,
+            logPath: activeLogPath,
+            ...(params.startedAt !== undefined ? { startedAt: params.startedAt } : {}),
+            settledAt: nowIso,
+            ...(durationSeconds !== undefined && Number.isFinite(durationSeconds)
+              ? { durationSeconds }
+              : {}),
+          });
+          yield* params.onSnapshot(snapshot, lastLogContent).pipe(Effect.ignore);
+          settled = true;
+          break;
         }
       }
 
@@ -1351,6 +1627,10 @@ export const startAntigravityWorkflowLogWatcher = Effect.fn(
 
       const sleepMs = idlePolls < IDLE_BACKOFF_POLLS ? activePollMs : idlePollMs;
       yield* Effect.sleep(Duration.millis(sleepMs));
+    }
+
+    if (!settled && params.onTimeout !== undefined) {
+      yield* params.onTimeout().pipe(Effect.ignore);
     }
   });
 

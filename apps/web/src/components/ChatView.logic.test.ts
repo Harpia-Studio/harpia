@@ -1015,6 +1015,50 @@ describe("deriveThreadPendingBackgroundTasks", () => {
       ).toEqual([{ taskId: "shell-1", description: "sleep 600", kind: "command" }]);
     },
   );
+
+  it("drops stale provider-thread pending tasks whose turn item is already terminal during a live follow-up run", () => {
+    const completedShell = {
+      ...item(1, "command_execution", "shell-done", "npm test"),
+      status: "completed",
+    };
+    const activeShell = item(1, "command_execution", "shell-running", "sleep 600");
+    expect(
+      deriveThreadPendingBackgroundTasks(
+        projection({
+          runs: [run(1, "completed"), run(2, "running")],
+          providerThreads: [
+            {
+              ...base.providerThreads[0],
+              id: base.thread.activeProviderThreadId,
+              pendingBackgroundTasks: [
+                { taskId: "shell-done", description: "npm test", kind: "command", awaited: true },
+                {
+                  taskId: "shell-running",
+                  description: "sleep 600",
+                  kind: "command",
+                  awaited: true,
+                },
+              ],
+            },
+          ],
+          turnItems: [completedShell, activeShell],
+        }),
+        {
+          pendingBackgroundTasks: [],
+          runtime: {
+            status: "running",
+            activeRunId: RunId.make("run-2"),
+            providerInstanceId: base.thread.providerInstanceId,
+            providerName: null,
+            lastError: null,
+            updatedAt: now,
+          },
+        },
+      ),
+    ).toEqual([
+      { taskId: "shell-running", description: "sleep 600", kind: "command", awaited: true },
+    ]);
+  });
 });
 
 describe("resolveThreadErrorBanner", () => {

@@ -538,6 +538,7 @@ export function makeAntigravityAcpAdapterFlavor(
               dataDir: antigravityDataDir,
               conversationId: notification.sessionId,
               startedAtMs: tracked.startedAtMs,
+              description: tracked.description,
               claimedPaths: claimedLogPathsForSession(notification.sessionId, workflowKey),
             }),
           );
@@ -639,6 +640,7 @@ export function makeAntigravityAcpAdapterFlavor(
                 dataDir: antigravityDataDir,
                 conversationId: watched.sessionId,
                 startedAtMs: watched.startedAtMs,
+                description: watched.description,
                 claimedPaths: claimedLogPathsForSession(watched.sessionId, workflowKey),
               }),
             onLogPathDiscovered: (discovered) => {
@@ -696,6 +698,65 @@ export function makeAntigravityAcpAdapterFlavor(
                       ),
                     );
                   }),
+                )
+                .pipe(Effect.ignore);
+            },
+            onTimeout: () => {
+              if (projectUpdate === undefined) {
+                watched.watcher = undefined;
+                trackedWorkflows.delete(workflowKey);
+                return Effect.void;
+              }
+              const emit = projectUpdate;
+              return updates
+                .withPermit(
+                  Effect.gen(function* () {
+                    if (!trackedWorkflows.has(workflowKey)) return;
+                    const endMs = yield* Clock.currentTimeMillis;
+                    const endIso = DateTime.formatIso(DateTime.makeUnsafe(endMs));
+                    const elapsedSeconds = Math.max(
+                      0,
+                      (endMs - Date.parse(watched.startedAt)) / 1000,
+                    );
+                    const finalSnapshot = buildAntigravityWorkflowSnapshot({
+                      toolCall: {
+                        toolCallId: watched.callId,
+                        title: watched.description,
+                        status: "completed",
+                        data: { rawInput: { Description: watched.description } },
+                      },
+                      conversationId: watched.sessionId,
+                      ...(watched.stepIndex !== undefined ? { stepIndex: watched.stepIndex } : {}),
+                      ...(watched.lastLogContent !== undefined
+                        ? { logContent: watched.lastLogContent }
+                        : watched.lastRawOutputText !== undefined
+                          ? { logContent: watched.lastRawOutputText }
+                          : {}),
+                      declaredPhases: watched.declaredPhases,
+                      ...(watched.logPath !== undefined ? { logPath: watched.logPath } : {}),
+                      startedAt: watched.startedAt,
+                      settledAt: endIso,
+                      ...(Number.isFinite(elapsedSeconds)
+                        ? { durationSeconds: elapsedSeconds }
+                        : {}),
+                    });
+                    yield* emit({
+                      sessionId: watched.sessionId,
+                      update: {
+                        sessionUpdate: "tool_call_update",
+                        toolCallId: watched.callId,
+                        status: "completed",
+                        rawOutput: { __harpiaWorkflow: finalSnapshot },
+                      },
+                    });
+                  }).pipe(
+                    Effect.ensuring(
+                      Effect.sync(() => {
+                        watched.watcher = undefined;
+                        trackedWorkflows.delete(workflowKey);
+                      }),
+                    ),
+                  ),
                 )
                 .pipe(Effect.ignore);
             },
