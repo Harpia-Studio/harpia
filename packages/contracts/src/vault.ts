@@ -590,6 +590,7 @@ export const VaultRunCliInput = Schema.Struct({
   timeoutMs: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 500, maximum: 300000 })),
   ),
+  waitForSso: Schema.optionalKey(Schema.Boolean),
 });
 export type VaultRunCliInput = typeof VaultRunCliInput.Type;
 

@@ -1364,6 +1364,7 @@ async function runVaultShimCommand(
             profileName: selectedProfile.name,
             args: [...parsed.cliArgs],
             cwd: runtime.cwd ?? process.cwd(),
+            waitForSso: true,
           }).pipe(
             Effect.mapError(
               (err) =>
@@ -1403,6 +1404,7 @@ async function runVaultShimCommand(
           readonly stdout?: unknown;
           readonly stderr?: unknown;
           readonly timedOut?: unknown;
+          readonly ssoPending?: unknown;
         })
       : {};
   if (typeof runResult.stdout === "string" && runResult.stdout.length > 0) {
@@ -1410,6 +1412,20 @@ async function runVaultShimCommand(
   }
   if (typeof runResult.stderr === "string" && runResult.stderr.length > 0) {
     stderr.write(runResult.stderr);
+  }
+  if (typeof runResult.ssoPending === "object" && runResult.ssoPending !== null) {
+    const pending = runResult.ssoPending as {
+      readonly challengeId?: unknown;
+      readonly verificationUrl?: unknown;
+    };
+    const challengeSuffix =
+      typeof pending.challengeId === "string" ? ` (challenge ${pending.challengeId})` : "";
+    const urlSuffix =
+      typeof pending.verificationUrl === "string" ? ` URL: ${pending.verificationUrl}` : "";
+    stderr.write(
+      `Harpia CLI Vault: SSO sign-in is pending approval in Harpia${challengeSuffix}.${urlSuffix}\n`,
+    );
+    return 75;
   }
   if (runResult.timedOut === true) {
     return 124;

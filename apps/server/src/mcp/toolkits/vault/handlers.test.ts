@@ -361,6 +361,53 @@ describe("VaultToolkit MCP handlers", () => {
             },
             { actor: "user" },
           );
+
+          // 3. waitForSso: true blocks until the SSO CLI exits and returns its final result.
+          const fastSsoCliPath = NodePath.join(baseDir, "fast-sso-cli.mjs");
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              fastSsoCliPath,
+              [
+                `process.stdout.write("Open https://device.sso.us-east-1.amazonaws.com/\\nThen enter the code:\\nWAIT-1234\\n");`,
+                `setTimeout(() => { process.stdout.write("Successfully logged in\\n"); process.exit(0); }, 50);`,
+              ].join("\n"),
+              "utf8",
+            ),
+          );
+          yield* vault.upsertCliProfile({
+            name: VaultProfileSlug.make("aws-sso-blocking"),
+            provider: "aws",
+            binary: process.execPath,
+            extraArgs: [fastSsoCliPath],
+            scope: "global",
+            approvalMode: "auto",
+            sso: {
+              authMode: "sso_device_flow",
+              idpAdapter: "aws_sso",
+              allowedAuthOrigins: ["https://device.sso.us-east-1.amazonaws.com"],
+            },
+          });
+
+          const blocking = yield* toolkit
+            .handle("harpia_vault_run_cli", {
+              profileName: VaultProfileSlug.make("aws-sso-blocking"),
+              args: ["sso", "login"],
+              waitForSso: true,
+            })
+            .pipe(
+              Stream.unwrap,
+              Stream.runCollect,
+              Effect.map((items) => items.at(-1)!),
+            );
+          assert.isFalse(blocking.isFailure);
+          const blockingResult = blocking.result as {
+            readonly exitCode: number;
+            readonly stdout: string;
+            readonly ssoPending?: unknown;
+          };
+          assert.strictEqual(blockingResult.exitCode, 0);
+          assert.isUndefined(blockingResult.ssoPending);
+          assert.isTrue(blockingResult.stdout.includes("Successfully logged in"));
         }),
       ),
   );

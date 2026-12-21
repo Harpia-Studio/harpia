@@ -145,7 +145,7 @@ const handlers = {
           return yield* ssoBroker.value.runSsoCli(
             {
               ...cliInput,
-              waitMode: "async_handoff",
+              waitMode: input.waitForSso ? "blocking" : "async_handoff",
             },
             { actor: "mcp", threadId: ctx.threadId },
           );

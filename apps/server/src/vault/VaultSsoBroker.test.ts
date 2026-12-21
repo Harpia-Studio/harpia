@@ -502,9 +502,85 @@ describe("VaultSsoBroker", () => {
           assert.isTrue(audits.some((entry) => entry.action === "sso.captcha_fallback"));
 
           yield* broker.respondSsoChallenge(
-            { challengeId: id2, action: "cancel" },
+            {
+              challengeId: id2,
+              action: "cancel",
+            },
             { actor: "user" },
           );
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.live(
+    "keeps child process alive for manual browser completion when auto-login fails to recognize a sign-in step",
+    () =>
+      Effect.gen(function* () {
+        const profile = makeProfile();
+        const layer = makeBrokerTestLayer({
+          resolve: () =>
+            Effect.succeed({
+              profile,
+              childEnv: cleanProcessEnv(),
+              scrubTargets: [],
+              hasWebCredential: true,
+              hasActivePasskey: false,
+              allowedAuthOrigins: ["https://device.sso.us-east-1.amazonaws.com"],
+            }),
+          autoLogin: {
+            execute: () =>
+              Effect.succeed({
+                status: "failed" as const,
+                detail:
+                  "Unrecognized AWS IAM Identity Center sign-in step. Use Open in Browser to finish sign-in.",
+              }),
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const broker = yield* VaultSsoBroker;
+          const manualScript =
+            "console.log('https://device.sso.us-east-1.amazonaws.com/?user_code=MANU-5678'); setTimeout(() => process.exit(0), 250);";
+
+          const blockingFiber = yield* broker
+            .runSsoCli(
+              {
+                profileName: profile.name,
+                args: ["-e", manualScript],
+                waitMode: "blocking",
+              },
+              { actor: "mcp" },
+            )
+            .pipe(Effect.forkChild);
+
+          const challengeEvent = yield* broker.subscribeChallenges().pipe(
+            Stream.filter((event) =>
+              event.challenges.some((entry) => entry.userCode === "MANU-5678"),
+            ),
+            Stream.runHead,
+          );
+          const challengeId =
+            challengeEvent._tag === "Some"
+              ? (challengeEvent.value.challenges.find((entry) => entry.userCode === "MANU-5678")
+                  ?.id ?? null)
+              : null;
+          assert.isNotNull(challengeId);
+
+          const fallback = yield* broker.respondSsoChallenge(
+            { challengeId: challengeId!, action: "approve_auto_login" },
+            { actor: "user" },
+          );
+          assert.strictEqual(fallback.status, "captcha_fallback");
+          assert.isFalse(fallback.captchaDetected);
+          assert.strictEqual(
+            fallback.errorMessage,
+            "Unrecognized AWS IAM Identity Center sign-in step. Use Open in Browser to finish sign-in.",
+          );
+
+          // Child process stays alive and completes successfully when the user finishes in browser.
+          const finalResult = yield* Fiber.join(blockingFiber);
+          assert.strictEqual(finalResult.exitCode, 0);
+          assert.isUndefined(finalResult.ssoPending);
         }).pipe(Effect.provide(layer));
       }),
   );

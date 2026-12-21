@@ -842,7 +842,12 @@ describe("harpia-agent CLI", () => {
         { tool: "harpia_vault_status", args: {} },
         {
           tool: "harpia_vault_run_cli",
-          args: { profileName: "bidchex-aws", args: ["sts", "--help"], cwd: "/workspace/app" },
+          args: {
+            profileName: "bidchex-aws",
+            args: ["sts", "--help"],
+            cwd: "/workspace/app",
+            waitForSso: true,
+          },
         },
       ]);
     });
@@ -907,7 +912,12 @@ describe("harpia-agent CLI", () => {
       );
       expect(selectedCode).toBe(0);
       expect(selectedCalls).toEqual([
-        { profileName: "aws-staging", args: ["s3", "ls"], cwd: "/workspace/app" },
+        {
+          profileName: "aws-staging",
+          args: ["s3", "ls"],
+          cwd: "/workspace/app",
+          waitForSso: true,
+        },
       ]);
     });
 
@@ -1038,7 +1048,12 @@ describe("harpia-agent CLI", () => {
       );
       expect(singleCode).toBe(0);
       expect(routedCalls).toEqual([
-        { profileName: "azure-dev", args: ["account", "show"], cwd: "/workspace/app" },
+        {
+          profileName: "azure-dev",
+          args: ["account", "show"],
+          cwd: "/workspace/app",
+          waitForSso: true,
+        },
       ]);
 
       let stderrText = "";
@@ -1185,6 +1200,68 @@ describe("harpia-agent CLI", () => {
       expect(recursiveCode).toBe(127);
       expect(passthroughCalled).toBe(false);
       expect(stderrText).toContain("blocked recursive passthrough");
+    });
+
+    it("returns non-zero with a pending SSO notice if harpia_vault_run_cli responds with ssoPending", async () => {
+      let stdoutText = "";
+      let stderrText = "";
+
+      const exitCode = await runAgentCli(
+        [
+          "vault-shim",
+          "--binary",
+          "aws",
+          "--shim-dir",
+          "/tmp/shims",
+          "--",
+          "sso",
+          "login",
+          "--profile",
+          "BidChexProduction",
+        ],
+        {
+          env: {
+            PATH: "/tmp/shims:/usr/bin",
+            HARPIA_AGENT_ENDPOINT: "http://127.0.0.1:3773/mcp",
+            HARPIA_AGENT_TOKEN: "tok",
+          },
+          stdout: { write: (chunk) => (stdoutText += chunk) },
+          stderr: { write: (chunk) => (stderrText += chunk) },
+          withSession: (_auth, use) =>
+            use({
+              call: (tool) => {
+                if (tool === "harpia_vault_status") {
+                  return Effect.succeed({
+                    structuredContent: {
+                      cliProfiles: [
+                        { name: "bidchexproductionaws", binary: "aws", provider: "aws" },
+                      ],
+                    },
+                  });
+                }
+                return Effect.succeed({
+                  structuredContent: {
+                    exitCode: 0,
+                    stdout: "Browser will not be automatically opened.\n",
+                    stderr: "",
+                    timedOut: false,
+                    ssoPending: {
+                      challengeId: "sso_abc123",
+                      verificationUrl: "https://oidc.us-east-1.amazonaws.com/authorize?foo=1",
+                      userCode: null,
+                      expiresAt: "2026-12-21T12:20:00.000Z",
+                    },
+                  },
+                });
+              },
+            }),
+        },
+      );
+
+      expect(exitCode).toBe(75);
+      expect(stdoutText).toContain("Browser will not be automatically opened.");
+      expect(stderrText).toContain("SSO sign-in is pending approval in Harpia");
+      expect(stderrText).toContain("sso_abc123");
     });
   });
 });

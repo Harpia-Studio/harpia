@@ -138,7 +138,7 @@ export function VaultSsoChallengeCard(props: {
     challenge.status === "captcha_fallback" ||
     autoLoginBlockedReason !== null;
 
-  const showCaptchaBanner = challenge.captchaDetected || challenge.status === "captcha_fallback";
+  const showCaptchaBanner = challenge.captchaDetected;
 
   const statusLabel = (() => {
     switch (challenge.status) {
