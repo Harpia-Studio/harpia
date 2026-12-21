@@ -38,7 +38,11 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { cycleThreadTerminal } from "../../lib/cycleThreadTerminal";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose } from "../../lib/terminalCloseConfirm";
-import { findReusableProjectScriptTerminal } from "../../lib/projectScriptTerminal";
+import {
+  findReusableProjectScriptTerminal,
+  findReusableRightPanelTerminal,
+  selectProjectScriptTerminalLocation,
+} from "../../lib/projectScriptTerminal";
 import { closingTerminalIds } from "../terminal/closingTerminals";
 import { type TerminalContextSelection } from "../../lib/terminalContext";
 import {
@@ -87,7 +91,7 @@ interface ChatTerminalActionsInput {
 
 /**
  * The thread's terminals: the drawer's and the right panel's, and project scripts and chat
- * code blocks, which run in a reused or new drawer terminal.
+ * code blocks, which run in a reused or new right-panel terminal (or the drawer when open).
  */
 export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   const view = useOwnerWindow();
@@ -225,14 +229,41 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         return { ...current, [activeProject.id]: script.id };
       });
     }
+    if (!activeThreadRef) {
+      return;
+    }
     const targetCwd = options?.cwd ?? gitCwd ?? activeProject.workspaceRoot;
-    const reusableTerminalId =
-      script.stopOnSettle ||
-      options?.preferNewTerminal ||
-      !canReuseTerminal ||
-      !readEnvironmentScope(environmentId, AuthTerminalReadScope)
-        ? null
-        : findReusableProjectScriptTerminal({
+    const rightPanelState = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      activeThreadRef,
+    );
+    const activePanelSurface = rightPanelState.isOpen
+      ? (rightPanelState.surfaces.find(
+          (surface) => surface.id === rightPanelState.activeSurfaceId,
+        ) ?? null)
+      : null;
+    const terminalLocation = selectProjectScriptTerminalLocation({
+      drawerOpen: terminalUiState.terminalOpen,
+      activeRightPanelSurfaceKind: activePanelSurface?.kind ?? null,
+    });
+    const canReuse =
+      !script.stopOnSettle &&
+      !options?.preferNewTerminal &&
+      canReuseTerminal &&
+      readEnvironmentScope(environmentId, AuthTerminalReadScope);
+    const closingIds = closingTerminalIds(activeThreadRef);
+    const reusablePanelTerminal =
+      terminalLocation === "panel" && canReuse
+        ? findReusableRightPanelTerminal({
+            surfaces: rightPanelState.surfaces,
+            activeSurfaceId: rightPanelState.activeSurfaceId,
+            runningTerminalIds,
+            closingTerminalIds: closingIds,
+          })
+        : null;
+    const reusableDrawerTerminalId =
+      terminalLocation === "drawer" && canReuse
+        ? findReusableProjectScriptTerminal({
             // Server sessions cover drawer terminals this client has not opened yet, such as one
             // another window started; the helper drops panel-owned and setup-script shells.
             drawerTerminalIds: [
@@ -241,8 +272,13 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
             activeTerminalId: terminalUiState.activeTerminalId,
             panelTerminalIds,
             runningTerminalIds,
-            closingTerminalIds: activeThreadRef ? closingTerminalIds(activeThreadRef) : [],
-          });
+            closingTerminalIds: closingIds,
+          })
+        : null;
+    const reusableTerminalId =
+      terminalLocation === "panel"
+        ? (reusablePanelTerminal?.terminalId ?? null)
+        : reusableDrawerTerminalId;
     const targetWorktreePath = options?.worktreePath ?? activeThread.worktreePath ?? null;
 
     setTerminalUiLaunchContext({
@@ -250,17 +286,30 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       cwd: targetCwd,
       worktreePath: targetWorktreePath,
     });
-    if (!activeThreadRef) {
-      return;
-    }
 
     const launched = terminalActions.launchTerminal({
-      // The drawer opens with the target already placed: opening it empty would claim
-      // DEFAULT_THREAD_TERMINAL_ID, which a right-panel terminal may already own.
-      place: (terminalId) =>
-        reusableTerminalId === null
-          ? storeNewTerminal(activeThreadRef, terminalId)
-          : storeEnsureTerminal(activeThreadRef, terminalId, { open: true }),
+      place: (terminalId) => {
+        if (terminalLocation === "panel") {
+          const panels = useRightPanelStore.getState();
+          if (reusablePanelTerminal !== null) {
+            panels.activateTerminal(activeThreadRef, reusablePanelTerminal.surfaceId, terminalId);
+            panels.activateSurface(activeThreadRef, reusablePanelTerminal.surfaceId);
+          } else {
+            panels.openTerminal(activeThreadRef, terminalId);
+          }
+          return;
+        }
+        if (rightPanelState.maximized) {
+          useRightPanelStore.getState().setMaximized(activeThreadRef, false);
+        }
+        // The drawer opens with the target already placed: opening it empty would claim
+        // DEFAULT_THREAD_TERMINAL_ID, which a right-panel terminal may already own.
+        if (reusableTerminalId === null) {
+          storeNewTerminal(activeThreadRef, terminalId);
+        } else {
+          storeEnsureTerminal(activeThreadRef, terminalId, { open: true });
+        }
+      },
       ...(reusableTerminalId === null
         ? { size: { cols: SCRIPT_TERMINAL_COLS, rows: SCRIPT_TERMINAL_ROWS } }
         : { terminalId: reusableTerminalId }),
