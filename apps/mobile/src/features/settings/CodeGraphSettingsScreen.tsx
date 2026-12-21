@@ -459,16 +459,18 @@ function EnvironmentCodeGraphSection(props: {
             <Notice tone="danger" icon="exclamationmark.circle" message={snapshot.binary.error} />
           ) : null}
 
-          <View className="flex-row flex-wrap items-center gap-2">
-            <Button
-              label={snapshot.binary.installed ? gt`Reinstall binary` : gt`Install binary`}
-              tone={snapshot.binary.installed ? "secondary" : "primary"}
-              size="compact"
-              loading={busyAction === "install-binary"}
-              disabled={!canInstallBinary || busyAction !== null}
-              onPress={handleInstallBinary}
-            />
-          </View>
+          {!snapshot.binary.installed ? (
+            <View className="flex-row flex-wrap items-center gap-2">
+              <Button
+                label={gt`Install & Enable`}
+                tone="primary"
+                size="compact"
+                loading={busyAction === "install-binary"}
+                disabled={!canInstallBinary || busyAction !== null}
+                onPress={handleInstallBinary}
+              />
+            </View>
+          ) : null}
 
           <View className="gap-2 border-t border-border-subtle pt-3">
             <Text textRole="footnote" className="font-harpia-medium text-foreground">

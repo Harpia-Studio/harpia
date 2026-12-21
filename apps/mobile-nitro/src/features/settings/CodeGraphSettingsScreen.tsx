@@ -367,19 +367,17 @@ function EnvironmentCodeGraphContent(props: {
             paddingBottom: 12,
           }}
         >
-          <Button
-            compact
-            tone={snapshot.binary.installed ? "secondary" : "primary"}
-            label={
-              pendingKey === "install"
-                ? m(msg("Installing..."))
-                : snapshot.binary.installed
-                  ? m(msg("Reinstall binary"))
-                  : m(msg("Install binary"))
-            }
-            disabled={!canInstallBinary || busy}
-            onPress={() => handleInstallBinary(snapshot.binary.installed)}
-          />
+          {!snapshot.binary.installed ? (
+            <Button
+              compact
+              tone="primary"
+              label={
+                pendingKey === "install" ? m(msg("Installing...")) : m(msg("Install & Enable"))
+              }
+              disabled={!canInstallBinary || busy}
+              onPress={() => handleInstallBinary(false)}
+            />
+          ) : null}
           <Button
             compact
             tone="secondary"

@@ -586,17 +586,17 @@ export function CodeGraphSettingsPanel({
     });
   };
 
-  const handleInstallBinary = () => {
+  const handleInstallBinary = (force = false) => {
     setInstallingBinary(true);
     void installBinary({
       environmentId,
-      input: binary.installed ? { force: true } : {},
+      input: force ? { force: true } : {},
     }).then((result) => {
       setInstallingBinary(false);
       if (result._tag === "Success") {
         toastManager.add({
           type: "success",
-          title: gt`CodeGraph binary installed`,
+          title: force ? gt`CodeGraph binary reinstalled` : gt`CodeGraph installed and enabled`,
         });
       } else {
         toastManager.add({
@@ -740,20 +740,73 @@ export function CodeGraphSettingsPanel({
         title={gt`CodeGraph`}
         description={gt`Structural code-graph symbol indexing and exploration exposed to coding agents through Harpia MCP.`}
       >
-        <SettingsRow
-          title={gt`Enable CodeGraph`}
-          description={gt`Expose the codegraph_explore MCP tool to coding agents in this environment.`}
-          control={
-            <PermissionGate allowed={canUpdateConfig} reason={configPermissionReason}>
-              <Switch
-                checked={config.enabled}
-                disabled={savingConfig}
-                aria-label={gt`Enable CodeGraph`}
-                onCheckedChange={(checked) => handleUpdateConfig({ enabled: Boolean(checked) })}
-              />
-            </PermissionGate>
-          }
-        />
+        {binary.installed ? (
+          <SettingsRow
+            title={
+              <span className="flex flex-wrap items-center gap-2">
+                <span>
+                  <T>Enable CodeGraph</T>
+                </span>
+                <Badge size="sm" variant={binarySourceBadgeVariant(binary.source)}>
+                  {binarySourceLabel(binary.source)}
+                </Badge>
+                {binary.version !== null ? (
+                  <Badge size="sm" variant="outline">
+                    v{binary.version}
+                  </Badge>
+                ) : null}
+              </span>
+            }
+            description={gt`Expose the codegraph_explore MCP tool to coding agents in this environment.`}
+            control={
+              <PermissionGate allowed={canUpdateConfig} reason={configPermissionReason}>
+                <Switch
+                  checked={config.enabled}
+                  disabled={savingConfig}
+                  aria-label={gt`Enable CodeGraph`}
+                  onCheckedChange={(checked) => handleUpdateConfig({ enabled: Boolean(checked) })}
+                />
+              </PermissionGate>
+            }
+          />
+        ) : (
+          <SettingsRow
+            {...searchableSetting("codegraph-binary")}
+            title={
+              <span className="flex flex-wrap items-center gap-2">
+                <span>
+                  <T>Install CodeGraph</T>
+                </span>
+                <Badge size="sm" variant="warning">
+                  <T>Not installed</T>
+                </Badge>
+              </span>
+            }
+            description={gt`Downloads the local CodeGraph binary and enables structural code-graph exploration for coding agents.`}
+            status={
+              binary.error !== null ? (
+                <span className="text-destructive-foreground">{binary.error}</span>
+              ) : undefined
+            }
+            control={
+              <PermissionGate allowed={canInstallBinary} reason={configPermissionReason}>
+                <Button
+                  size="sm"
+                  variant="default"
+                  disabled={installingBinary || liveStatus.phase === "installing"}
+                  onClick={() => handleInstallBinary(false)}
+                >
+                  <DownloadIcon className="size-3.5" />
+                  {installingBinary || liveStatus.phase === "installing" ? (
+                    <T>Installing...</T>
+                  ) : (
+                    <T>Install & Enable</T>
+                  )}
+                </Button>
+              </PermissionGate>
+            }
+          />
+        )}
         {isQueueActive || liveStatus.lastError !== null ? (
           <div className="px-3 py-3 sm:px-4">
             <Alert
@@ -793,98 +846,100 @@ export function CodeGraphSettingsPanel({
             </Alert>
           </div>
         ) : null}
-      </SettingsSection>
-
-      <SettingsSection
-        {...searchableSetting("codegraph-binary")}
-        title={gt`Binary`}
-        description={gt`Install the managed CodeGraph binary on demand or configure an explicit local path.`}
-      >
-        <SettingsRow
-          title={
-            <span className="flex flex-wrap items-center gap-2">
-              <span>
-                <T>CodeGraph binary</T>
-              </span>
-              <Badge size="sm" variant={binarySourceBadgeVariant(binary.source)}>
-                {binarySourceLabel(binary.source)}
-              </Badge>
-              {binary.version !== null ? (
-                <Badge size="sm" variant="outline">
-                  v{binary.version}
-                </Badge>
-              ) : null}
-            </span>
-          }
-          description={
-            <span className="block break-all font-mono text-xs">
-              {binary.resolvedPath ?? binary.managedPath}
-            </span>
-          }
-          status={
-            binary.error !== null ? (
-              <span className="text-destructive-foreground">{binary.error}</span>
-            ) : undefined
-          }
-          control={
-            <PermissionGate allowed={canInstallBinary} reason={configPermissionReason}>
-              <Button
-                size="sm"
-                variant={binary.installed ? "outline" : "default"}
-                disabled={installingBinary || liveStatus.phase === "installing"}
-                onClick={handleInstallBinary}
-              >
-                <DownloadIcon className="size-3.5" />
-                {binary.installed ? <T>Reinstall Binary</T> : <T>Install Binary</T>}
-              </Button>
-            </PermissionGate>
-          }
-        />
-        <SettingsRow
-          title={gt`Custom binary path`}
-          description={gt`Optional path override for offline or air-gapped hosts. Leave blank to use the managed binary or system PATH.`}
-          control={
-            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-              <PermissionGate allowed={canSetCustomBinaryPath} reason={binaryPathPermissionReason}>
-                <div className="flex items-center gap-2">
-                  <Input
-                    value={binaryPathValue}
-                    placeholder={binary.managedPath}
-                    aria-label={gt`Custom binary path`}
-                    onChange={(event) => setBinaryPathDraft(event.currentTarget.value)}
-                  />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={savingConfig || !binaryPathDirty}
-                    onClick={() =>
-                      handleUpdateConfig(
-                        { binaryPath: trimmedBinaryPath.length > 0 ? trimmedBinaryPath : null },
-                        gt`Saved custom binary path`,
-                      )
-                    }
-                  >
-                    <T>Save</T>
-                  </Button>
+        <div className="px-3 py-2.5 sm:px-4">
+          <Collapsible>
+            <CollapsibleTrigger className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
+              <ChevronRightIcon className="size-3.5 transition-transform in-data-panel-open:rotate-90" />
+              <T>Advanced binary options</T>
+            </CollapsibleTrigger>
+            <CollapsiblePanel>
+              <div className="mt-3 space-y-3 border-t border-border/60 pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="text-xs font-medium text-foreground">
+                      <T>Resolved binary path</T>
+                    </div>
+                    <div className="break-all font-mono text-xs text-muted-foreground">
+                      {binary.resolvedPath ?? binary.managedPath}
+                    </div>
+                  </div>
+                  {binary.installed ? (
+                    <PermissionGate allowed={canInstallBinary} reason={configPermissionReason}>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={installingBinary || liveStatus.phase === "installing"}
+                        onClick={() => handleInstallBinary(true)}
+                      >
+                        <DownloadIcon className="size-3.5" />
+                        {installingBinary || liveStatus.phase === "installing" ? (
+                          <T>Reinstalling...</T>
+                        ) : (
+                          <T>Reinstall</T>
+                        )}
+                      </Button>
+                    </PermissionGate>
+                  ) : null}
                 </div>
-              </PermissionGate>
-              {config.binaryPath !== null ? (
-                <PermissionGate allowed={canUpdateConfig} reason={configPermissionReason}>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={savingConfig}
-                    onClick={() =>
-                      handleUpdateConfig({ binaryPath: null }, gt`Cleared custom binary path`)
-                    }
-                  >
-                    <T>Clear</T>
-                  </Button>
-                </PermissionGate>
-              ) : null}
-            </div>
-          }
-        />
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-foreground">
+                    <T>Custom binary path</T>
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    <T>
+                      Optional path override for offline or air-gapped hosts. Leave blank to use the
+                      managed binary or system PATH.
+                    </T>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <PermissionGate
+                      allowed={canSetCustomBinaryPath}
+                      reason={binaryPathPermissionReason}
+                    >
+                      <div className="flex items-center gap-2">
+                        <Input
+                          value={binaryPathValue}
+                          placeholder={binary.managedPath}
+                          aria-label={gt`Custom binary path`}
+                          onChange={(event) => setBinaryPathDraft(event.currentTarget.value)}
+                        />
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={savingConfig || !binaryPathDirty}
+                          onClick={() =>
+                            handleUpdateConfig(
+                              {
+                                binaryPath: trimmedBinaryPath.length > 0 ? trimmedBinaryPath : null,
+                              },
+                              gt`Saved custom binary path`,
+                            )
+                          }
+                        >
+                          <T>Save</T>
+                        </Button>
+                      </div>
+                    </PermissionGate>
+                    {config.binaryPath !== null ? (
+                      <PermissionGate allowed={canUpdateConfig} reason={configPermissionReason}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={savingConfig}
+                          onClick={() =>
+                            handleUpdateConfig({ binaryPath: null }, gt`Cleared custom binary path`)
+                          }
+                        >
+                          <T>Clear</T>
+                        </Button>
+                      </PermissionGate>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            </CollapsiblePanel>
+          </Collapsible>
+        </div>
       </SettingsSection>
 
       <SettingsSection
