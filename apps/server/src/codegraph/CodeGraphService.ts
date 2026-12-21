@@ -355,7 +355,8 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
   const configPath = path.join(serverConfig.stateDir, "codegraph.json");
   const managedDir = path.join(serverConfig.baseDir, "tools", "codegraph");
   const managedBinaryName = onWindows ? "codegraph.exe" : "codegraph";
-  const managedPath = path.join(managedDir, managedBinaryName);
+  const managedPath = path.join(managedDir, "bin", managedBinaryName);
+  const managedFlatPath = path.join(managedDir, managedBinaryName);
 
   const configLock = Semaphore.makeUnsafe(1);
   const queueLock = Semaphore.makeUnsafe(1);
@@ -573,19 +574,21 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
       return status;
     }
 
-    if (yield* exists(managedPath)) {
-      const probed = yield* probeBinaryVersion(managedPath, config);
-      if (probed.ok) {
-        const status: CodeGraphBinaryStatus = {
-          installed: true,
-          version: probed.version,
-          resolvedPath: managedPath,
-          managedPath,
-          source: "managed",
-          error: null,
-        };
-        cachedBinaryStatus = status;
-        return status;
+    for (const candidateManaged of [managedPath, managedFlatPath]) {
+      if (yield* exists(candidateManaged)) {
+        const probed = yield* probeBinaryVersion(candidateManaged, config);
+        if (probed.ok) {
+          const status: CodeGraphBinaryStatus = {
+            installed: true,
+            version: probed.version,
+            resolvedPath: candidateManaged,
+            managedPath: candidateManaged,
+            source: "managed",
+            error: null,
+          };
+          cachedBinaryStatus = status;
+          return status;
+        }
       }
     }
 
@@ -1267,10 +1270,22 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
     return yield* installLock.withPermits(1)(
       Effect.gen(function* () {
         const config = yield* getConfig();
-        if (input?.force !== true && (yield* exists(managedPath))) {
-          const probed = yield* probeBinaryVersion(managedPath, config);
-          if (probed.ok) {
-            return yield* buildSnapshot({ refreshBinary: true });
+        if (input?.force !== true) {
+          for (const candidateManaged of [managedPath, managedFlatPath]) {
+            if (yield* exists(candidateManaged)) {
+              const probed = yield* probeBinaryVersion(candidateManaged, config);
+              if (probed.ok) {
+                if (!config.enabled) {
+                  yield* configLock.withPermits(1)(
+                    Effect.gen(function* () {
+                      const current = yield* readConfigUnlocked();
+                      yield* writeConfigUnlocked({ ...current, enabled: true });
+                    }),
+                  );
+                }
+                return yield* buildSnapshot({ refreshBinary: true });
+              }
+            }
           }
         }
 
@@ -1669,39 +1684,163 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
                 });
               }
 
-              if (!onWindows) {
-                yield* fs.chmod(extractedBinary, 0o755).pipe(Effect.ignore);
-              }
-              const renameStamp = yield* Clock.currentTimeMillis;
-              const tmpTarget = path.join(managedDir, `.${managedBinaryName}.tmp-${renameStamp}`);
-              yield* fs.copyFile(extractedBinary, tmpTarget).pipe(
+              const toolsParentDir = path.dirname(managedDir);
+              yield* fs.makeDirectory(toolsParentDir, { recursive: true }).pipe(
                 Effect.tapError((cause) =>
-                  Effect.logWarning("Failed to stage CodeGraph binary", { cause }),
+                  Effect.logWarning("Failed to create tools directory for CodeGraph", { cause }),
                 ),
                 Effect.mapError(
                   () =>
                     new CodeGraphError({
                       code: "install_failed",
-                      detail: "Failed to stage CodeGraph binary.",
+                      detail: "Failed to create tools directory for CodeGraph.",
                     }),
                 ),
               );
-              if (!onWindows) {
-                yield* fs.chmod(tmpTarget, 0o755).pipe(Effect.ignore);
-              }
-              yield* fs.rename(tmpTarget, managedPath).pipe(
-                Effect.tapError((cause) =>
-                  Effect.logWarning("Failed to move CodeGraph binary into managed path", {
-                    cause,
-                  }),
-                ),
-                Effect.mapError(
-                  () =>
-                    new CodeGraphError({
-                      code: "install_failed",
-                      detail: "Failed to move CodeGraph binary into managed path.",
+
+              const renameStamp = yield* Clock.currentTimeMillis;
+              const isBundleLayout = path.basename(path.dirname(extractedBinary)) === "bin";
+              let installedBinaryPath: string;
+
+              if (isBundleLayout) {
+                const bundleRoot = path.dirname(path.dirname(extractedBinary));
+                const bundleRootReal = yield* fs.realPath(bundleRoot).pipe(Effect.option);
+                if (
+                  Option.isNone(bundleRootReal) ||
+                  !isWithinRoot(path, bundleRootReal.value, stagingCanonical)
+                ) {
+                  return yield* new CodeGraphError({
+                    code: "install_failed",
+                    detail: "Extracted bundle root escapes staging directory.",
+                  });
+                }
+
+                if (!onWindows) {
+                  yield* fs.chmod(extractedBinary, 0o755).pipe(Effect.ignore);
+                  const bundledNode = path.join(bundleRootReal.value, "node");
+                  if (yield* exists(bundledNode)) {
+                    yield* fs.chmod(bundledNode, 0o755).pipe(Effect.ignore);
+                  }
+                }
+
+                const stagedBundleDir = path.join(
+                  toolsParentDir,
+                  `.codegraph-stage-${renameStamp}`,
+                );
+                const backupDir = path.join(toolsParentDir, `.codegraph-prev-${renameStamp}`);
+                yield* fs.rename(bundleRootReal.value, stagedBundleDir).pipe(
+                  Effect.catch(() => fs.copy(bundleRootReal.value, stagedBundleDir)),
+                  Effect.tapError((cause) =>
+                    Effect.logWarning("Failed to stage CodeGraph bundle", { cause }),
+                  ),
+                  Effect.mapError(
+                    () =>
+                      new CodeGraphError({
+                        code: "install_failed",
+                        detail: "Failed to stage CodeGraph bundle directory.",
+                      }),
+                  ),
+                );
+
+                const hadExisting = yield* exists(managedDir);
+                if (hadExisting) {
+                  yield* fs.rename(managedDir, backupDir).pipe(
+                    Effect.catch(() => fs.remove(managedDir, { recursive: true, force: true })),
+                    Effect.tapError((cause) =>
+                      Effect.logWarning("Failed to replace previous CodeGraph installation", {
+                        cause,
+                      }),
+                    ),
+                    Effect.mapError(
+                      () =>
+                        new CodeGraphError({
+                          code: "install_failed",
+                          detail: "Failed to replace previous CodeGraph installation.",
+                        }),
+                    ),
+                  );
+                }
+
+                yield* fs.rename(stagedBundleDir, managedDir).pipe(
+                  Effect.tapError(() =>
+                    Effect.gen(function* () {
+                      if (yield* exists(backupDir)) {
+                        yield* fs.rename(backupDir, managedDir).pipe(Effect.ignore);
+                      }
+                      yield* fs
+                        .remove(stagedBundleDir, { recursive: true, force: true })
+                        .pipe(Effect.ignore);
                     }),
-                ),
+                  ),
+                  Effect.mapError(
+                    () =>
+                      new CodeGraphError({
+                        code: "install_failed",
+                        detail: "Failed to move CodeGraph bundle into managed path.",
+                      }),
+                  ),
+                );
+                yield* fs.remove(backupDir, { recursive: true, force: true }).pipe(Effect.ignore);
+                installedBinaryPath = managedPath;
+              } else {
+                if (!onWindows) {
+                  yield* fs.chmod(extractedBinary, 0o755).pipe(Effect.ignore);
+                }
+                yield* fs.makeDirectory(managedDir, { recursive: true }).pipe(Effect.ignore);
+                const tmpTarget = path.join(managedDir, `.${managedBinaryName}.tmp-${renameStamp}`);
+                yield* fs.copyFile(extractedBinary, tmpTarget).pipe(
+                  Effect.tapError((cause) =>
+                    Effect.logWarning("Failed to stage CodeGraph binary", { cause }),
+                  ),
+                  Effect.mapError(
+                    () =>
+                      new CodeGraphError({
+                        code: "install_failed",
+                        detail: "Failed to stage CodeGraph binary.",
+                      }),
+                  ),
+                );
+                if (!onWindows) {
+                  yield* fs.chmod(tmpTarget, 0o755).pipe(Effect.ignore);
+                }
+                yield* fs.rename(tmpTarget, managedFlatPath).pipe(
+                  Effect.tapError((cause) =>
+                    Effect.logWarning("Failed to move CodeGraph binary into managed path", {
+                      cause,
+                    }),
+                  ),
+                  Effect.mapError(
+                    () =>
+                      new CodeGraphError({
+                        code: "install_failed",
+                        detail: "Failed to move CodeGraph binary into managed path.",
+                      }),
+                  ),
+                );
+                installedBinaryPath = managedFlatPath;
+              }
+
+              const verified = yield* probeBinaryVersion(installedBinaryPath, config);
+              if (!verified.ok) {
+                return yield* new CodeGraphError({
+                  code: "install_failed",
+                  detail: `Installed CodeGraph binary failed verification: ${verified.error}`,
+                });
+              }
+
+              // Auto-enable CodeGraph after a verified managed install so the user does not have
+              // to perform a second manual toggle step.
+              yield* configLock.withPermits(1)(
+                Effect.gen(function* () {
+                  const current = yield* readConfigUnlocked();
+                  yield* writeConfigUnlocked({
+                    ...current,
+                    enabled: true,
+                    ...(current.binaryPath !== null && !(yield* exists(current.binaryPath))
+                      ? { binaryPath: null }
+                      : {}),
+                  });
+                }),
               );
             }),
             fs.remove(stagingDir, { recursive: true, force: true }).pipe(Effect.ignore),
