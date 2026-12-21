@@ -60,6 +60,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.hooksWorkflowsToggleAntigravityGroup]: AuthTerminalOperateScope,
   [WS_METHODS.hooksWorkflowsSaveWorkflow]: AuthTerminalOperateScope,
   [WS_METHODS.hooksWorkflowsDeleteWorkflow]: AuthTerminalOperateScope,
+  [WS_METHODS.hooksWorkflowsSyncBuiltinGuards]: AuthTerminalOperateScope,
   [WS_METHODS.wakatimeRecordHeartbeat]: AuthOrchestrationOperateScope,
   [WS_METHODS.wakatimeFlushQueue]: AuthOrchestrationOperateScope,
   // Listing models spends the stored API key, so only those who can choose a model may.
@@ -312,7 +313,8 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.hooksWorkflowsDeleteHook ||
     method === WS_METHODS.hooksWorkflowsToggleAntigravityGroup ||
     method === WS_METHODS.hooksWorkflowsSaveWorkflow ||
-    method === WS_METHODS.hooksWorkflowsDeleteWorkflow
+    method === WS_METHODS.hooksWorkflowsDeleteWorkflow ||
+    method === WS_METHODS.hooksWorkflowsSyncBuiltinGuards
   ) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope, AuthTerminalOperateScope];
   }

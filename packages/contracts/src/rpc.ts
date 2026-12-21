@@ -35,6 +35,7 @@ import {
   HooksWorkflowsReadWorkflowInput,
   HooksWorkflowsSaveWorkflowInput,
   HooksWorkflowsSnapshot,
+  HooksWorkflowsSyncBuiltinGuardsInput,
   HooksWorkflowsToggleAntigravityGroupInput,
   HooksWorkflowsUpsertHookInput,
 } from "./hooksWorkflows.ts";
@@ -944,6 +945,7 @@ export const WS_METHODS = {
   hooksWorkflowsReadWorkflow: "hooksWorkflows.readWorkflow",
   hooksWorkflowsSaveWorkflow: "hooksWorkflows.saveWorkflow",
   hooksWorkflowsDeleteWorkflow: "hooksWorkflows.deleteWorkflow",
+  hooksWorkflowsSyncBuiltinGuards: "hooksWorkflows.syncBuiltinGuards",
   aiMemoryGetSnapshot: "aiMemory.getSnapshot",
   aiMemoryUpdateConfig: "aiMemory.updateConfig",
   aiMemoryTestConnection: "aiMemory.testConnection",
@@ -1953,6 +1955,12 @@ const WsHooksWorkflowsSaveWorkflowRpc = Rpc.make(WS_METHODS.hooksWorkflowsSaveWo
 
 const WsHooksWorkflowsDeleteWorkflowRpc = Rpc.make(WS_METHODS.hooksWorkflowsDeleteWorkflow, {
   payload: HooksWorkflowsDeleteWorkflowInput,
+  success: HooksWorkflowsSnapshot,
+  error: Schema.Union([HooksWorkflowsError, EnvironmentAuthorizationError]),
+});
+
+const WsHooksWorkflowsSyncBuiltinGuardsRpc = Rpc.make(WS_METHODS.hooksWorkflowsSyncBuiltinGuards, {
+  payload: HooksWorkflowsSyncBuiltinGuardsInput,
   success: HooksWorkflowsSnapshot,
   error: Schema.Union([HooksWorkflowsError, EnvironmentAuthorizationError]),
 });
@@ -3946,6 +3954,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsHooksWorkflowsReadWorkflowRpc,
   WsHooksWorkflowsSaveWorkflowRpc,
   WsHooksWorkflowsDeleteWorkflowRpc,
+  WsHooksWorkflowsSyncBuiltinGuardsRpc,
   WsAiMemoryGetSnapshotRpc,
   WsAiMemoryUpdateConfigRpc,
   WsAiMemoryTestConnectionRpc,

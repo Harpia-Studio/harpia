@@ -414,6 +414,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.hooksWorkflowsReadWorkflow]: "hooksWorkflows",
   [WS_METHODS.hooksWorkflowsSaveWorkflow]: "hooksWorkflows",
   [WS_METHODS.hooksWorkflowsDeleteWorkflow]: "hooksWorkflows",
+  [WS_METHODS.hooksWorkflowsSyncBuiltinGuards]: "hooksWorkflows",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

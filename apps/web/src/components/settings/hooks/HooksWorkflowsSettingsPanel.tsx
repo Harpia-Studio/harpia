@@ -1,11 +1,14 @@
 import {
   type AgentWorkflowSummary,
+  type BuiltinGuardId,
+  type BuiltinGuardrailsStatus,
   type EnvironmentId,
   type HookCommandEntry,
   type HookHarness,
   type HooksWorkflowsDeleteHookInput,
   type HooksWorkflowsError,
   type HooksWorkflowsSnapshot,
+  type HooksWorkflowsSyncBuiltinGuardsInput,
   type HooksWorkflowsUpsertHookInput,
   isHooksWorkflowsError,
 } from "@harpia/contracts";
@@ -23,6 +26,7 @@ import {
   RefreshCwIcon,
   SearchIcon,
   ShieldAlertIcon,
+  ShieldCheckIcon,
   Trash2Icon,
   WebhookIcon,
 } from "lucide-react";
@@ -134,6 +138,9 @@ function HooksWorkflowsSections({ environmentId }: { readonly environmentId: Env
     reportFailure: false,
   });
   const deleteWorkflow = useAtomCommand(hooksWorkflowsEnvironment.deleteWorkflow, {
+    reportFailure: false,
+  });
+  const syncBuiltinGuards = useAtomCommand(hooksWorkflowsEnvironment.syncBuiltinGuards, {
     reportFailure: false,
   });
 
@@ -446,6 +453,28 @@ function HooksWorkflowsSections({ environmentId }: { readonly environmentId: Env
     });
   }
 
+  async function handleSyncBuiltinGuards(input: HooksWorkflowsSyncBuiltinGuardsInput) {
+    setBusy(true);
+    const res = await syncBuiltinGuards({ environmentId, input });
+    setBusy(false);
+    if (res._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: formatEnvironmentQueryError(res.cause, m),
+      });
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title:
+        input.action === "uninstall"
+          ? gt`Built-in guardrails uninstalled`
+          : input.action === "install"
+            ? gt`Built-in guardrails installed`
+            : gt`Guardrail settings updated`,
+    });
+  }
+
   function requestDeleteHook(entry: HookCommandEntry) {
     const payload: Omit<HooksWorkflowsDeleteHookInput, "expectedRevision" | "confirmSystem"> = {
       harness: entry.harness,
@@ -692,6 +721,17 @@ function HooksWorkflowsSections({ environmentId }: { readonly environmentId: Env
         </SettingsSection>
       ) : (
         <>
+          {activeTab !== "workflows" ? (
+            <BuiltinGuardrailsSection
+              status={snapshot.builtinGuardrails}
+              canEdit={canEdit}
+              busy={busy}
+              onSync={(input) => {
+                void handleSyncBuiltinGuards(input);
+              }}
+            />
+          ) : null}
+
           {showAntigravitySection ? (
             <SettingsSection
               id="antigravity-hooks"
@@ -1305,5 +1345,141 @@ function HookRow({
         )}
       </div>
     </div>
+  );
+}
+
+function BuiltinGuardrailsSection({
+  status,
+  canEdit,
+  busy,
+  onSync,
+}: {
+  readonly status: BuiltinGuardrailsStatus;
+  readonly canEdit: boolean;
+  readonly busy: boolean;
+  readonly onSync: (input: HooksWorkflowsSyncBuiltinGuardsInput) => void;
+}) {
+  const gt = useGT();
+  const anyInstalled = status.antigravity.installed || status.claude.installed;
+  const fullyUpToDate =
+    status.runnerInstalled &&
+    status.runnerUpToDate &&
+    status.antigravity.installed &&
+    status.antigravity.upToDate &&
+    status.claude.installed &&
+    status.claude.upToDate;
+
+  const toggleGuard = (id: BuiltinGuardId, enabled: boolean) => {
+    onSync({ action: "update", guards: { [id]: enabled } });
+  };
+
+  return (
+    <SettingsSection
+      id="harpia-builtin-guardrails"
+      title={gt`Harpia Built-in Guardrails`}
+      description={gt`Deterministic cross-harness hooks managed by Harpia for Claude Code and Antigravity.`}
+      headerAction={
+        <div className="flex flex-wrap items-center gap-2">
+          {fullyUpToDate ? (
+            <Badge size="sm" variant="secondary">
+              <ShieldCheckIcon aria-hidden className="size-3" />
+              {gt`Active`}
+            </Badge>
+          ) : anyInstalled ? (
+            <Badge size="sm" variant="warning">
+              {gt`Update available`}
+            </Badge>
+          ) : (
+            <Badge size="sm" variant="outline">
+              {gt`Not installed`}
+            </Badge>
+          )}
+          {canEdit ? (
+            <>
+              {!fullyUpToDate ? (
+                <Button size="sm" disabled={busy} onClick={() => onSync({ action: "install" })}>
+                  {anyInstalled ? gt`Update guardrails` : gt`Install guardrails`}
+                </Button>
+              ) : null}
+              {anyInstalled ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => onSync({ action: "uninstall" })}
+                >
+                  {gt`Uninstall`}
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      }
+    >
+      <SettingsRow
+        title={gt`Secret & .env Shield`}
+        description={gt`Blocks agents from reading or printing .env files, SSH keys, and credentials across file tools and shell commands. Safe key-name inspection stays available via env-keys.mjs.`}
+        control={
+          <Switch
+            aria-label={gt`Toggle Secret & .env Shield`}
+            checked={status.guards.secretShield}
+            disabled={!canEdit || busy}
+            onCheckedChange={(checked) => toggleGuard("secretShield", checked)}
+          />
+        }
+      />
+      <SettingsRow
+        title={gt`Primary Checkout Guard`}
+        description={gt`Blocks direct file edits on primary main or master checkouts and raw git worktree add commands so agents stay in Harpia-managed worktrees.`}
+        control={
+          <Switch
+            aria-label={gt`Toggle Primary Checkout Guard`}
+            checked={status.guards.mainCheckout}
+            disabled={!canEdit || busy}
+            onCheckedChange={(checked) => toggleGuard("mainCheckout", checked)}
+          />
+        }
+      />
+      <SettingsRow
+        title={gt`Test Tamper Guard`}
+        description={gt`Blocks adding .skip, .only, .todo, xit, @ts-nocheck, or eslint-disable to test files on edit and verifies dirty test diffs before a turn ends.`}
+        control={
+          <Switch
+            aria-label={gt`Toggle Test Tamper Guard`}
+            checked={status.guards.testTamper}
+            disabled={!canEdit || busy}
+            onCheckedChange={(checked) => toggleGuard("testTamper", checked)}
+          />
+        }
+      />
+      <SettingsRow
+        title={gt`Project Stop Verification Gate`}
+        description={gt`Runs stopGate.command from harpia.json or .trust-pyramid/config.json once before an agent stops when the repository changed. Inert when unconfigured.`}
+        control={
+          <Switch
+            aria-label={gt`Toggle Project Stop Verification Gate`}
+            checked={status.guards.stopGate}
+            disabled={!canEdit || busy}
+            onCheckedChange={(checked) => toggleGuard("stopGate", checked)}
+          />
+        }
+      />
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs text-muted-foreground sm:px-4">
+        <Badge size="sm" variant={status.antigravity.upToDate ? "secondary" : "outline"}>
+          {status.antigravity.installed
+            ? status.antigravity.upToDate
+              ? gt`Antigravity: active`
+              : gt`Antigravity: outdated`
+            : gt`Antigravity: not installed`}
+        </Badge>
+        <Badge size="sm" variant={status.claude.upToDate ? "secondary" : "outline"}>
+          {status.claude.installed
+            ? status.claude.upToDate
+              ? gt`Claude Code: active`
+              : gt`Claude Code: outdated`
+            : gt`Claude Code: not installed`}
+        </Badge>
+      </div>
+    </SettingsSection>
   );
 }

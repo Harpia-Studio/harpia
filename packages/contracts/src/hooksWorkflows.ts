@@ -12,6 +12,40 @@ export type HookSystemSource = typeof HookSystemSource.Type;
 export const HookEntryFormat = Schema.Literals(["matcher_wrapper", "direct_command"]);
 export type HookEntryFormat = typeof HookEntryFormat.Type;
 
+export const BuiltinGuardId = Schema.Literals([
+  "secretShield",
+  "mainCheckout",
+  "testTamper",
+  "stopGate",
+]);
+export type BuiltinGuardId = typeof BuiltinGuardId.Type;
+
+export const BuiltinGuardConfig = Schema.Struct({
+  secretShield: Schema.Boolean,
+  mainCheckout: Schema.Boolean,
+  testTamper: Schema.Boolean,
+  stopGate: Schema.Boolean,
+});
+export type BuiltinGuardConfig = typeof BuiltinGuardConfig.Type;
+
+export const BuiltinGuardHarnessState = Schema.Struct({
+  installed: Schema.Boolean,
+  upToDate: Schema.Boolean,
+});
+export type BuiltinGuardHarnessState = typeof BuiltinGuardHarnessState.Type;
+
+export const BuiltinGuardrailsStatus = Schema.Struct({
+  runnerPath: Schema.String,
+  envKeysPath: Schema.String,
+  configPath: Schema.String,
+  runnerInstalled: Schema.Boolean,
+  runnerUpToDate: Schema.Boolean,
+  antigravity: BuiltinGuardHarnessState,
+  claude: BuiltinGuardHarnessState,
+  guards: BuiltinGuardConfig,
+});
+export type BuiltinGuardrailsStatus = typeof BuiltinGuardrailsStatus.Type;
+
 export const HookCommandEntry = Schema.Struct({
   id: Schema.String,
   harness: HookHarness,
@@ -78,8 +112,23 @@ export const HooksWorkflowsSnapshot = Schema.Struct({
   hooks: Schema.Array(HookCommandEntry),
   workflowsDir: Schema.String,
   workflows: Schema.Array(AgentWorkflowSummary),
+  builtinGuardrails: BuiltinGuardrailsStatus,
 });
 export type HooksWorkflowsSnapshot = typeof HooksWorkflowsSnapshot.Type;
+
+export const HooksWorkflowsSyncBuiltinGuardsInput = Schema.Struct({
+  action: Schema.Literals(["install", "update", "uninstall"]),
+  guards: Schema.optionalKey(
+    Schema.Struct({
+      secretShield: Schema.optionalKey(Schema.Boolean),
+      mainCheckout: Schema.optionalKey(Schema.Boolean),
+      testTamper: Schema.optionalKey(Schema.Boolean),
+      stopGate: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+  harnesses: Schema.optionalKey(Schema.Array(HookHarness)),
+});
+export type HooksWorkflowsSyncBuiltinGuardsInput = typeof HooksWorkflowsSyncBuiltinGuardsInput.Type;
 
 export const HooksWorkflowsGetSnapshotInput = Schema.Struct({});
 export type HooksWorkflowsGetSnapshotInput = typeof HooksWorkflowsGetSnapshotInput.Type;

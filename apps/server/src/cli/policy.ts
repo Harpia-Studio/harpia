@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthSettingsWriteScope,
@@ -25,6 +26,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as HooksWorkflowsService from "../hooks/HooksWorkflowsService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { listManageableSettings } from "../policy/managedSettings.ts";
 import { macosProfile, windowsAdml, windowsAdmx } from "../policy/policyTemplates.ts";
@@ -533,6 +535,102 @@ const cleanupSweepCommand = Command.make("cleanup-sweep", projectLocationFlags).
   ),
 );
 
+const formatBuiltinGuardrailsStatus = (
+  status: Effect.Success<
+    ReturnType<HooksWorkflowsService.HooksWorkflowsService["Service"]["getSnapshot"]>
+  >["builtinGuardrails"],
+): string => {
+  const fmtHarness = (
+    name: string,
+    state: { readonly installed: boolean; readonly upToDate: boolean },
+  ) =>
+    `${name}: ${state.installed ? (state.upToDate ? "active" : "update available") : "not installed"}`;
+  const fmtGuard = (name: string, enabled: boolean) => `  ${name}: ${enabled ? "on" : "off"}`;
+  return [
+    `Runner: ${status.runnerInstalled ? (status.runnerUpToDate ? "up to date" : "update available") : "not installed"} (${status.runnerPath})`,
+    `Env inspector: ${status.envKeysPath}`,
+    `Harnesses: ${fmtHarness("antigravity", status.antigravity)}, ${fmtHarness("claude", status.claude)}`,
+    "Guards:",
+    fmtGuard("secretShield", status.guards.secretShield),
+    fmtGuard("mainCheckout", status.guards.mainCheckout),
+    fmtGuard("testTamper", status.guards.testTamper),
+    fmtGuard("stopGate", status.guards.stopGate),
+  ].join("\n");
+};
+
+const runWithHooksWorkflows = <A, E>(
+  effect: Effect.Effect<A, E, HooksWorkflowsService.HooksWorkflowsService>,
+) =>
+  effect.pipe(
+    Effect.provide(
+      HooksWorkflowsService.layer.pipe(
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeServices.layer),
+      ),
+    ),
+  );
+
+const guardrailsStatusCommand = Command.make("status").pipe(
+  Command.withDescription(
+    "Show Harpia built-in AI guardrail hooks status across Claude Code and Antigravity.",
+  ),
+  Command.withHandler(
+    Effect.fn("cli.policy.guardrailsStatus")(function* () {
+      const snap = yield* runWithHooksWorkflows(
+        Effect.flatMap(HooksWorkflowsService.HooksWorkflowsService, (service) =>
+          service.getSnapshot(),
+        ),
+      );
+      yield* Console.log(formatBuiltinGuardrailsStatus(snap.builtinGuardrails));
+    }),
+  ),
+);
+
+const guardrailsInstallCommand = Command.make("install").pipe(
+  Command.withDescription(
+    "Install or update Harpia's built-in AI guardrail hooks (Secret Shield, Primary Checkout, Test Tamper, Stop Gate) for Claude Code and Antigravity.",
+  ),
+  Command.withHandler(
+    Effect.fn("cli.policy.guardrailsInstall")(function* () {
+      const snap = yield* runWithHooksWorkflows(
+        Effect.flatMap(HooksWorkflowsService.HooksWorkflowsService, (service) =>
+          service.syncBuiltinGuards({ action: "install" }),
+        ),
+      );
+      yield* Console.log(
+        `Installed Harpia built-in guardrails:\n${formatBuiltinGuardrailsStatus(snap.builtinGuardrails)}`,
+      );
+    }),
+  ),
+);
+
+const guardrailsUninstallCommand = Command.make("uninstall").pipe(
+  Command.withDescription(
+    "Uninstall Harpia's built-in AI guardrail hooks from Claude Code and Antigravity while preserving custom hooks.",
+  ),
+  Command.withHandler(
+    Effect.fn("cli.policy.guardrailsUninstall")(function* () {
+      const snap = yield* runWithHooksWorkflows(
+        Effect.flatMap(HooksWorkflowsService.HooksWorkflowsService, (service) =>
+          service.syncBuiltinGuards({ action: "uninstall" }),
+        ),
+      );
+      yield* Console.log(
+        `Uninstalled Harpia built-in guardrails:\n${formatBuiltinGuardrailsStatus(snap.builtinGuardrails)}`,
+      );
+    }),
+  ),
+);
+
+const guardrailsCommand = Command.make("guardrails").pipe(
+  Command.withDescription("Manage Harpia built-in AI guardrail hooks across harnesses."),
+  Command.withSubcommands([
+    guardrailsStatusCommand,
+    guardrailsInstallCommand,
+    guardrailsUninstallCommand,
+  ]),
+);
+
 export const policyCommand = Command.make("policy").pipe(
   Command.withDescription("Inspect managed policies and project guardrails."),
   Command.withSubcommands([
@@ -548,6 +646,7 @@ export const policyCommand = Command.make("policy").pipe(
     hookStatusCommand,
     hookInstallCommand,
     hookUninstallCommand,
+    guardrailsCommand,
     cleanupSweepCommand,
   ]),
 );

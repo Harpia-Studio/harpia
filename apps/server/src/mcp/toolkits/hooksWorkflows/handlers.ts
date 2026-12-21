@@ -41,6 +41,7 @@ export const layer = McpToolAccess.toLayer(HooksWorkflowsToolkit, {
         claude: snap.claude,
         antigravityGroups: filteredGroups,
         hooks: filteredHooks,
+        builtinGuardrails: snap.builtinGuardrails,
       };
     }),
   ),

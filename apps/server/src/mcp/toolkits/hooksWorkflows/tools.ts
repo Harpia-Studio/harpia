@@ -2,6 +2,7 @@ import {
   AgentWorkflowDocument,
   AgentWorkflowSummary,
   AntigravityHookGroupSummary,
+  BuiltinGuardrailsStatus,
   HarnessHooksSummary,
   HookCommandEntry,
   HookEntryFormat,
@@ -35,6 +36,7 @@ const HooksReadResult = Schema.Struct({
   claude: HarnessHooksSummary,
   antigravityGroups: Schema.Array(AntigravityHookGroupSummary),
   hooks: Schema.Array(HookCommandEntry),
+  builtinGuardrails: BuiltinGuardrailsStatus,
 });
 
 const HooksReadTool = Tool.make("harpia_hooks_read", {

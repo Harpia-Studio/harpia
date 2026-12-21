@@ -160,6 +160,35 @@ export const HarpiaProjectFile = Schema.Struct({
       })
       .check(Schema.isMaxLength(HARPIA_PROJECT_FILE_MAX_SCRIPTS)),
   ),
+  stopGate: Schema.optionalKey(
+    Schema.Struct({
+      command: trimmedNonEmpty(
+        {
+          description:
+            "Verification command run by Harpia's built-in Stop Gate hook before an agent finishes a turn.",
+        },
+        HARPIA_PROJECT_FILE_COMMAND_MAX_LENGTH,
+      ),
+      onlyWhenChanged: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description:
+            "When true (the default), skip the command when git status is clean and HEAD matches the last passing run.",
+        }),
+      ),
+      timeoutSeconds: Schema.optionalKey(
+        Schema.Number.check(
+          Schema.isInt(),
+          Schema.isGreaterThanOrEqualTo(1),
+          Schema.isLessThanOrEqualTo(290),
+        ).annotate({
+          description: "Maximum seconds to wait for the verification command (1-290, default 240).",
+        }),
+      ),
+    }).annotate({
+      description:
+        "Optional project verification command executed by Harpia's built-in Stop Gate hook.",
+    }),
+  ),
 }).annotate({
   title: "Harpia project file",
   description:

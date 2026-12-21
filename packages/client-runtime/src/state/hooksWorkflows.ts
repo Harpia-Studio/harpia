@@ -51,5 +51,10 @@ export function createHooksWorkflowsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.hooksWorkflowsDeleteWorkflow,
       onSuccess: ({ environmentId }, registry) => refreshSnapshot(registry, environmentId),
     }),
+    syncBuiltinGuards: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:hooks-workflows:sync-builtin-guards",
+      tag: WS_METHODS.hooksWorkflowsSyncBuiltinGuards,
+      onSuccess: ({ environmentId }, registry) => refreshSnapshot(registry, environmentId),
+    }),
   };
 }
