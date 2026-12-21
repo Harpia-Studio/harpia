@@ -194,6 +194,12 @@ export const WorktreeMcpLandInput = Schema.Struct({
         "Target branch checked out in the primary repository root. Default: repository default branch.",
     }),
   ),
+  continuationPrompt: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(120_000)).annotate({
+      description:
+        "Optional follow-up instruction to run right after landing. When omitted, Harpia still resumes the thread with the landing result so the agent can reply to the user.",
+    }),
+  ),
 });
 export type WorktreeMcpLandInput = typeof WorktreeMcpLandInput.Type;
 

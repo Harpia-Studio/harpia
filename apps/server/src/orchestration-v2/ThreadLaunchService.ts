@@ -369,6 +369,15 @@ export class ThreadLaunchService extends Context.Service<
       readonly threadId: ThreadId;
       readonly commandId: CommandId;
       readonly createdBy?: OrchestrationV2Actor;
+      /**
+       * When set, atomically replaces this outgoing worktree path with a fresh linked worktree on
+       * `worktreeIsolation: "required"` projects so `worktreePath` never transiently becomes `null`.
+       */
+      readonly replaceWorktreePath?: string;
+      /**
+       * Optional repository subset to preserve when replacing a multi-root task folder.
+       */
+      readonly repositories?: ReadonlyArray<{ readonly path: string }>;
     }) => Effect.Effect<void, ThreadManagement.ThreadManagementWorktreeRestoreError>;
   }
 >()("harpia/orchestration-v2/ThreadLaunchService") {}
@@ -2384,14 +2393,16 @@ const make = Effect.gen(function* () {
             .pipe(Effect.orElseSucceed(() => Option.none()));
           if (Option.isNone(projectOption)) return;
           const project = projectOption.value;
-          const onPrimaryCheckout =
+          const needsWorktree =
             thread.worktreePath === null ||
+            (input.replaceWorktreePath !== undefined &&
+              thread.worktreePath === input.replaceWorktreePath) ||
             (yield* isSameCheckoutPath(
               thread.worktreePath,
               project.workspaceRoot,
               isolationServices,
             ));
-          if (!onPrimaryCheckout) return;
+          if (!needsWorktree) return;
           if (!(yield* requiresWorktreeIsolation(project))) return;
 
           const mapRestoreError = (cause: unknown) =>
@@ -2411,7 +2422,10 @@ const make = Effect.gen(function* () {
           const startFromOrigin = resolvedProjectSettings.newWorktreesStartFromOrigin;
 
           const taskPlan = yield* taskFolders
-            .plan({ projectId: project.id })
+            .plan({
+              projectId: project.id,
+              ...(input.repositories === undefined ? {} : { repositories: input.repositories }),
+            })
             .pipe(Effect.mapError(mapRestoreError));
           const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;
           const projectCommandsPolicy =
@@ -2668,15 +2682,17 @@ const make = Effect.gen(function* () {
                 if (Cause.hasInterruptsOnly(bindExit.cause)) {
                   return yield* Effect.failCause(bindExit.cause as Cause.Cause<never>);
                 }
-                const recheckOnPrimaryCheckout =
+                const recheckStillNeedsWorktree =
                   Option.isNone(recheck) ||
                   recheck.value.thread.worktreePath === null ||
+                  (input.replaceWorktreePath !== undefined &&
+                    recheck.value.thread.worktreePath === input.replaceWorktreePath) ||
                   (yield* isSameCheckoutPath(
                     recheck.value.thread.worktreePath,
                     project.workspaceRoot,
                     isolationServices,
                   ));
-                if (!recheckOnPrimaryCheckout) {
+                if (!recheckStillNeedsWorktree) {
                   return null;
                 }
                 return yield* mapRestoreError(Cause.squash(bindExit.cause));
