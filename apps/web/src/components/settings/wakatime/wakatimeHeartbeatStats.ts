@@ -79,13 +79,8 @@ function topCountKey(counts: ReadonlyMap<string, number>): string | null {
   return bestKey;
 }
 
-function pickBucketSizeMinutes(spanMinutes: number): number {
-  if (spanMinutes <= 15) return 1;
-  if (spanMinutes <= 60) return 5;
-  if (spanMinutes <= 180) return 15;
-  if (spanMinutes <= 720) return 30;
-  return 60;
-}
+const TIMELINE_WINDOW_MINUTES = 30;
+const TIMELINE_BUCKET_SIZE_MINUTES = 1;
 
 export function buildHeartbeatAnalytics(
   heartbeats: ReadonlyArray<WakaTimeRecentHeartbeat>,
@@ -220,17 +215,13 @@ export function buildHeartbeatAnalytics(
     Number.isFinite(minMs) && Number.isFinite(maxMs) && maxMs >= minMs
       ? Math.max(1, Math.round((maxMs - minMs) / 60_000))
       : 0;
-  const bucketSizeMinutes = pickBucketSizeMinutes(spanMinutes);
+  const bucketSizeMinutes = TIMELINE_BUCKET_SIZE_MINUTES;
   const bucketMs = bucketSizeMinutes * 60_000;
 
   const timeline: HeartbeatTimelineBucket[] = [];
   if (Number.isFinite(minMs) && Number.isFinite(maxMs) && parsedEntries.length > 0) {
     const alignedEnd = Math.floor(maxMs / bucketMs) * bucketMs + bucketMs;
-    const rawStart = Math.floor(minMs / bucketMs) * bucketMs;
-    const minBucketCount = 8;
-    const maxBucketCount = 24;
-    const spanBuckets = Math.max(1, Math.ceil((alignedEnd - rawStart) / bucketMs));
-    const bucketCount = Math.min(maxBucketCount, Math.max(minBucketCount, spanBuckets));
+    const bucketCount = TIMELINE_WINDOW_MINUTES;
     const alignedStart = alignedEnd - bucketCount * bucketMs;
 
     const buckets = Array.from({ length: bucketCount }, (_, idx) => ({
@@ -244,11 +235,8 @@ export function buildHeartbeatAnalytics(
     }));
 
     for (const entry of parsedEntries) {
-      if (entry.ms <= 0) continue;
-      const idx = Math.min(
-        bucketCount - 1,
-        Math.max(0, Math.floor((entry.ms - alignedStart) / bucketMs)),
-      );
+      if (entry.ms < alignedStart || entry.ms >= alignedEnd) continue;
+      const idx = Math.floor((entry.ms - alignedStart) / bucketMs);
       const bucket = buckets[idx];
       if (!bucket) continue;
       bucket.total += 1;

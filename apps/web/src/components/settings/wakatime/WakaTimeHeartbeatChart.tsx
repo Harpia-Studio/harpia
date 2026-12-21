@@ -301,7 +301,7 @@ export function WakaTimeHeartbeatChart({
             </div>
 
             <div
-              className="relative flex h-36 items-end gap-1 pt-2"
+              className="relative flex h-36 items-end gap-0.5 pt-2"
               onMouseLeave={() => setHoveredBucketIndex(null)}
             >
               {analytics.timeline.map((bucket, idx) => {
@@ -318,13 +318,13 @@ export function WakaTimeHeartbeatChart({
                     onFocus={() => setHoveredBucketIndex(idx)}
                     aria-label={gt`${{ start: formatClock(bucket.startMs) }} to ${{ end: formatClock(bucket.endMs) }}: ${{ count: bucket.total }} beats`}
                     className={cn(
-                      "group relative flex h-full flex-1 flex-col items-center justify-end rounded-t-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      "group relative flex h-full min-w-0 flex-1 flex-col items-center justify-end rounded-t-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       isActive ? "bg-accent/35" : "hover:bg-accent/20",
                     )}
                   >
                     {bucket.total > 0 ? (
                       <div
-                        className="flex w-full max-w-8 flex-col-reverse overflow-hidden rounded-t-xs transition-opacity"
+                        className="flex w-full flex-col-reverse overflow-hidden rounded-t-xs transition-opacity"
                         style={{ height: `${heightPct}%` }}
                       >
                         {bucket.byProject.map((segment) => (
@@ -341,7 +341,7 @@ export function WakaTimeHeartbeatChart({
                         ))}
                       </div>
                     ) : (
-                      <span className="h-[2px] w-full max-w-8 rounded-full bg-border/50" />
+                      <span className="h-[2px] w-full rounded-full bg-border/50" />
                     )}
                   </button>
                 );
