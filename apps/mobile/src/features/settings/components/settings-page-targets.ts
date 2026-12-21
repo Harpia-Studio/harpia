@@ -18,6 +18,7 @@ export const SETTINGS_PAGE_TARGETS = [
   "SettingsProviderAccounts",
   "SettingsPluginsSkills",
   "SettingsVaultSso",
+  "SettingsCodeGraph",
   "SettingsKeyboard",
   "SettingsVoice",
   "SettingsFollowUp",

@@ -43,6 +43,7 @@ import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import * as CodeGraphService from "../codegraph/CodeGraphService.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -1052,6 +1053,10 @@ const make = Effect.gen(function* () {
     deleteBranch: string | undefined,
     allowUntracked = false,
   ) {
+    const codeGraphOption = yield* Effect.serviceOption(CodeGraphService.CodeGraphService);
+    if (Option.isSome(codeGraphOption)) {
+      yield* codeGraphOption.value.drainAndCancelForPath(checkout.worktreePath);
+    }
     yield* git.removeWorktree({
       cwd: checkout.repositoryPath,
       path: checkout.worktreePath,
@@ -2146,6 +2151,10 @@ const make = Effect.gen(function* () {
         const taskFolder = yield* requireTaskFolder("remove-repository", found.root);
         const { target, branch, liveBranch, worktreeExists } = yield* validateRemoval(taskFolder);
         if (worktreeExists) {
+          const codeGraphOption = yield* Effect.serviceOption(CodeGraphService.CodeGraphService);
+          if (Option.isSome(codeGraphOption)) {
+            yield* codeGraphOption.value.drainAndCancelForPath(target.worktreePath);
+          }
           yield* git
             .removeWorktree({
               cwd: target.repositoryPath,

@@ -172,6 +172,7 @@ import * as CollabClientService from "./collab/CollabClientService.ts";
 import * as EmailService from "./email/EmailService.ts";
 import * as CollabHostService from "./collab/CollabHostService.ts";
 import * as AiMemoryService from "./memory/AiMemoryService.ts";
+import * as CodeGraphService from "./codegraph/CodeGraphService.ts";
 import * as WakaTimeActivityWorker from "./wakatime/WakaTimeActivityWorker.ts";
 import * as WakaTimeService from "./wakatime/WakaTimeService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
@@ -832,6 +833,17 @@ const layerTelemetryServices = Layer.mergeAll(
   TelemetryExportService.layer.pipe(Layer.provide(layerTelemetryScope)),
 ).pipe(Layer.provideMerge(layerTelemetryScope));
 
+const layerCodeGraphService = CodeGraphService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      Layer.mergeAll(ProjectStore.layer, TaskFolderStore.layer).pipe(
+        Layer.provide(SqlitePersistence.layerConfig),
+      ),
+      FetchHttpClient.layer,
+    ),
+  ),
+);
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
@@ -843,6 +855,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   StorageCleanup.layer.pipe(
     Layer.provide(ProjectionStoreV2.layer),
     Layer.provide(layerPullRequestService),
+    Layer.provide(layerCodeGraphService),
   ),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
@@ -1024,6 +1037,7 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(GlobalRulesService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
   Layer.provideMerge(HooksWorkflowsService.layer),
   Layer.provideMerge(AiMemoryService.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+  Layer.provideMerge(layerCodeGraphService),
   Layer.provideMerge(
     Layer.mergeAll(
       CollabClientService.CollabClientServiceLive.pipe(Layer.provide(ServerSecretStore.layer)),
@@ -1556,7 +1570,11 @@ const layerMakeServer = Layer.unwrap(
       ),
       Layer.provideMerge(AgentMcpServers.layer),
       Layer.provideMerge(McpServerIcons.layer),
-      Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
+      Layer.provideMerge(
+        McpSessionRegistry.layer.pipe(
+          Layer.provide(Layer.mergeAll(layerServerEnvironment, layerCodeGraphService)),
+        ),
+      ),
       Layer.provide(layerActivation),
       Layer.provideMerge(
         RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),

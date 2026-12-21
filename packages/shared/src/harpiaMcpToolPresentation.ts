@@ -812,6 +812,7 @@ const HARPIA_MCP_TOOLS: Readonly<Record<string, HarpiaMcpToolDefinition>> = {
   ),
   harpia_thread_group: tool(["Group", "Grouping", "Grouped", "threads"], "thread-organize"),
   harpia_feedback: tool(["Submit", "Submitting", "Submitted", "feedback"], "environment-update"),
+  codegraph_explore: tool(["Explore", "Exploring", "Explored", "code graph"], "thread-search"),
   tool_search: tool(["Search", "Searching", "Searched", "Harpia tools"], "capabilities"),
   tool_call: tool(["Run", "Running", "Ran", "a Harpia tool"], "capabilities"),
 };

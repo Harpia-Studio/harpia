@@ -1349,6 +1349,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           mcpSession?.capabilities?.has("device") === true,
           mcpSession?.capabilities?.has("preview") === true,
           hasHarpiaMcp,
+          mcpSession?.capabilities?.has("codegraph") === true,
         );
         if (hasHarpiaMcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>

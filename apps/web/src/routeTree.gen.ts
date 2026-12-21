@@ -54,6 +54,7 @@ import { Route as ChatSettingsDiagnosticsRouteImport } from './routes/_chat.sett
 import { Route as ChatSettingsDevicesRouteImport } from './routes/_chat.settings.devices'
 import { Route as ChatSettingsConnectionsRouteImport } from './routes/_chat.settings.connections'
 import { Route as ChatSettingsCollabRouteImport } from './routes/_chat.settings.collab'
+import { Route as ChatSettingsCodegraphRouteImport } from './routes/_chat.settings.codegraph'
 import { Route as ChatSettingsChatRouteImport } from './routes/_chat.settings.chat'
 import { Route as ChatSettingsBrowserRouteImport } from './routes/_chat.settings.browser'
 import { Route as ChatSettingsBetaRouteImport } from './routes/_chat.settings.beta'
@@ -296,6 +297,11 @@ const ChatSettingsCollabRoute = ChatSettingsCollabRouteImport.update({
   path: '/collab',
   getParentRoute: () => ChatSettingsRoute,
 } as any)
+const ChatSettingsCodegraphRoute = ChatSettingsCodegraphRouteImport.update({
+  id: '/codegraph',
+  path: '/codegraph',
+  getParentRoute: () => ChatSettingsRoute,
+} as any)
 const ChatSettingsChatRoute = ChatSettingsChatRouteImport.update({
   id: '/chat',
   path: '/chat',
@@ -382,6 +388,7 @@ export interface FileRoutesByFullPath {
   '/settings/beta': typeof ChatSettingsBetaRoute
   '/settings/browser': typeof ChatSettingsBrowserRoute
   '/settings/chat': typeof ChatSettingsChatRoute
+  '/settings/codegraph': typeof ChatSettingsCodegraphRoute
   '/settings/collab': typeof ChatSettingsCollabRoute
   '/settings/connections': typeof ChatSettingsConnectionsRoute
   '/settings/devices': typeof ChatSettingsDevicesRoute
@@ -439,6 +446,7 @@ export interface FileRoutesByTo {
   '/settings/beta': typeof ChatSettingsBetaRoute
   '/settings/browser': typeof ChatSettingsBrowserRoute
   '/settings/chat': typeof ChatSettingsChatRoute
+  '/settings/codegraph': typeof ChatSettingsCodegraphRoute
   '/settings/collab': typeof ChatSettingsCollabRoute
   '/settings/connections': typeof ChatSettingsConnectionsRoute
   '/settings/devices': typeof ChatSettingsDevicesRoute
@@ -498,6 +506,7 @@ export interface FileRoutesById {
   '/_chat/settings/beta': typeof ChatSettingsBetaRoute
   '/_chat/settings/browser': typeof ChatSettingsBrowserRoute
   '/_chat/settings/chat': typeof ChatSettingsChatRoute
+  '/_chat/settings/codegraph': typeof ChatSettingsCodegraphRoute
   '/_chat/settings/collab': typeof ChatSettingsCollabRoute
   '/_chat/settings/connections': typeof ChatSettingsConnectionsRoute
   '/_chat/settings/devices': typeof ChatSettingsDevicesRoute
@@ -557,6 +566,7 @@ export interface FileRouteTypes {
     | '/settings/beta'
     | '/settings/browser'
     | '/settings/chat'
+    | '/settings/codegraph'
     | '/settings/collab'
     | '/settings/connections'
     | '/settings/devices'
@@ -614,6 +624,7 @@ export interface FileRouteTypes {
     | '/settings/beta'
     | '/settings/browser'
     | '/settings/chat'
+    | '/settings/codegraph'
     | '/settings/collab'
     | '/settings/connections'
     | '/settings/devices'
@@ -672,6 +683,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/beta'
     | '/_chat/settings/browser'
     | '/_chat/settings/chat'
+    | '/_chat/settings/codegraph'
     | '/_chat/settings/collab'
     | '/_chat/settings/connections'
     | '/_chat/settings/devices'
@@ -1033,6 +1045,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSettingsCollabRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
+    '/_chat/settings/codegraph': {
+      id: '/_chat/settings/codegraph'
+      path: '/codegraph'
+      fullPath: '/settings/codegraph'
+      preLoaderRoute: typeof ChatSettingsCodegraphRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
     '/_chat/settings/chat': {
       id: '/_chat/settings/chat'
       path: '/chat'
@@ -1122,6 +1141,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsBetaRoute: typeof ChatSettingsBetaRoute
   ChatSettingsBrowserRoute: typeof ChatSettingsBrowserRoute
   ChatSettingsChatRoute: typeof ChatSettingsChatRoute
+  ChatSettingsCodegraphRoute: typeof ChatSettingsCodegraphRoute
   ChatSettingsCollabRoute: typeof ChatSettingsCollabRoute
   ChatSettingsConnectionsRoute: typeof ChatSettingsConnectionsRoute
   ChatSettingsDevicesRoute: typeof ChatSettingsDevicesRoute
@@ -1161,6 +1181,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsBetaRoute: ChatSettingsBetaRoute,
   ChatSettingsBrowserRoute: ChatSettingsBrowserRoute,
   ChatSettingsChatRoute: ChatSettingsChatRoute,
+  ChatSettingsCodegraphRoute: ChatSettingsCodegraphRoute,
   ChatSettingsCollabRoute: ChatSettingsCollabRoute,
   ChatSettingsConnectionsRoute: ChatSettingsConnectionsRoute,
   ChatSettingsDevicesRoute: ChatSettingsDevicesRoute,

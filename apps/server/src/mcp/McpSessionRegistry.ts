@@ -5,10 +5,12 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
+import * as CodeGraphService from "../codegraph/CodeGraphService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
@@ -96,6 +98,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const environmentId = yield* environment.getEnvironmentId;
   const httpServer = yield* HttpServer.HttpServer;
+  const codeGraphOption = yield* Effect.serviceOption(CodeGraphService.CodeGraphService);
   const state = yield* SynchronizedRef.make<RegistryState>({ records: new Map() });
   const { now } = options;
   const currentAliveMark: Effect.Effect<AliveMark> = now
@@ -130,6 +133,9 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         .pipe(Effect.map(tokenFromBytes), Effect.orDie);
       const agentCliTokenHash = yield* hashToken(agentCliRawToken);
       const browserToolsAvailable = request.browserToolsAvailable ?? true;
+      const codeGraphEnabled = Option.isSome(codeGraphOption)
+        ? yield* codeGraphOption.value.isEnabled().pipe(Effect.orElseSucceed(() => false))
+        : false;
       const threadCaller: McpInvocationContext.McpThreadCaller = {
         threadId: ThreadId.make(request.threadId),
         providerSessionId,
@@ -148,6 +154,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           "pull-requests",
           "issues",
           ...(request.capabilities ?? (browserToolsAvailable ? (["preview"] as const) : [])),
+          ...(codeGraphEnabled ? (["codegraph"] as const) : []),
         ]),
         issuedAt: issuedAlive.wallMs,
       };

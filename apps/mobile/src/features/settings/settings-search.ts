@@ -204,6 +204,16 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`web credentials`,
     msg({ context: "settings search keyword" })`device flow`,
   ],
+  SettingsCodeGraph: [
+    "codegraph",
+    msg({ context: "settings search keyword" })`code graph`,
+    msg({ context: "settings search keyword" })`index`,
+    msg({ context: "settings search keyword" })`symbols`,
+    msg({ context: "settings search keyword" })`call graph`,
+    msg({ context: "settings search keyword" })`ast`,
+    msg({ context: "settings search keyword" })`worktree`,
+    msg({ context: "settings search keyword" })`mcp`,
+  ],
   SettingsEnvironmentSourceControl: [
     "git",
     msg({ context: "settings search keyword" })`pull requests`,

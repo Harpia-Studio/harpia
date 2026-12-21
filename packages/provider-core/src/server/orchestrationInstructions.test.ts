@@ -3,6 +3,8 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   HARPIA_ACP_MCP_FALLBACK_INSTRUCTIONS,
   HARPIA_BROWSER_TOOL_INSTRUCTIONS,
+  HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS,
+  HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   HARPIA_DEVICE_TOOL_INSTRUCTIONS,
   HARPIA_ORCHESTRATION_INSTRUCTIONS,
   harpiaAcpPromptWithInstructions,
@@ -61,6 +63,71 @@ describe("Harpia device instructions", () => {
       );
     },
   );
+
+  it("includes CodeGraph instructions only when hasCodeGraph is true", () => {
+    const prompt = (input: {
+      readonly hasCodeGraph: boolean;
+      readonly orchestrationDelivered: boolean;
+      readonly codeGraphInstructionsDelivered?: boolean;
+    }) =>
+      harpiaOrchestrationPrompt({
+        prompt: "Trace callers of BillingService.",
+        hasHarpiaMcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+        hasCodeGraph: input.hasCodeGraph,
+        orchestrationDelivered: input.orchestrationDelivered,
+        deviceInstructionsDelivered: false,
+        browserInstructionsDelivered: false,
+        ...(input.codeGraphInstructionsDelivered === undefined
+          ? {}
+          : { codeGraphInstructionsDelivered: input.codeGraphInstructionsDelivered }),
+      });
+
+    assert.include(
+      harpiaOrchestrationSystemPrompt(true, false, false, false, true),
+      HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS,
+    );
+    assert.notInclude(
+      harpiaOrchestrationSystemPrompt(true, false, false, false, false),
+      "## Harpia CodeGraph",
+    );
+    assert.equal(
+      harpiaOrchestrationSystemPrompt(true, false, false),
+      harpiaOrchestrationSystemPrompt(true, false, false, false, false),
+    );
+    assert.isUndefined(harpiaOrchestrationSystemPrompt(false, false, false, false, true));
+
+    assert.include(
+      prompt({ hasCodeGraph: true, orchestrationDelivered: false }),
+      HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS,
+    );
+    assert.notInclude(
+      prompt({ hasCodeGraph: false, orchestrationDelivered: false }),
+      "## Harpia CodeGraph",
+    );
+
+    const late = prompt({
+      hasCodeGraph: true,
+      orchestrationDelivered: true,
+      codeGraphInstructionsDelivered: false,
+    });
+    assert.include(late, HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS);
+    assert.notInclude(late, HARPIA_ORCHESTRATION_INSTRUCTIONS.trim());
+    assert.equal(
+      prompt({
+        hasCodeGraph: true,
+        orchestrationDelivered: true,
+        codeGraphInstructionsDelivered: true,
+      }),
+      "Trace callers of BillingService.",
+    );
+
+    assert.include(
+      HARPIA_CODEGRAPH_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+      "select:mcp__harpia__codegraph_explore",
+    );
+  });
 
   it("send a provider's own guidance to a conversation that already had the rest", () => {
     const providerRun = (providerInstructionsDelivered: boolean) =>
@@ -128,6 +195,23 @@ describe("Harpia device instructions", () => {
     });
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
+    assert.notInclude(withProxy, "## Harpia CodeGraph");
+
+    const withCodeGraph = harpiaAcpPromptWithInstructions({
+      prompt: "Trace callers of BillingService.",
+      state: { ...state, toolExposure: "deferred-proxy", hasCodeGraph: true },
+      previousState: { ...state, toolExposure: "deferred-proxy", hasCodeGraph: false },
+    });
+    assert.include(withCodeGraph, "## Harpia CodeGraph");
+    assert.include(withCodeGraph, "codegraph_explore");
+    assert.equal(
+      harpiaAcpPromptWithInstructions({
+        prompt: "Next turn.",
+        state: { ...state, toolExposure: "deferred-proxy", hasCodeGraph: true },
+        previousState: { ...state, toolExposure: "deferred-proxy", hasCodeGraph: true },
+      }),
+      "Next turn.",
+    );
     assert.notInclude(harpiaAcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 });

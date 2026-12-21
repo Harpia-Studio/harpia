@@ -113,6 +113,7 @@ import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsD
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
 import { SettingsPluginsSkillsRouteScreen } from "./features/settings/SettingsPluginsSkillsRouteScreen";
 import { VaultSsoSettingsScreen } from "./features/settings/VaultSsoSettingsScreen";
+import { CodeGraphSettingsScreen } from "./features/settings/CodeGraphSettingsScreen";
 import { VaultSsoGlobalBanner } from "./components/VaultSsoGlobalBanner";
 import type { EnvironmentId, ThreadId } from "@harpia/contracts";
 import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
@@ -198,6 +199,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsProviderAccounts: msg("Providers"),
   SettingsPluginsSkills: msg("Plugins & skills"),
   SettingsVaultSso: msg("Vault CLI & Passkeys"),
+  SettingsCodeGraph: msg("CodeGraph"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
   SettingsThreads: msg("Threads"),
@@ -323,6 +325,11 @@ const SETTINGS_SCREENS = {
   SettingsVaultSso: createNativeStackScreen({
     screen: VaultSsoSettingsScreen,
     linking: "settings/vault-sso",
+    options: settingsPage(),
+  }),
+  SettingsCodeGraph: createNativeStackScreen({
+    screen: CodeGraphSettingsScreen,
+    linking: "settings/codegraph",
     options: settingsPage(),
   }),
   SettingsEnvironmentMaintenance: createNativeStackScreen({

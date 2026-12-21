@@ -46,6 +46,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { parse as parseYaml } from "yaml";
 
 import * as ServerConfig from "./config.ts";
+import * as CodeGraphService from "./codegraph/CodeGraphService.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -2519,6 +2520,10 @@ const make = Effect.gen(function* () {
             }
             const repository = yield* worktreeRepository(worktreePath);
             const adminDir = yield* worktreeAdminDir(worktreePath);
+            const codeGraphOption = yield* Effect.serviceOption(CodeGraphService.CodeGraphService);
+            if (Option.isSome(codeGraphOption)) {
+              yield* codeGraphOption.value.drainAndCancelForPath(worktreePath);
+            }
             yield* removeLinkedWorktree({
               operation: "StorageCleanup.cleanupGit",
               cwd: repository,

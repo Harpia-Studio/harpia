@@ -119,6 +119,7 @@ describe("searchSettings", () => {
       "/settings/project-policy",
       "/settings/global-rules",
       "/settings/ai-memory",
+      "/settings/codegraph",
       "/settings/wakatime",
       "/settings/collab",
     ]);
@@ -240,6 +241,13 @@ describe("searchSettings", () => {
     expect(searchSettings("delete merged worktrees")[0]).toMatchObject({
       id: "storage-worktrees",
       to: "/settings/worktrees",
+    });
+  });
+
+  it("routes CodeGraph queries to /settings/codegraph", () => {
+    expect(searchSettings("codegraph")[0]).toMatchObject({
+      id: "codegraph",
+      to: "/settings/codegraph",
     });
   });
 });

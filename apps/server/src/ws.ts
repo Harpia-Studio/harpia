@@ -34,6 +34,7 @@ import * as CollabClientService from "./collab/CollabClientService.ts";
 import * as EmailService from "./email/EmailService.ts";
 import * as CollabHostService from "./collab/CollabHostService.ts";
 import * as AiMemoryService from "./memory/AiMemoryService.ts";
+import * as CodeGraphService from "./codegraph/CodeGraphService.ts";
 import { buildContextualDbDiagram } from "./studio/ContextualDbService.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as TelemetryCostEngine from "./telemetry/TelemetryCostEngine.ts";
@@ -125,6 +126,7 @@ import {
   ProjectPolicyError,
   GlobalRulesError,
   AiMemoryError,
+  CodeGraphError,
   TelemetryRpcError,
   type TelemetryScopeSummary,
   type TelemetryOutcomeRecord,
@@ -2482,6 +2484,20 @@ export const layerWsRpc = (
               new AiMemoryError({
                 code: "storage_error",
                 detail: "AI Memory service is not available on this server.",
+              }),
+          ),
+        );
+      const codeGraphOption = yield* Effect.serviceOption(CodeGraphService.CodeGraphService);
+      const requireCodeGraph = () =>
+        Effect.fromOption(codeGraphOption).pipe(
+          Effect.tapError((cause) =>
+            Effect.logDebug("CodeGraphService is not provided", { cause }),
+          ),
+          Effect.mapError(
+            () =>
+              new CodeGraphError({
+                code: "disabled",
+                detail: "CodeGraph service is not available on this server.",
               }),
           ),
         );
@@ -5630,6 +5646,31 @@ export const layerWsRpc = (
           Effect.flatMap(requireAiMemory(), (service) => service.recent(input)),
         [WS_METHODS.aiMemoryReadPage]: (input) =>
           Effect.flatMap(requireAiMemory(), (service) => service.readPage(input)),
+        [WS_METHODS.codeGraphGetSnapshot]: () =>
+          Effect.flatMap(requireCodeGraph(), (service) => service.getSnapshot()),
+        [WS_METHODS.codeGraphUpdateConfig]: (input) =>
+          Effect.flatMap(requireCodeGraph(), (service) => service.updateConfig(input)),
+        [WS_METHODS.codeGraphCheckStatus]: (input) =>
+          Effect.flatMap(requireCodeGraph(), (service) => service.checkStatus(input)),
+        [WS_METHODS.codeGraphInstallBinary]: (input) =>
+          Effect.flatMap(requireCodeGraph(), (service) => service.installBinary(input)),
+        [WS_METHODS.codeGraphIndex]: (input) =>
+          Effect.flatMap(requireCodeGraph(), (service) => service.index(input)),
+        [WS_METHODS.codeGraphSync]: (input) =>
+          Effect.flatMap(requireCodeGraph(), (service) => service.sync(input)),
+        [WS_METHODS.codeGraphCancelQueue]: (input) =>
+          Effect.flatMap(requireCodeGraph(), (service) => service.cancelQueue(input)),
+        [WS_METHODS.codeGraphRemoveIndex]: (input) =>
+          Effect.flatMap(requireCodeGraph(), (service) => service.removeIndex(input)),
+        [WS_METHODS.codeGraphSubscribeStatus]: () =>
+          Option.isSome(codeGraphOption)
+            ? codeGraphOption.value.subscribeStatus()
+            : Stream.fail(
+                new CodeGraphError({
+                  code: "disabled",
+                  detail: "CodeGraph service is not available on this server.",
+                }),
+              ),
         [WS_METHODS.collabStatus]: () =>
           Effect.flatMap(requireCollab(), (s) => mapCollabErr(s.status())),
         [WS_METHODS.collabConnect]: (input) =>
@@ -5809,6 +5850,7 @@ export const layer = Layer.unwrap(
       HooksWorkflowsService.HooksWorkflowsService,
     );
     const aiMemoryOption = yield* Effect.serviceOption(AiMemoryService.AiMemoryService);
+    const codeGraphOption = yield* Effect.serviceOption(CodeGraphService.CodeGraphService);
     const wakatimeOption = yield* Effect.serviceOption(WakaTimeService.WakaTimeService);
     const collabOption = yield* Effect.serviceOption(CollabClientService.CollabClientService);
     const emailOption = yield* Effect.serviceOption(EmailService.EmailService);
@@ -5958,6 +6000,9 @@ export const layer = Layer.unwrap(
                     : Layer.empty,
                   Option.isSome(aiMemoryOption)
                     ? Layer.succeed(AiMemoryService.AiMemoryService, aiMemoryOption.value)
+                    : Layer.empty,
+                  Option.isSome(codeGraphOption)
+                    ? Layer.succeed(CodeGraphService.CodeGraphService, codeGraphOption.value)
                     : Layer.empty,
                   Option.isSome(hooksWorkflowsOption)
                     ? Layer.succeed(

@@ -14,7 +14,7 @@ import {
   useProjectGroupUpdate,
   type ProjectGroupUpdate,
 } from "../../hooks/useProjectGroupUpdate";
-import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { InfoIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
@@ -701,6 +701,30 @@ function ProjectDetail({
         <ProjectActionsSettings />
         <ProjectRepositoriesSettings members={group.memberProjects} />
         <ProjectWorktreeLayoutSettings members={group.memberProjects} />
+        <SettingsSection title={gt`CodeGraph`}>
+          <SettingsRow
+            title={gt`Symbol indexing`}
+            description={gt`Configure CodeGraph binary, worktree index resolution, and per-repository symbol databases.`}
+            control={
+              <Button
+                size="sm"
+                variant="outline"
+                render={
+                  <Link
+                    to="/settings/codegraph"
+                    search={
+                      group.memberProjects.length === 1 && group.memberProjects[0]
+                        ? { machine: group.memberProjects[0].environmentId }
+                        : {}
+                    }
+                  />
+                }
+              >
+                <T>Open CodeGraph</T>
+              </Button>
+            }
+          />
+        </SettingsSection>
         {checkoutChoices}
         <SettingsSection title={gt`Danger`}>
           <SettingsRow

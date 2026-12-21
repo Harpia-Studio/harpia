@@ -157,6 +157,7 @@ function SettingsContentLayout() {
     pathname === "/settings/project-policy" ||
     pathname === "/settings/global-rules" ||
     pathname === "/settings/ai-memory" ||
+    pathname === "/settings/codegraph" ||
     pathname === "/settings/wakatime" ||
     pathname === "/settings/collab"
       ? environment?.environmentId
@@ -208,6 +209,7 @@ function SettingsRouteLayout() {
         pathname === "/settings/project-policy" ||
         pathname === "/settings/global-rules" ||
         pathname === "/settings/ai-memory" ||
+        pathname === "/settings/codegraph" ||
         pathname === "/settings/wakatime" ||
         pathname === "/settings/collab"
       }

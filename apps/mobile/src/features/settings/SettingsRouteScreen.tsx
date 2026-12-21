@@ -269,6 +269,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
         serverPage("SettingsPluginsSkills", "cube", gt`Plugins & skills`),
         serverPage("SettingsVaultSso", { ios: "lock", android: "lock" }, gt`Vault CLI & Passkeys`),
+        serverPage("SettingsCodeGraph", "point.3.connected.trianglepath.dotted", gt`CodeGraph`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
       ],
