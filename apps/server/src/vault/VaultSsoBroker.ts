@@ -212,7 +212,9 @@ function buildNoticeMessage(challenge: VaultSsoChallenge): string {
         ? `CLI SSO sign-in failed for ${challenge.profileName}: ${challenge.errorMessage}`
         : `CLI SSO sign-in failed for ${challenge.profileName}.`;
     case "captcha_fallback":
-      return `CAPTCHA or manual verification required for ${challenge.profileName}. Open the verification link in your browser to continue.`;
+      return challenge.errorMessage !== undefined
+        ? `Manual verification required for ${challenge.profileName}: ${challenge.errorMessage}`
+        : `CAPTCHA or manual verification required for ${challenge.profileName}. Open the verification link in your browser to continue.`;
     case "authenticating":
       return `Completing CLI SSO sign-in for ${challenge.profileName}...`;
     default: {
@@ -920,14 +922,14 @@ const make = Effect.gen(function* () {
           if (entry.settled || isTerminalStatus(entry.challenge.status)) {
             return Effect.fail(opErr);
           }
-          entry.challenge = {
-            ...entry.challenge,
-            status: "failed",
-            errorMessage: opErr.detail,
-          };
-          killChildProcess(entry);
-          settleEntry(entry, { ok: false, error: opErr });
           if (opErr.code === "origin_not_allowed") {
+            entry.challenge = {
+              ...entry.challenge,
+              status: "failed",
+              errorMessage: opErr.detail,
+            };
+            killChildProcess(entry);
+            settleEntry(entry, { ok: false, error: opErr });
             return recordAudit({
               actor: "user",
               ...(threadId !== undefined ? { threadId } : {}),
@@ -938,7 +940,12 @@ const make = Effect.gen(function* () {
               detail: opErr.detail,
             }).pipe(Effect.andThen(Effect.fail(opErr)));
           }
-          return Effect.fail(opErr);
+          // Non-security auto-login failures fall back to manual browser completion while keeping
+          // the CLI process (and any localhost OAuth callback server) alive.
+          return Effect.succeed<VaultSsoAutoLoginOutcome>({
+            status: "failed",
+            detail: opErr.detail,
+          });
         }),
       );
 
@@ -970,14 +977,11 @@ const make = Effect.gen(function* () {
     if (outcome.status === "failed") {
       entry.challenge = {
         ...entry.challenge,
-        status: "failed",
+        status: "captcha_fallback",
+        captchaDetected: false,
         errorMessage: outcome.detail,
       };
-      killChildProcess(entry);
-      settleEntry(entry, {
-        ok: false,
-        error: vaultError("execution_failed", outcome.detail),
-      });
+      publishSnapshot();
       yield* emitThreadNotice(entry.challenge);
       return entry.challenge;
     }

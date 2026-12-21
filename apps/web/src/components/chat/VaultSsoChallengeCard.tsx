@@ -138,7 +138,7 @@ export function VaultSsoChallengeCard({
     (isElectron || isLocalWebHost()),
   );
 
-  const showCaptchaBanner = challenge.captchaDetected || challenge.status === "captcha_fallback";
+  const showCaptchaBanner = challenge.captchaDetected;
 
   const statusLabel = (() => {
     switch (challenge.status) {
