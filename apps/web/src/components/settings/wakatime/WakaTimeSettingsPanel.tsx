@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, WakaTimeHeartbeatSource } from "@harpia/contracts";
+import type { EnvironmentId } from "@harpia/contracts";
 import { T, useGT } from "gt-react";
 import {
   ActivityIcon,
+  AlertCircleIcon,
   ArrowDownIcon,
   ArrowUpIcon,
   ChevronDownIcon,
@@ -28,10 +29,12 @@ import { wakatimeEnvironment } from "../../../state/wakatime";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
+import { Skeleton } from "../../ui/skeleton";
 import { Switch } from "../../ui/switch";
 import { toastManager } from "../../ui/toast";
 import { SettingsRow, SettingsSection } from "../settingsLayout";
 import { useSearchableSetting } from "../settingsSearch";
+import { WakaTimeHeartbeatChart } from "./WakaTimeHeartbeatChart";
 
 const WAKATIME_API_KEY_URL = "https://wakatime.com/settings/api-key";
 const WAKATIME_OAUTH_URL = "https://wakatime.com/oauth";
@@ -40,12 +43,6 @@ function fileBasename(filePath: string): string {
   const normalized = filePath.replaceAll("\\", "/").replace(/\/+$/, "");
   const idx = normalized.lastIndexOf("/");
   return idx === -1 ? normalized : normalized.slice(idx + 1);
-}
-
-function formatShortTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
 export function WakaTimeSettingsPanel({
@@ -72,12 +69,21 @@ export function WakaTimeSettingsPanel({
   const refreshToday = useAtomCommand(wakatimeEnvironment.refreshToday, { reportFailure: false });
 
   const [apiKeyDraft, setApiKeyDraft] = useState("");
+  const [apiKeyError, setApiKeyError] = useState<string | null>(null);
+  const [editingApiKey, setEditingApiKey] = useState(false);
+
   const [oauthTokenDraft, setOauthTokenDraft] = useState("");
+  const [oauthError, setOauthError] = useState<string | null>(null);
+  const [editingOAuth, setEditingOAuth] = useState(false);
+
   const [priorityRuleDraft, setPriorityRuleDraft] = useState("");
+  const [priorityError, setPriorityError] = useState<string | null>(null);
+
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [apiUrlDraft, setApiUrlDraft] = useState<string | null>(null);
   const [secretRefDraft, setSecretRefDraft] = useState<string | null>(null);
   const [intervalDraft, setIntervalDraft] = useState<string | null>(null);
+
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [sendingTestHb, setSendingTestHb] = useState(false);
@@ -88,18 +94,8 @@ export function WakaTimeSettingsPanel({
   const status = snapshot?.status;
   const localConfig = snapshot?.localConfig;
 
-  const sourceLabel = (source: WakaTimeHeartbeatSource): string => {
-    switch (source) {
-      case "file":
-        return gt`File`;
-      case "agent":
-        return gt`AI`;
-      case "active_chat":
-        return gt`Open chat`;
-      case "manual":
-        return gt`Manual`;
-    }
-  };
+  const showApiKeyEditor = !config?.hasCredential || editingApiKey;
+  const showOAuthEditor = editingOAuth;
 
   const runHoursCheck = () => {
     setTesting(true);
@@ -144,7 +140,7 @@ export function WakaTimeSettingsPanel({
         toastManager.add({
           type: err ? "error" : "success",
           title: err ? gt`Heartbeat queued (error)` : gt`Test heartbeat sent`,
-          description: err ?? gt`Sent heartbeat for repository "${projectName}".`,
+          description: err ?? gt`Sent heartbeat for repository "${{ projectName }}".`,
         });
       } else {
         toastManager.add({
@@ -164,6 +160,8 @@ export function WakaTimeSettingsPanel({
     }).then((result) => {
       setSaving(false);
       if (result._tag === "Success") {
+        setEditingApiKey(false);
+        setApiKeyError(null);
         toastManager.add({
           type: "success",
           title: gt`Imported API key from ~/.wakatime.cfg`,
@@ -181,7 +179,11 @@ export function WakaTimeSettingsPanel({
 
   const handleSaveApiKey = () => {
     const trimmed = apiKeyDraft.trim();
-    if (trimmed.length === 0) return;
+    if (trimmed.length === 0) {
+      setApiKeyError(gt`Enter a WakaTime API key before saving.`);
+      return;
+    }
+    setApiKeyError(null);
     setSaving(true);
     void updateConfig({
       environmentId,
@@ -195,6 +197,7 @@ export function WakaTimeSettingsPanel({
       setSaving(false);
       if (result._tag === "Success") {
         setApiKeyDraft("");
+        setEditingApiKey(false);
         toastManager.add({
           type: "success",
           title: gt`WakaTime API key saved`,
@@ -212,7 +215,11 @@ export function WakaTimeSettingsPanel({
 
   const handleSaveOAuthToken = () => {
     const trimmed = oauthTokenDraft.trim();
-    if (trimmed.length === 0) return;
+    if (trimmed.length === 0) {
+      setOauthError(gt`Enter a Personal OAuth token before saving.`);
+      return;
+    }
+    setOauthError(null);
     setSaving(true);
     void updateConfig({
       environmentId,
@@ -223,6 +230,7 @@ export function WakaTimeSettingsPanel({
       setSaving(false);
       if (result._tag === "Success") {
         setOauthTokenDraft("");
+        setEditingOAuth(false);
         toastManager.add({
           type: "success",
           title: gt`Personal OAuth token saved`,
@@ -276,10 +284,10 @@ export function WakaTimeSettingsPanel({
       if (result._tag === "Success") {
         toastManager.add({
           type: result.value.lastError ? "error" : "success",
-          title: gt`Sent ${result.value.sentCount} heartbeat(s)`,
+          title: gt`Sent ${{ count: result.value.sentCount }} heartbeat(s)`,
           description:
             result.value.lastError ??
-            gt`Remaining offline queue: ${result.value.remainingQueueCount}`,
+            gt`Remaining offline queue: ${{ count: result.value.remainingQueueCount }}`,
         });
       } else {
         toastManager.add({
@@ -322,11 +330,15 @@ export function WakaTimeSettingsPanel({
 
   const handleAddPriorityRule = (rawRule: string) => {
     const trimmed = rawRule.trim();
-    if (trimmed.length === 0) return;
-    if (priorityProjects.some((rule) => rule.toLowerCase() === trimmed.toLowerCase())) {
-      setPriorityRuleDraft("");
+    if (trimmed.length === 0) {
+      setPriorityError(gt`Enter a folder name or pattern to add.`);
       return;
     }
+    if (priorityProjects.some((rule) => rule.toLowerCase() === trimmed.toLowerCase())) {
+      setPriorityError(gt`That rule is already in your priority list.`);
+      return;
+    }
+    setPriorityError(null);
     setPriorityRuleDraft("");
     savePriorityProjects([...priorityProjects, trimmed]);
   };
@@ -345,18 +357,20 @@ export function WakaTimeSettingsPanel({
     savePriorityProjects(priorityProjects.filter((_, idx) => idx !== index));
   };
 
+  const canSendTestHeartbeat = Boolean(canEdit && config?.hasCredential && config.enabled);
+
   return (
     <>
       <SettingsSection
         {...searchableSetting("wakatime-tracking")}
         title={gt`WakaTime`}
-        description={gt`Send repository heartbeats with your API key and display today's hours with a Personal OAuth token.`}
+        description={gt`Track coding and AI agent hours per repository with automatic offline queueing.`}
         headerAction={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button
               size="xs"
               variant="outline"
-              disabled={!canEdit || sendingTestHb || !config?.hasCredential || !config.enabled}
+              disabled={!canSendTestHeartbeat || sendingTestHb}
               onClick={handleSendTestHeartbeat}
             >
               <ActivityIcon className="size-3.5" />
@@ -384,7 +398,8 @@ export function WakaTimeSettingsPanel({
             ) : null}
             <Button
               size="xs"
-              variant="outline"
+              variant="ghost"
+              aria-label={gt`Refresh WakaTime status`}
               disabled={
                 snapshotQuery.isPending || (!config?.hasOAuthToken && !config?.hasCredential)
               }
@@ -393,11 +408,20 @@ export function WakaTimeSettingsPanel({
               }}
             >
               <RefreshCwIcon className="size-3.5" />
-              <T>Refresh</T>
             </Button>
           </div>
         }
       >
+        {snapshotQuery.isPending && !snapshot ? (
+          <div className="space-y-3 px-3 py-4 sm:px-4">
+            <div className="flex items-center justify-between gap-4">
+              <Skeleton className="h-5 w-36" />
+              <Skeleton className="h-5 w-24" />
+            </div>
+            <Skeleton className="h-4 w-72" />
+          </div>
+        ) : null}
+
         {snapshotQuery.error ? (
           <SettingsRow
             title={gt`Unable to load WakaTime settings`}
@@ -406,31 +430,9 @@ export function WakaTimeSettingsPanel({
         ) : null}
 
         {status ? (
-          <SettingsRow
-            title={gt`Status`}
-            description={
-              status.lastError ??
-              (status.activeProjects.length > 0
-                ? status.suppressedProjects.length > 0
-                  ? gt`Tracking: ${status.activeProjects.join(", ")} · Paused by priority: ${status.suppressedProjects.join(", ")}`
-                  : gt`Tracking repositories: ${status.activeProjects.join(", ")}`
-                : config?.hasCredential && !config.hasOAuthToken
-                  ? gt`API key ready for sending heartbeats. Add a Personal OAuth token below to display today's hours.`
-                  : config?.hasCredential
-                    ? gt`Connected. Heartbeats send automatically for active non-settled chats and AI edits.`
-                    : gt`Add your WakaTime API key below to start sending heartbeats.`)
-            }
-            control={
-              <div className="flex flex-wrap items-center gap-1.5">
-                {status.activePriorityRule ? (
-                  <Badge variant="info">{gt`Priority: ${status.activePriorityRule}`}</Badge>
-                ) : null}
-                {status.todayText ? (
-                  <Badge variant="outline">
-                    <ClockIcon className="size-3" />
-                    {status.todayText}
-                  </Badge>
-                ) : null}
+          <div className="space-y-3 px-3 py-3.5 sm:px-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <Badge variant={status.connected ? "success" : "secondary"}>
                   {status.connected
                     ? gt`Connected`
@@ -438,34 +440,88 @@ export function WakaTimeSettingsPanel({
                       ? gt`Ready`
                       : gt`Not connected`}
                 </Badge>
-                {status.sentCountSession > 0 ? (
-                  <Badge variant="secondary">
-                    {status.sentCountSession} {gt`sent`}
+                {status.activePriorityRule ? (
+                  <Badge variant="info">
+                    {gt`Priority: ${{ rule: status.activePriorityRule }}`}
                   </Badge>
                 ) : null}
                 {status.pendingQueueCount > 0 ? (
                   <Badge variant="warning">
-                    {status.pendingQueueCount} {gt`queued`}
+                    {gt`${{ count: status.pendingQueueCount }} queued`}
                   </Badge>
                 ) : null}
               </div>
-            }
-          />
+
+              <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
+                {status.todayText ? (
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                    <ClockIcon className="size-3.5 text-muted-foreground" />
+                    {status.todayText}
+                  </span>
+                ) : null}
+                <span className="text-muted-foreground">
+                  {gt`${{ count: status.sentCountSession }} sent this session`}
+                </span>
+              </div>
+            </div>
+
+            {status.lastError ? (
+              <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground">
+                <AlertCircleIcon className="mt-0.5 size-3.5 shrink-0" />
+                <span className="min-w-0 break-words">{status.lastError}</span>
+              </div>
+            ) : status.activeProjects.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <span>
+                    <T>Tracking</T>
+                  </span>
+                  {status.activeProjects.map((project) => (
+                    <Badge key={project} variant="outline" size="sm">
+                      <span className="font-mono">{project}</span>
+                    </Badge>
+                  ))}
+                </span>
+                {status.suppressedProjects.length > 0 ? (
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span>
+                      <T>Paused by priority</T>
+                    </span>
+                    {status.suppressedProjects.map((project) => (
+                      <Badge key={project} variant="secondary" size="sm">
+                        <span className="font-mono">{project}</span>
+                      </Badge>
+                    ))}
+                  </span>
+                ) : null}
+              </div>
+            ) : (
+              <p className="text-pretty text-xs text-muted-foreground">
+                {config?.hasCredential && !config.hasOAuthToken
+                  ? gt`API key ready for heartbeats. Add a Personal OAuth token below to display today's hours.`
+                  : config?.hasCredential
+                    ? gt`Heartbeats send automatically for active non-settled chats and AI edits.`
+                    : gt`Add your WakaTime API key below to start sending heartbeats.`}
+              </p>
+            )}
+          </div>
         ) : null}
 
-        {localConfig?.found && localConfig.hasApiKey ? (
+        {localConfig?.found && localConfig.hasApiKey && !config?.hasCredential ? (
           <SettingsRow
             title={
               <span className="flex flex-wrap items-center gap-2">
                 <span>
-                  <T>Detected local WakaTime config</T>
+                  <T>Local WakaTime config detected</T>
                 </span>
                 {localConfig.maskedApiKey ? (
-                  <Badge variant="outline">{localConfig.maskedApiKey}</Badge>
+                  <Badge variant="outline" size="sm">
+                    <span className="font-mono">{localConfig.maskedApiKey}</span>
+                  </Badge>
                 ) : null}
               </span>
             }
-            description={gt`Import your API key directly from ~/.wakatime.cfg in one click.`}
+            description={gt`Import your API key from ~/.wakatime.cfg in one click.`}
             control={
               <Button size="xs" disabled={!canEdit || saving} onClick={handleImportLocalConfig}>
                 <DownloadIcon className="size-3.5" />
@@ -479,44 +535,38 @@ export function WakaTimeSettingsPanel({
           title={
             <span className="flex flex-wrap items-center gap-2">
               <span>
-                <T>Step 1: API key (send heartbeats)</T>
+                <T>API key</T>
               </span>
-              {config?.hasCredential ? <Badge variant="success">{gt`Saved`}</Badge> : null}
+              {config?.hasCredential ? (
+                <Badge variant="success" size="sm">
+                  <T>Saved</T>
+                </Badge>
+              ) : (
+                <Badge variant="warning" size="sm">
+                  <T>Required</T>
+                </Badge>
+              )}
             </span>
           }
           description={
             config?.hasCredential
-              ? gt`Stored encrypted on this host. Used to send coding and AI heartbeats.`
+              ? gt`Stored encrypted on this host. Sends coding and AI heartbeats.`
               : gt`Required to record your hours. Copy your secret API key from WakaTime settings.`
           }
           control={
-            <div className="flex flex-wrap items-center gap-2">
-              <a
-                href={WAKATIME_API_KEY_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-              >
-                <KeyRoundIcon className="size-3.5" />
-                <T>Get API key</T>
-                <ExternalLinkIcon className="size-3 text-muted-foreground" />
-              </a>
-              <Input
-                type="password"
-                className="w-44"
-                value={apiKeyDraft}
-                disabled={!canEdit || !config}
-                onChange={(event) => setApiKeyDraft(event.target.value)}
-                placeholder={config?.hasCredential ? gt`Replace key…` : gt`waka_...`}
-              />
-              <Button
-                size="xs"
-                disabled={!canEdit || saving || apiKeyDraft.trim().length === 0}
-                onClick={handleSaveApiKey}
-              >
-                <T>Save</T>
-              </Button>
-              {config?.hasCredential ? (
+            !showApiKeyEditor && config?.hasCredential ? (
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!canEdit || saving}
+                  onClick={() => {
+                    setApiKeyError(null);
+                    setEditingApiKey(true);
+                  }}
+                >
+                  <T>Replace</T>
+                </Button>
                 <Button
                   size="xs"
                   variant="ghost"
@@ -530,6 +580,7 @@ export function WakaTimeSettingsPanel({
                     }).then((result) => {
                       setSaving(false);
                       if (result._tag === "Success") {
+                        setEditingApiKey(false);
                         toastManager.add({ type: "success", title: gt`API key cleared` });
                       }
                     });
@@ -537,76 +588,214 @@ export function WakaTimeSettingsPanel({
                 >
                   <Trash2Icon className="size-3.5" />
                 </Button>
+              </div>
+            ) : null
+          }
+        >
+          {showApiKeyEditor ? (
+            <div className="space-y-1.5 pt-2 pb-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="w-60 max-w-full">
+                  <Input
+                    type="password"
+                    value={apiKeyDraft}
+                    disabled={!canEdit || !config}
+                    aria-invalid={apiKeyError !== null}
+                    aria-describedby={apiKeyError ? "wakatime-api-key-error" : undefined}
+                    onChange={(event) => {
+                      setApiKeyDraft(event.target.value);
+                      if (apiKeyError) setApiKeyError(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        handleSaveApiKey();
+                      }
+                    }}
+                    placeholder={config?.hasCredential ? gt`Enter new API key…` : gt`waka_...`}
+                  />
+                </div>
+                <Button size="xs" disabled={!canEdit || saving} onClick={handleSaveApiKey}>
+                  <T>Save</T>
+                </Button>
+                {config?.hasCredential ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => {
+                      setEditingApiKey(false);
+                      setApiKeyDraft("");
+                      setApiKeyError(null);
+                    }}
+                  >
+                    <T>Cancel</T>
+                  </Button>
+                ) : null}
+                <a
+                  href={WAKATIME_API_KEY_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                >
+                  <KeyRoundIcon className="size-3.5" />
+                  <T>Get API key</T>
+                  <ExternalLinkIcon className="size-3 text-muted-foreground" />
+                </a>
+                {localConfig?.found && localConfig.hasApiKey && config?.hasCredential ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={!canEdit || saving}
+                    onClick={handleImportLocalConfig}
+                  >
+                    <DownloadIcon className="size-3.5" />
+                    <T>Import ~/.wakatime.cfg</T>
+                  </Button>
+                ) : null}
+              </div>
+              {apiKeyError ? (
+                <p id="wakatime-api-key-error" className="text-xs text-destructive-foreground">
+                  {apiKeyError}
+                </p>
               ) : null}
             </div>
-          }
-        />
+          ) : null}
+        </SettingsRow>
 
         <SettingsRow
           title={
             <span className="flex flex-wrap items-center gap-2">
               <span>
-                <T>Step 2: Personal OAuth token (show today's hours)</T>
+                <T>Personal OAuth token</T>
               </span>
-              {config?.hasOAuthToken ? <Badge variant="success">{gt`Saved`}</Badge> : null}
+              {config?.hasOAuthToken ? (
+                <Badge variant="success" size="sm">
+                  <T>Saved</T>
+                </Badge>
+              ) : (
+                <Badge variant="secondary" size="sm">
+                  <T>Optional</T>
+                </Badge>
+              )}
             </span>
           }
           description={
             config?.hasOAuthToken
-              ? gt`Stored encrypted on this host. Used to read today's hours for the sidebar.`
-              : gt`API keys only record heartbeats. Grab a Personal OAuth token from wakatime.com/oauth to display today's hours.`
+              ? gt`Stored encrypted on this host. Reads today's hours for the sidebar.`
+              : gt`Displays today's total hours in Harpia. API keys alone can only send heartbeats.`
           }
           control={
-            <div className="flex flex-wrap items-center gap-2">
-              <a
-                href={WAKATIME_OAUTH_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-              >
-                <ShieldCheckIcon className="size-3.5" />
-                <T>Get OAuth token</T>
-                <ExternalLinkIcon className="size-3 text-muted-foreground" />
-              </a>
-              <Input
-                type="password"
-                className="w-44"
-                value={oauthTokenDraft}
-                disabled={!canEdit || !config}
-                onChange={(event) => setOauthTokenDraft(event.target.value)}
-                placeholder={config?.hasOAuthToken ? gt`Replace token…` : gt`wakatok-...`}
-              />
-              <Button
-                size="xs"
-                disabled={!canEdit || saving || oauthTokenDraft.trim().length === 0}
-                onClick={handleSaveOAuthToken}
-              >
-                <T>Save</T>
-              </Button>
-              {config?.hasOAuthToken ? (
+            !showOAuthEditor ? (
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!canEdit || saving}
+                  onClick={() => {
+                    setOauthError(null);
+                    setEditingOAuth(true);
+                  }}
+                >
+                  {config?.hasOAuthToken ? <T>Replace</T> : <T>Add token</T>}
+                </Button>
+                {config?.hasOAuthToken ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={!canEdit || saving}
+                    aria-label={gt`Clear OAuth token`}
+                    onClick={() => {
+                      setSaving(true);
+                      void updateConfig({
+                        environmentId,
+                        input: { oauthToken: null },
+                      }).then((result) => {
+                        setSaving(false);
+                        if (result._tag === "Success") {
+                          setEditingOAuth(false);
+                          toastManager.add({ type: "success", title: gt`OAuth token cleared` });
+                        }
+                      });
+                    }}
+                  >
+                    <Trash2Icon className="size-3.5" />
+                  </Button>
+                ) : null}
+              </div>
+            ) : null
+          }
+        >
+          {showOAuthEditor ? (
+            <div className="space-y-1.5 pt-2 pb-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="w-60 max-w-full">
+                  <Input
+                    type="password"
+                    value={oauthTokenDraft}
+                    disabled={!canEdit || !config}
+                    aria-invalid={oauthError !== null}
+                    aria-describedby={oauthError ? "wakatime-oauth-error" : undefined}
+                    onChange={(event) => {
+                      setOauthTokenDraft(event.target.value);
+                      if (oauthError) setOauthError(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        handleSaveOAuthToken();
+                      }
+                    }}
+                    placeholder={
+                      config?.hasOAuthToken ? gt`Enter new OAuth token…` : gt`wakatok-...`
+                    }
+                  />
+                </div>
+                <Button size="xs" disabled={!canEdit || saving} onClick={handleSaveOAuthToken}>
+                  <T>Save</T>
+                </Button>
                 <Button
                   size="xs"
                   variant="ghost"
-                  disabled={!canEdit || saving}
-                  aria-label={gt`Clear OAuth token`}
                   onClick={() => {
-                    setSaving(true);
-                    void updateConfig({
-                      environmentId,
-                      input: { oauthToken: null },
-                    }).then((result) => {
-                      setSaving(false);
-                      if (result._tag === "Success") {
-                        toastManager.add({ type: "success", title: gt`OAuth token cleared` });
-                      }
-                    });
+                    setEditingOAuth(false);
+                    setOauthTokenDraft("");
+                    setOauthError(null);
                   }}
                 >
-                  <Trash2Icon className="size-3.5" />
+                  <T>Cancel</T>
                 </Button>
+                <a
+                  href={WAKATIME_OAUTH_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                >
+                  <ShieldCheckIcon className="size-3.5" />
+                  <T>Get OAuth token</T>
+                  <ExternalLinkIcon className="size-3 text-muted-foreground" />
+                </a>
+              </div>
+              {oauthError ? (
+                <p id="wakatime-oauth-error" className="text-xs text-destructive-foreground">
+                  {oauthError}
+                </p>
               ) : null}
             </div>
-          }
+          ) : null}
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection
+        {...searchableSetting("wakatime-recent")}
+        title={gt`Heartbeat Activity`}
+        description={gt`Inspect session heartbeats over time, by project, by source, or as a live delivery log.`}
+      >
+        <WakaTimeHeartbeatChart
+          heartbeats={status?.recentHeartbeats ?? []}
+          sentCountSession={status?.sentCountSession ?? 0}
+          canSendTest={canSendTestHeartbeat}
+          sendingTest={sendingTestHb}
+          onSendTestHeartbeat={handleSendTestHeartbeat}
         />
       </SettingsSection>
 
@@ -720,29 +909,35 @@ export function WakaTimeSettingsPanel({
       <SettingsSection
         {...searchableSetting("wakatime-priority")}
         title={gt`Project Priority`}
-        description={gt`When multiple projects are open at once, only the highest-priority active tier sends heartbeats. Sub-repos keep their own names and lower-priority projects resume automatically once higher-priority chats are settled.`}
+        description={gt`When multiple projects are open at once, only the highest-priority active tier sends heartbeats. Lower tiers resume automatically once higher-priority chats settle.`}
       >
         <SettingsRow
           title={gt`Add priority rule`}
-          description={gt`Matches either a parent workspace folder (e.g. bidchex-repos) or a repository pattern (e.g. bidchex-*). Top rule wins.`}
+          description={gt`Matches a parent workspace folder (e.g. bidchex-repos) or a repository pattern (e.g. bidchex-*). Top rule wins.`}
           control={
             <div className="flex flex-wrap items-center gap-2">
-              <Input
-                className="w-48"
-                value={priorityRuleDraft}
-                disabled={!canEdit || !config || saving}
-                onChange={(event) => setPriorityRuleDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    handleAddPriorityRule(priorityRuleDraft);
-                  }
-                }}
-                placeholder={gt`bidchex-repos or bidchex-*`}
-              />
+              <div className="w-52 max-w-full">
+                <Input
+                  value={priorityRuleDraft}
+                  disabled={!canEdit || !config || saving}
+                  aria-invalid={priorityError !== null}
+                  aria-describedby={priorityError ? "wakatime-priority-error" : undefined}
+                  onChange={(event) => {
+                    setPriorityRuleDraft(event.target.value);
+                    if (priorityError) setPriorityError(null);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      handleAddPriorityRule(priorityRuleDraft);
+                    }
+                  }}
+                  placeholder={gt`bidchex-repos or bidchex-*`}
+                />
+              </div>
               <Button
                 size="xs"
-                disabled={!canEdit || !config || saving || priorityRuleDraft.trim().length === 0}
+                disabled={!canEdit || !config || saving}
                 onClick={() => handleAddPriorityRule(priorityRuleDraft)}
               >
                 <PlusIcon className="size-3.5" />
@@ -750,30 +945,36 @@ export function WakaTimeSettingsPanel({
               </Button>
             </div>
           }
-        />
-
-        {availableWorkspaceProjects.length > 0 ? (
-          <SettingsRow
-            title={gt`Quick-add workspace`}
-            description={gt`Click any registered workspace to add it to the priority list.`}
-            control={
-              <div className="flex flex-wrap items-center gap-1.5">
-                {availableWorkspaceProjects.map((name) => (
-                  <Button
-                    key={name}
-                    size="xs"
-                    variant="outline"
-                    disabled={!canEdit || !config || saving}
-                    onClick={() => handleAddPriorityRule(name)}
-                  >
-                    <PlusIcon className="size-3" />
-                    {name}
-                  </Button>
-                ))}
-              </div>
-            }
-          />
-        ) : null}
+        >
+          {priorityError || availableWorkspaceProjects.length > 0 ? (
+            <div className="space-y-2 pt-1.5 pb-2">
+              {priorityError ? (
+                <p id="wakatime-priority-error" className="text-xs text-destructive-foreground">
+                  {priorityError}
+                </p>
+              ) : null}
+              {availableWorkspaceProjects.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-2xs text-muted-foreground">
+                    <T>Quick add:</T>
+                  </span>
+                  {availableWorkspaceProjects.map((name) => (
+                    <Button
+                      key={name}
+                      size="xs"
+                      variant="outline"
+                      disabled={!canEdit || !config || saving}
+                      onClick={() => handleAddPriorityRule(name)}
+                    >
+                      <PlusIcon className="size-3" />
+                      {name}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </SettingsRow>
 
         {priorityProjects.length > 0 ? (
           priorityProjects.map((rule, index) => {
@@ -785,14 +986,20 @@ export function WakaTimeSettingsPanel({
                 key={rule}
                 title={
                   <span className="flex flex-wrap items-center gap-2">
-                    <Badge variant="outline">#{index + 1}</Badge>
+                    <Badge variant="outline" size="sm">
+                      <span className="tabular-nums">{`#${index + 1}`}</span>
+                    </Badge>
                     <span className="font-mono text-xs">{rule}</span>
-                    {isActiveRule ? <Badge variant="success">{gt`Active lock`}</Badge> : null}
+                    {isActiveRule ? (
+                      <Badge variant="success" size="sm">
+                        <T>Active lock</T>
+                      </Badge>
+                    ) : null}
                   </span>
                 }
                 description={
                   index === 0
-                    ? gt`Highest priority. Suppresses all other projects whenever active.`
+                    ? gt`Highest priority. Suppresses lower tiers whenever active.`
                     : gt`Active only when higher-priority rules have no open chats.`
                 }
                 control={
@@ -838,53 +1045,6 @@ export function WakaTimeSettingsPanel({
       </SettingsSection>
 
       <SettingsSection
-        {...searchableSetting("wakatime-recent")}
-        title={gt`Recent Heartbeats`}
-        description={gt`Live verification of the exact repository names and files sent to WakaTime during this session.`}
-      >
-        {status && status.recentHeartbeats.length > 0 ? (
-          status.recentHeartbeats.slice(0, 10).map((hb) => (
-            <SettingsRow
-              key={`${hb.time}-${hb.entity}-${hb.source}-${hb.status}`}
-              title={
-                <span className="flex flex-wrap items-center gap-1.5">
-                  <Badge variant="outline">{hb.project ?? gt`Unknown`}</Badge>
-                  <span className="truncate font-mono text-xs">{fileBasename(hb.entity)}</span>
-                  <Badge variant="secondary">{sourceLabel(hb.source)}</Badge>
-                </span>
-              }
-              description={[
-                formatShortTime(hb.time),
-                hb.category,
-                hb.branch ? hb.branch : null,
-                hb.language ? hb.language : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-              control={
-                <Badge
-                  variant={
-                    hb.status === "sent" ? "success" : hb.status === "queued" ? "warning" : "error"
-                  }
-                >
-                  {hb.status === "sent"
-                    ? gt`Sent`
-                    : hb.status === "queued"
-                      ? gt`Queued`
-                      : gt`Error`}
-                </Badge>
-              }
-            />
-          ))
-        ) : (
-          <SettingsRow
-            title={gt`No heartbeats recorded yet`}
-            description={gt`Click Test heartbeat above or start chatting to see live repository heartbeats appear here.`}
-          />
-        )}
-      </SettingsSection>
-
-      <SettingsSection
         {...searchableSetting("wakatime-advanced")}
         title={gt`Advanced`}
         description={gt`Custom Wakapi endpoint, heartbeat cadence, and Harpia Vault secret reference.`}
@@ -911,15 +1071,16 @@ export function WakaTimeSettingsPanel({
               title={gt`Heartbeat interval (seconds)`}
               description={gt`Minimum gap (15 to 300 seconds, default 120s) between non-write heartbeats on the same entity.`}
               control={
-                <Input
-                  type="number"
-                  min={15}
-                  max={300}
-                  className="w-24"
-                  value={intervalDraft ?? String(config?.heartbeatIntervalSeconds ?? 120)}
-                  disabled={!canEdit || !config}
-                  onChange={(event) => setIntervalDraft(event.target.value)}
-                />
+                <div className="w-24">
+                  <Input
+                    type="number"
+                    min={15}
+                    max={300}
+                    value={intervalDraft ?? String(config?.heartbeatIntervalSeconds ?? 120)}
+                    disabled={!canEdit || !config}
+                    onChange={(event) => setIntervalDraft(event.target.value)}
+                  />
+                </div>
               }
             />
 
@@ -927,12 +1088,14 @@ export function WakaTimeSettingsPanel({
               title={gt`API base URL`}
               description={gt`Default WakaTime API or a self-hosted Wakapi endpoint (http:// or https://).`}
               control={
-                <Input
-                  value={apiUrlDraft ?? config?.apiUrl ?? "https://api.wakatime.com/api/v1"}
-                  disabled={!canEdit || !config}
-                  onChange={(event) => setApiUrlDraft(event.target.value)}
-                  placeholder={gt`https://api.wakatime.com/api/v1`}
-                />
+                <div className="w-72 max-w-full">
+                  <Input
+                    value={apiUrlDraft ?? config?.apiUrl ?? "https://api.wakatime.com/api/v1"}
+                    disabled={!canEdit || !config}
+                    onChange={(event) => setApiUrlDraft(event.target.value)}
+                    placeholder={gt`https://api.wakatime.com/api/v1`}
+                  />
+                </div>
               }
             />
 
@@ -940,12 +1103,14 @@ export function WakaTimeSettingsPanel({
               title={gt`Vault secret reference`}
               description={gt`Optional Harpia Vault reference for the API key (for example vault://WAKATIME_API_KEY).`}
               control={
-                <Input
-                  value={secretRefDraft ?? config?.credentialSecretRef ?? ""}
-                  disabled={!canEdit || !config}
-                  onChange={(event) => setSecretRefDraft(event.target.value)}
-                  placeholder={gt`vault://WAKATIME_API_KEY`}
-                />
+                <div className="w-72 max-w-full">
+                  <Input
+                    value={secretRefDraft ?? config?.credentialSecretRef ?? ""}
+                    disabled={!canEdit || !config}
+                    onChange={(event) => setSecretRefDraft(event.target.value)}
+                    placeholder={gt`vault://WAKATIME_API_KEY`}
+                  />
+                </div>
               }
             />
 
@@ -953,14 +1118,30 @@ export function WakaTimeSettingsPanel({
               title={gt`Save advanced settings`}
               description={gt`Apply endpoint, interval, or Vault secret reference changes.`}
               control={
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={!canEdit || saving || !hasDirtyAdvanced}
-                  onClick={handleSaveAdvanced}
-                >
-                  <T>Save changes</T>
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  {hasDirtyAdvanced ? (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={saving}
+                      onClick={() => {
+                        setApiUrlDraft(null);
+                        setSecretRefDraft(null);
+                        setIntervalDraft(null);
+                      }}
+                    >
+                      <T>Reset</T>
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={!canEdit || saving || !hasDirtyAdvanced}
+                    onClick={handleSaveAdvanced}
+                  >
+                    <T>Save changes</T>
+                  </Button>
+                </div>
               }
             />
           </>

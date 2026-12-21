@@ -44,7 +44,7 @@ import {
 const STORE_KEY = "wakatime-v1";
 const HTTP_TIMEOUT = Duration.seconds(12);
 const MAX_QUEUED_HEARTBEATS = 1_000;
-const MAX_RECENT_HEARTBEATS = 20;
+const MAX_RECENT_HEARTBEATS = 100;
 const FLUSH_BATCH_SIZE = 25;
 const TODAY_CACHE_TTL_MS = 2 * 60_000;
 const WRITE_BURST_MS = 15_000;
