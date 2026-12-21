@@ -1495,7 +1495,7 @@ it.layer(
         };
         shell.emitData(`${firstWrite}${lastWrite}`);
         yield* Deferred.await(written);
-        const sentinel = String(shell.writes[0]).match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+        const sentinel = String(shell.writes[0]).match(/__Harpia_SETUP_DONE___[a-f0-9]+:/)?.[0];
         let redrawEnded = false;
         const endRedraw = Effect.suspend(() => {
           if (redrawEnded) return Effect.void;
@@ -2017,7 +2017,7 @@ it.layer(
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-terminal-acp-path-",
+        prefix: "harpia-terminal-acp-path-",
       });
       const installBin = path.join(
         cacheDir,
@@ -2114,8 +2114,8 @@ it.layer(
           HARPIA_THREAD_ID: "server-thread",
           HARPIA_AGENT_ENDPOINT: "http://127.0.0.1:3773/mcp",
           HARPIA_AGENT_TOKEN: "Bearer agent-secret",
-          T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:3773/mcp",
-          T3_ACP_MCP_AUTHORIZATION: "Bearer acp-secret",
+          HARPIA_ACP_MCP_ENDPOINT: "http://127.0.0.1:3773/mcp",
+          HARPIA_ACP_MCP_AUTHORIZATION: "Bearer acp-secret",
           VITE_DEV_SERVER_URL: "http://localhost:5173",
           TEST_TERMINAL_KEEP: "keep-me",
           TMUX: "/tmp/tmux-1000/default,1234,0",
@@ -2139,8 +2139,8 @@ it.layer(
       expect(spawnInput.env.HARPIA_PORT).toBeUndefined();
       expect(spawnInput.env.HARPIA_AGENT_ENDPOINT).toBeUndefined();
       expect(spawnInput.env.HARPIA_AGENT_TOKEN).toBeUndefined();
-      expect(spawnInput.env.T3_ACP_MCP_ENDPOINT).toBeUndefined();
-      expect(spawnInput.env.T3_ACP_MCP_AUTHORIZATION).toBeUndefined();
+      expect(spawnInput.env.HARPIA_ACP_MCP_ENDPOINT).toBeUndefined();
+      expect(spawnInput.env.HARPIA_ACP_MCP_AUTHORIZATION).toBeUndefined();
       expect(spawnInput.env.HARPIA_THREAD_ID).toBe("thread-1");
       expect(ptyAdapter.spawnInputs[1]?.env.HARPIA_THREAD_ID).toBe("thread-1");
       expect(spawnInput.env.VITE_DEV_SERVER_URL).toBeUndefined();
@@ -2171,7 +2171,7 @@ it.layer(
 
   it.effect("strips AppImage runtime env from terminal sessions", () =>
     Effect.gen(function* () {
-      const appDir = "/tmp/.mount_T3Codeabc123";
+      const appDir = "/tmp/.mount_Harpiaabc123";
       const { manager, ptyAdapter } = yield* createManager(5, {
         env: {
           APPIMAGE: "/home/user/Harpia.AppImage",

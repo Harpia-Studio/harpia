@@ -3,13 +3,13 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "Quoted single-word search excludes longer message words after an accent",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ harpia, app, screen }) => {
+    const project = await harpia.project("demo");
     await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(HARPIA_HOME, app.baseUrl);
@@ -36,8 +36,8 @@ test(
       ["Lunch notes", "Cafe\u0301teria"],
       ["Break notes", "Cafe today"],
     ] as const) {
-      const thread = await t3.thread({ project, title, messages: ["Start"] });
-      await t3.open(thread);
+      const thread = await harpia.thread({ project, title, messages: ["Start"] });
+      await harpia.open(thread);
       await screen.getByText("first fixture turn complete").waitFor();
       const composer = screen.getByRole("textbox");
       await composer.fill(message);

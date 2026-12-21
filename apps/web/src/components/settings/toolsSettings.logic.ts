@@ -44,7 +44,7 @@ export function configOf(
 }
 
 /**
- * The Labs gateway being off is stated once for the section, so rows still group by whether T3
+ * The Labs gateway being off is stated once for the section, so rows still group by whether Harpia
  * holds a sign-in or can sign in once the gateway is on.
  */
 export function classifyMcpServerGroup(server: McpGatewayServer): McpServerGroup {
@@ -198,11 +198,11 @@ function sameVariables(found: McpServerTransport, saved: McpServerTransport): bo
 }
 
 /**
- * Added when T3 has the server at the same address and variables under the agent's name, or the
+ * Added when Harpia has the server at the same address and variables under the agent's name, or the
  * `-<n>` name an import picks when that one is taken; a different server sharing the name is still
  * offered.
  */
-export function isAgentMcpServerInT3(
+export function isAgentMcpServerInHarpia(
   server: AgentMcpServer,
   configs: Readonly<Record<string, McpServerConfig>>,
 ): boolean {
@@ -222,7 +222,7 @@ export function sortAgentMcpServers(
 ): ReadonlyArray<AgentMcpServer> {
   const rank = (server: AgentMcpServer) => {
     if (server.transport === undefined) return 2;
-    return isAgentMcpServerInT3(server, configs) ? 1 : 0;
+    return isAgentMcpServerInHarpia(server, configs) ? 1 : 0;
   };
   return servers.toSorted(
     (left, right) => rank(left) - rank(right) || left.name.localeCompare(right.name),

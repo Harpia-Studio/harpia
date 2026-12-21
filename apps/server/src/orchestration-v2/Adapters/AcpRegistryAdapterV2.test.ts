@@ -31,7 +31,7 @@ import {
 } from "@harpia/provider-acp/testing";
 import { makeProviderFailure } from "@harpia/provider-core/server/failure";
 import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
-import { t3AcpPromptWithInstructions } from "@harpia/provider-core/server/orchestrationInstructions";
+import { harpiaAcpPromptWithInstructions } from "@harpia/provider-core/server/orchestrationInstructions";
 import * as ProviderAdapter from "@harpia/provider-core/server/ProviderAdapter";
 import type { ProviderContinuationRequest } from "@harpia/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@harpia/provider-core/server/ProviderEventLoggers";
@@ -115,7 +115,7 @@ const selectOpt = (
 
 const toSessionUpdate = (update: Record<string, unknown>): EffectAcpSchema.SessionUpdate =>
   (update.sessionUpdate === "subagent_update" || update.sessionUpdate === "session_message"
-    ? { sessionUpdate: "_t3_unknown", originalSessionUpdate: update.sessionUpdate, raw: update }
+    ? { sessionUpdate: "_harpia_unknown", originalSessionUpdate: update.sessionUpdate, raw: update }
     : update) as unknown as EffectAcpSchema.SessionUpdate;
 
 const u = {
@@ -309,7 +309,8 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
   options: OpenRegistryHarnessOptions = {},
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const cwd = options.cwd ?? (yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-reg-" }));
+  const cwd =
+    options.cwd ?? (yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-acp-reg-" }));
   const instanceId = options.instanceId ?? ProviderInstanceId.make("acp-registry-test");
   const threadId = options.threadId ?? ThreadId.make("thread-acp-registry-test");
   const settings = yield* decodeRegistrySettings(
@@ -1028,7 +1029,7 @@ describe("AcpRegistryAdapterV2", () => {
           url: endpoint,
           headers: [
             { name: "Authorization", value: authorization },
-            { name: "t3-tool-exposure", value: exposure },
+            { name: "harpia-tool-exposure", value: exposure },
           ],
         },
       ];
@@ -1039,9 +1040,9 @@ describe("AcpRegistryAdapterV2", () => {
           args: [...selfInvocationArgs(selfInvocation, ["acp-mcp-bridge"])],
           env: [
             { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-            { name: "T3_ACP_MCP_ENDPOINT", value: endpoint },
-            { name: "T3_ACP_MCP_AUTHORIZATION", value: authorization },
-            ...(proxy ? [{ name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }] : []),
+            { name: "HARPIA_ACP_MCP_ENDPOINT", value: endpoint },
+            { name: "HARPIA_ACP_MCP_AUTHORIZATION", value: authorization },
+            ...(proxy ? [{ name: "HARPIA_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }] : []),
           ],
         },
       ];
@@ -1061,9 +1062,9 @@ describe("AcpRegistryAdapterV2", () => {
         copilot.initial.processEnvironment?.HARPIA_THREAD_ID,
         "thread-acp-registry-mcp-transport",
       );
-      assert.equal(copilot.initial.processEnvironment?.T3_ACP_MCP_ENDPOINT, endpoint);
+      assert.equal(copilot.initial.processEnvironment?.HARPIA_ACP_MCP_ENDPOINT, endpoint);
       assert.equal(
-        copilot.initial.processEnvironment?.T3_ACP_MCP_AUTHORIZATION,
+        copilot.initial.processEnvironment?.HARPIA_ACP_MCP_AUTHORIZATION,
         "Bearer opened-token",
       );
 
@@ -1101,11 +1102,11 @@ describe("AcpRegistryAdapterV2", () => {
             type: "text",
             text:
               n === 1
-                ? t3AcpPromptWithInstructions({
+                ? harpiaAcpPromptWithInstructions({
                     prompt: "test prompt",
                     state: {
                       interactionMode: "default",
-                      hasT3Mcp: false,
+                      hasHarpiaMcp: false,
                       hasDeviceTools: false,
                       hasBrowserTools: false,
                     },
@@ -2025,7 +2026,7 @@ describe("AcpRegistryAdapterV2", () => {
           [
             "grandchild",
             u.term("nested-terminal", {
-              command: "/usr/bin/node /srv/t3/bin.ts acp-mcp-call orchestrator_capabilities {}",
+              command: "/usr/bin/node /srv/harpia/bin.ts acp-mcp-call orchestrator_capabilities {}",
             }),
           ],
           ["grandchild", u.termChunk("nested-terminal", "{}\n")],
@@ -2472,7 +2473,7 @@ describe("AcpRegistryAdapterV2", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-reg-elicit-" });
+        const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-reg-elicit-" });
         const expectedResult =
           typeof fixture.expected === "function" ? fixture.expected(dir, path) : fixture.expected;
         let preparedAnswers = fixture.answers;

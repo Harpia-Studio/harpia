@@ -63,7 +63,7 @@ const SERVICE = {
   installed: true,
   current: true,
   unitPath: "/home/me/.config/systemd/user/harpia.service",
-  logPath: "/home/me/.t3/userdata/logs/boot-service.log",
+  logPath: "/home/me/.harpia/userdata/logs/boot-service.log",
 } as const;
 
 it.each([
@@ -140,7 +140,7 @@ const answering = (text: string) =>
 
 it.layer(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
-)("t3 up", (it) => {
+)("harpia up", (it) => {
   afterEach(() => vi.restoreAllMocks());
 
   it.effect.each<{
@@ -174,7 +174,7 @@ it.layer(
     },
     {
       label: "the local network opens",
-      prints: ["Run `t3 pair --base-dir <baseDir>`."],
+      prints: ["Run `harpia pair --base-dir <baseDir>`."],
       installed: true,
       env: "HARPIA_LAN=false\n",
       args: ["--lan"],
@@ -204,7 +204,7 @@ it.layer(
     {
       label: "a failed update keeps service.env matching the old service",
       // The old service still runs, so no foreground server is offered.
-      prints: ["Fix that, then run `t3 up --base-dir <baseDir>` again."],
+      prints: ["Fix that, then run `harpia up --base-dir <baseDir>` again."],
       installed: true,
       status: { current: false },
       installFails: true,
@@ -257,7 +257,7 @@ it.layer(
   ])("keeps service changes and access settings consistent: $label", (input) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-test-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-up-test-" });
       yield* fs.writeFileString(`${baseDir}/service.env`, input.env);
       let installs = 0;
       let restarts = 0;
@@ -295,7 +295,7 @@ it.layer(
                   : Effect.sync(() => {
                       installs++;
                       return {
-                        program: ["t3"],
+                        program: ["harpia"],
                         baseDir,
                         unitPath: status.unitPath,
                         logPath: status.logPath,

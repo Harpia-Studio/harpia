@@ -11,7 +11,7 @@ import type {
 import { CheckpointRef } from "@harpia/contracts";
 import * as VcsProcess from "./VcsProcess.ts";
 
-export const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
+export const CHECKPOINT_REFS_PREFIX = "refs/harpia/orchestration-v2/checkpoints";
 
 export interface VcsCaptureCheckpointInput {
   readonly cwd: string;

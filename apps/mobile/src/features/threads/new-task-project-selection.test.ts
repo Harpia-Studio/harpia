@@ -47,7 +47,7 @@ function makeProject(
 
 function makeScope(projects: ReadonlyArray<EnvironmentProject>): HomeProjectScope {
   return {
-    key: "github.com/t3tools/harpia",
+    key: "github.com/harpia/harpia",
     title: "Harpia",
     representative: projects[0]!,
     projects,
@@ -108,10 +108,10 @@ describe("newTaskListEnvironmentId", () => {
 
 describe("resolveEnvironmentProjectMatch", () => {
   it("follows the same repository onto the target machine", () => {
-    const selected = makeProject("harpia", "mac", { repositoryKey: "github.com/t3tools/harpia" });
+    const selected = makeProject("harpia", "mac", { repositoryKey: "github.com/harpia/harpia" });
     const target = [
-      makeProject("other", "server", { repositoryKey: "github.com/t3tools/other" }),
-      makeProject("harpia-clone", "server", { repositoryKey: "github.com/t3tools/harpia" }),
+      makeProject("other", "server", { repositoryKey: "github.com/harpia/other" }),
+      makeProject("harpia-clone", "server", { repositoryKey: "github.com/harpia/harpia" }),
     ];
     expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[1]);
     expect(isSameRepository(target[1]!, selected)).toBe(true);

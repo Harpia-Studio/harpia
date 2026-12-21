@@ -213,7 +213,7 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
         .callTool({
           name,
           arguments: {
-            path: "/t3-missing-dir/revenue.html",
+            path: "/harpia-missing-dir/revenue.html",
             ...(name === "html_render" ? { title: "Revenue", height: 240 } : {}),
           },
         })
@@ -249,8 +249,8 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
           Effect.map((result) => (result.isError ? JSON.stringify(result.content) : undefined)),
         );
     const localImagePages = [
-      '<img src="/t3-missing-dir/private.png">',
-      '<p title="<head>">"/t3-missing-dir/private.png"</p>',
+      '<img src="/harpia-missing-dir/private.png">',
+      '<p title="<head>">"/harpia-missing-dir/private.png"</p>',
     ];
     for (const name of ["html_preview", "html_render"]) {
       for (const html of localImagePages) {
@@ -260,7 +260,7 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
       }
     }
     expect(yield* withLocalImage("html_render", fullAccess, localImagePages[0]!)).toContain(
-      "could not be read: /t3-missing-dir/private.png",
+      "could not be read: /harpia-missing-dir/private.png",
     );
   }).pipe(
     Effect.provide(
@@ -269,7 +269,7 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
         Layer.provide(McpProviderSessions.layer),
         Layer.provide(ThreadViewers.layer),
         Layer.provide(PreviewBrowser.layer),
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-html-render-" })),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "harpia-mcp-html-render-" })),
         Layer.provide(
           DocumentText.layer.pipe(
             Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -625,7 +625,7 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
             modelSelection: {
               instanceId: "acp-agent",
               model: "default",
-              options: [{ id: "_t3/session-mode", value: mode }],
+              options: [{ id: "_harpia/session-mode", value: mode }],
             },
           },
         })
@@ -652,7 +652,7 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
                     modelSelection: {
                       instanceId: "acp-agent",
                       model: "default",
-                      options: [{ id: "_t3/session-mode", value: "ask" }],
+                      options: [{ id: "_harpia/session-mode", value: "ask" }],
                     },
                     runtimeMode: "approval-required",
                     interactionMode: "default",
@@ -899,12 +899,12 @@ it.effect.each([
 );
 
 it.effect(
-  "t3_background_wait marks work from a turn Claude started before T3 started its run and reports unmatched tasks as task_not_found",
+  "harpia_background_wait marks work from a turn Claude started before Harpia started its run and reports unmatched tasks as task_not_found",
   () =>
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const callWait = (taskIds: ReadonlyArray<string>) =>
-        server.callTool({ name: "t3_background_wait", arguments: { taskIds } }).pipe(
+        server.callTool({ name: "harpia_background_wait", arguments: { taskIds } }).pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, {
             ...scope,
             capabilities: new Set<McpInvocationContext.McpCapability>([
@@ -1122,7 +1122,7 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
         Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-attachment-" })),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "harpia-mcp-attachment-" })),
         Layer.provide(
           DocumentText.layer.pipe(
             Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

@@ -323,7 +323,7 @@ describe("server browser element refs", () => {
     expect(tree.match(/\/url: data:text\/plain,…$/gm)).toHaveLength(8);
     expect(tree).toContain("/url: data:,…");
     expect(tree).toContain("/url: https://example.com/data:report,2026");
-    expect(tree).toMatch(/link "data:text\/plain,label" \[ref=t3-/);
+    expect(tree).toMatch(/link "data:text\/plain,label" \[ref=harpia-/);
     expect(tree).not.toMatch(/PAYLOAD|tail|charset|\u2028/);
     expect(tree).toContain('/url: "\\"data:text/plain,relative"');
   });
@@ -626,14 +626,14 @@ describe("recording encoder cursor", () => {
         createElement: () => ({ getContext: () => context, captureStream: () => ({}) }),
       },
       window: {} as {
-        __t3Recorder?: {
+        __harpiaRecorder?: {
           frame(data: string, width: number): Promise<boolean>;
           cursor(x: number, y: number, click: boolean): void;
         };
       },
     });
     NodeVM.runInContext(ServerBrowserPage.recordingEncoderScript(30), sandbox);
-    const recorder = sandbox.window.__t3Recorder!;
+    const recorder = sandbox.window.__harpiaRecorder!;
     await recorder.frame("", 100);
     recorder.cursor(0, 0, false);
     now = 1000;

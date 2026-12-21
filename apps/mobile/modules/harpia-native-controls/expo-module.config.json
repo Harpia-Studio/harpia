@@ -1,0 +1,20 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["HarpiaNativeControlsModule", "HarpiaKeyboardCommandsModule"],
+    "appDelegateSubscribers": [
+      "HarpiaWorkspaceOrientationSubscriber",
+      "HarpiaMenuDismissTouchGateSubscriber",
+      "HarpiaBackgroundGraceSubscriber"
+    ]
+  },
+  "android": {
+    "modules": [
+      "expo.modules.harpianativecontrols.HarpiaNativeControlsModule",
+      "expo.modules.harpianativecontrols.HarpiaWorkspaceNavigationModule",
+      "expo.modules.harpianativecontrols.HarpiaKeyboardCommandsModule",
+      "expo.modules.harpianativecontrols.HarpiaFoldPostureModule",
+      "expo.modules.harpianativecontrols.HarpiaSecretInputModule"
+    ]
+  }
+}

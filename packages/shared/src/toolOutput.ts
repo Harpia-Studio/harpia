@@ -39,7 +39,7 @@ import {
   STUDIO_ARTIFACT_TOOL_NAMES,
   type StudioArtifactReference,
 } from "./studioArtifact.ts";
-import { resolveT3McpToolId, unwrapT3McpToolCall } from "./harpiaMcpToolPresentation.ts";
+import { resolveHarpiaMcpToolId, unwrapHarpiaMcpToolCall } from "./harpiaMcpToolPresentation.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
@@ -252,7 +252,7 @@ export function compactDynamicToolOutput(
   value: unknown,
   toolName?: string | null,
 ): CompactToolOutput | undefined {
-  const readsThread = resolveT3McpToolId(toolName) === "harpia_thread_read";
+  const readsThread = resolveHarpiaMcpToolId(toolName) === "harpia_thread_read";
   const hasLargeStructuredEnvelope =
     readsThread ||
     isAgentWorkflowToolName(toolName) ||
@@ -444,7 +444,7 @@ export function compactDynamicToolOutput(
   return Object.keys(output).length === 0 ? undefined : output;
 }
 
-// OpenCode 2 Code Mode reports a script's nested T3 tool calls as one item with the script's result.
+// OpenCode 2 Code Mode reports a script's nested Harpia tool calls as one item with the script's result.
 const OPENCODE_CODE_MODE_TOOL_NAME = "execute";
 
 export function htmlRenderFromToolItem(item: {
@@ -452,7 +452,7 @@ export function htmlRenderFromToolItem(item: {
   readonly input?: unknown;
   readonly output?: unknown;
 }): HtmlRenderReference | undefined {
-  const effectiveTool = unwrapT3McpToolCall(item.toolName, item.input).toolName;
+  const effectiveTool = unwrapHarpiaMcpToolCall(item.toolName, item.input).toolName;
   if (
     item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
     effectiveTool !== HTML_RENDER_TOOL_NAME &&
@@ -469,7 +469,7 @@ export function studioArtifactFromToolItem(item: {
   readonly input?: unknown;
   readonly output?: unknown;
 }): StudioArtifactReference | undefined {
-  const effectiveTool = unwrapT3McpToolCall(item.toolName, item.input).toolName;
+  const effectiveTool = unwrapHarpiaMcpToolCall(item.toolName, item.input).toolName;
   if (
     item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
     !(effectiveTool === "tool_call" && item.input === undefined) &&
@@ -487,7 +487,7 @@ export function sentMessageFromToolItem(item: {
   readonly input?: unknown;
   readonly output?: unknown;
 }): string | undefined {
-  const effectiveTool = unwrapT3McpToolCall(item.toolName, item.input).toolName;
+  const effectiveTool = unwrapHarpiaMcpToolCall(item.toolName, item.input).toolName;
   if (
     item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
     effectiveTool !== SEND_TO_USER_TOOL_NAME &&
@@ -505,7 +505,7 @@ export function previewRecordingIdFromToolItem(item: {
   readonly input?: unknown;
   readonly output?: unknown;
 }): string | undefined {
-  const effectiveTool = unwrapT3McpToolCall(item.toolName, item.input).toolName;
+  const effectiveTool = unwrapHarpiaMcpToolCall(item.toolName, item.input).toolName;
   if (
     effectiveTool !== "preview_recording_stop" &&
     !(effectiveTool === "tool_call" && item.input === undefined)
@@ -522,18 +522,18 @@ export function previewRecordingIdFromToolItem(item: {
 }
 
 /**
- * Compact structured result a T3 MCP tool carries on its turn item.
+ * Compact structured result a Harpia MCP tool carries on its turn item.
  * Preserves every metadata field clients, summaries, and attachment retention read.
  */
-export function compactT3McpToolOutput(
+export function compactHarpiaMcpToolOutput(
   toolName: string | null | undefined,
   value: unknown,
   input?: unknown,
 ): Record<string, unknown> | undefined {
   const effectiveTool =
     input !== undefined
-      ? unwrapT3McpToolCall(toolName, input).toolName
-      : resolveT3McpToolId(toolName);
+      ? unwrapHarpiaMcpToolCall(toolName, input).toolName
+      : resolveHarpiaMcpToolId(toolName);
   if (effectiveTool === null) return undefined;
   const compact = compactDynamicToolOutput(value, effectiveTool);
   if (effectiveTool === "preview_recording_stop" && !compact?.isError) {

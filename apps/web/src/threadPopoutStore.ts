@@ -281,7 +281,7 @@ export async function openThreadPopout(
   cancelPendingOpens.add(cancel);
   try {
     openedPopouts += 1;
-    const name = `t3-thread-popout:${openedPopouts}`;
+    const name = `harpia-thread-popout:${openedPopouts}`;
     await window.desktopBridge?.allowThreadPopout(name);
     if (cancelled) return true;
     const child = window.open("about:blank", name, "popup");

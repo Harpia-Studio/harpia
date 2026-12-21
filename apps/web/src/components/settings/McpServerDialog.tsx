@@ -221,7 +221,7 @@ function McpServerForm({
     const config = configOf(draft, mode.kind === "edit" ? mode.config : undefined);
     setSaving(true);
     setFailure(null);
-    // T3's sign-in belongs to the server's address: a new one would strand the old grant, out of
+    // Harpia's sign-in belongs to the server's address: a new one would strand the old grant, out of
     // reach of Sign out and Remove, and moving back would revive it. So it goes first.
     const previous = mode.kind === "edit" ? mode.config.transport : undefined;
     const moved =

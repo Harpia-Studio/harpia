@@ -62,7 +62,7 @@ const git = (cwd: string, args: ReadonlyArray<string>) =>
 
 const makeRepositories = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-guide-" });
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-review-guide-" });
   const remote = `${root}/remote`;
   const workspace = `${root}/workspace`;
   yield* fs.makeDirectory(remote);
@@ -223,12 +223,12 @@ const makeLayer = (input: {
           : { worktreesDirectory: input.worktreesDirectory }),
       }),
     ),
-    Layer.provide(ServerConfig.layerTest(input.root, { prefix: "t3-review-guide-config-" })),
+    Layer.provide(ServerConfig.layerTest(input.root, { prefix: "harpia-review-guide-config-" })),
   );
 
 const layerBase = Layer.mergeAll(
   GitVcsDriver.layer.pipe(
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-review-guide-git-" })),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "harpia-review-guide-git-" })),
     Layer.provideMerge(VcsProcess.layer),
   ),
   SqlitePersistence.layerMemory,

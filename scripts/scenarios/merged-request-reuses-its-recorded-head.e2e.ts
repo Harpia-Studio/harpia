@@ -3,13 +3,13 @@ import { expect } from "e2e";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "Reusing a merged request's worktree keeps the recorded head",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", {
+  async ({ harpia, app, browser, screen }) => {
+    const project = await harpia.project("demo", {
       "harpia.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     const checkoutPath = `${project}-existing-worktree`;
@@ -67,7 +67,7 @@ test(
           ? JSON.stringify(${JSON.stringify(mergeRequest)}) : "[]");
       `,
     });
-    await t3.open("/");
+    await harpia.open("/");
     await browser
       .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')
       .first()

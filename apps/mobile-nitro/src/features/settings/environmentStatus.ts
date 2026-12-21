@@ -13,7 +13,7 @@ import type { SupervisorConnectionState } from "@harpia/client-runtime/connectio
 import { AsyncResult } from "effect/reactivity";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { harpiaPlatform } from "../../platform/native.ts";
 
 import type { Theme } from "../../ui/theme.ts";
 
@@ -69,7 +69,7 @@ export function connectionDiagnosis(
       hostLabel: presentation.entry.target.label,
       state,
       via: relayOnly ? "relay" : "direct",
-      clientVersion: t3Platform().appVersion(),
+      clientVersion: harpiaPlatform().appVersion(),
       serverVersion: presentation.serverConfig?.environment.serverVersion,
     },
     resolve,

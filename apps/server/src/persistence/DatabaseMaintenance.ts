@@ -154,7 +154,7 @@ type ReclaimRequest = {
 
 // Only the server run that accepted the request may act on it. A crash drops the request.
 export const ReclaimOnExit = Context.Reference<Deferred.Deferred<ReclaimRequest> | null>(
-  "t3/persistence/DatabaseMaintenance/ReclaimOnExit",
+  "harpia/persistence/DatabaseMaintenance/ReclaimOnExit",
   { defaultValue: () => null },
 );
 
@@ -495,7 +495,7 @@ const runRequestedReclaim = Effect.fn("DatabaseMaintenance.runRequestedReclaim")
             .writeFileString(
               failure,
               error._tag === "DatabaseInUseError"
-                ? "Another program kept the database open. Close other Harpia apps and t3 commands on this machine, then try again."
+                ? "Another program kept the database open. Close other Harpia apps and harpia commands on this machine, then try again."
                 : error.message,
             )
             .pipe(

@@ -17,7 +17,7 @@ const makeTestLayer = (baseDir: string, fakeHomeDir: string) => {
       HARPIA_GLOBAL_RULES_HOME: fakeHomeDir,
     }),
   );
-  const configLayer = ServerConfig.layerTest(baseDir, { prefix: "t3-rules-test-" });
+  const configLayer = ServerConfig.layerTest(baseDir, { prefix: "harpia-rules-test-" });
   const secretStoreLayer = ServerSecretStore.layer.pipe(
     Layer.provide(configLayer),
     Layer.provide(NodeCrypto.layer),
@@ -44,7 +44,7 @@ describe("GlobalRulesService", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-rules-sync-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-rules-sync-" });
           const fakeHome = path.join(tempDir, "home");
           yield* fs.makeDirectory(fakeHome, { recursive: true });
 
@@ -101,7 +101,7 @@ describe("GlobalRulesService", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-rules-conflict-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-rules-conflict-" });
           const fakeHome = path.join(tempDir, "home");
           yield* fs.makeDirectory(fakeHome, { recursive: true });
 
@@ -129,13 +129,13 @@ describe("GlobalRulesService", () => {
             expect(conflictExit._tag).toBe("Failure");
             expect(yield* fs.readFileString(claudePath)).toBe(externalContent);
 
-            // Force sync writes `.t3-backup` first and syncs canonical content.
+            // Force sync writes `.harpia-backup` first and syncs canonical content.
             const afterForce = yield* service.syncTargets({ targetIds: ["claude"], force: true });
             const claudeTarget = afterForce.targets.find((t) => t.id === "claude");
             expect(claudeTarget?.status).toBe("synced");
             expect(claudeTarget?.hasBackup).toBe(true);
             expect(yield* fs.readFileString(claudePath)).toBe("# Canonical v2\n");
-            expect(yield* fs.readFileString(`${claudePath}.t3-backup`)).toBe(externalContent);
+            expect(yield* fs.readFileString(`${claudePath}.harpia-backup`)).toBe(externalContent);
 
             // Restoring backup recovers exact original bytes.
             const afterRestore = yield* service.restoreBackup({ targetId: "claude" });
@@ -151,7 +151,7 @@ describe("GlobalRulesService", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-rules-symlink-" });
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-rules-symlink-" });
         const fakeHome = path.join(tempDir, "home");
         const sourcePath = path.join(fakeHome, ".agents", "AGENTS.md");
         const codexPath = path.join(fakeHome, ".codex", "AGENTS.md");
@@ -188,12 +188,12 @@ describe("GlobalRulesService", () => {
           expect(afterForce.targets.find((t) => t.id === "opencode")?.status).toBe("synced");
           expect(afterForce.targets.find((t) => t.id === "opencode")?.hasBackup).toBe(true);
           expect(yield* fs.readFileString(externalTarget)).toBe("# External linked file\n");
-          expect(yield* fs.readFileString(`${opencodePath}.t3-backup`)).toBe(
+          expect(yield* fs.readFileString(`${opencodePath}.harpia-backup`)).toBe(
             "# External linked file\n",
           );
 
           // Restoring a stale backup over an active symlink-to-source must be refused.
-          yield* fs.writeFileString(`${codexPath}.t3-backup`, "# Old codex backup\n");
+          yield* fs.writeFileString(`${codexPath}.harpia-backup`, "# Old codex backup\n");
           const restoreOverSymlink = yield* Effect.exit(
             service.restoreBackup({ targetId: "codex" }),
           );

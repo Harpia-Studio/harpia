@@ -16,7 +16,7 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
-import type { NetworkPath } from "app-t3platform";
+import type { NetworkPath } from "app-harpiaplatform";
 
 import { m as mNow } from "../i18n/messages.ts";
 import {

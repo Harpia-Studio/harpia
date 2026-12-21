@@ -7,7 +7,7 @@ import {
 } from "@harpia/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { writeAgentMcpServerOff } from "@harpia/client-runtime/state/server";
-import { isAgentMcpServerOff, isT3McpServer } from "@harpia/shared/agentTools";
+import { isAgentMcpServerOff, isHarpiaMcpServer } from "@harpia/shared/agentTools";
 import { T, useGT } from "gt-react";
 import { type KeyboardEvent } from "react";
 
@@ -23,7 +23,7 @@ const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagati
 
 /**
  * Signs an MCP server in from the notice that says it needs one. "Turn off" keeps the agent's
- * own server out of T3's sessions on this environment without editing its config; a server T3
+ * own server out of Harpia's sessions on this environment without editing its config; a server Harpia
  * gives agents offers "Don't ask again", which stops the notice until it is signed in.
  */
 export function McpSignInAction({
@@ -48,9 +48,10 @@ export function McpSignInAction({
   const canDismiss = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const dismissedServers = settings?.dismissedMcpSignIns;
-  // A server T3 gives agents is switched in Settings → Tools; the agent's own one is turned off.
+  // A server Harpia gives agents is switched in Settings → Tools; the agent's own one is turned off.
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
-  const ownServer = settings != null && !isT3McpServer(settings, server) && !server.includes(".");
+  const ownServer =
+    settings != null && !isHarpiaMcpServer(settings, server) && !server.includes(".");
   const turnedOff = settings != null && isAgentMcpServerOff(settings, server);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   if (!allowed) return null;

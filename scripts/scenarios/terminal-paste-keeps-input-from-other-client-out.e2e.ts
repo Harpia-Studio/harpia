@@ -6,7 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 const TAIL = "end-of-first-paste";
 const OTHER_INPUT = "second-client-input";
@@ -42,9 +42,9 @@ interface PasteGate {
 test(
   "A second connection cannot insert input inside a web terminal paste",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const cwd = await t3.project("demo", { "paste-probe.mjs": PROBE });
-    const thread = await t3.thread({
+  async ({ harpia, app, browser, screen }) => {
+    const cwd = await harpia.project("demo", { "paste-probe.mjs": PROBE });
+    const thread = await harpia.thread({
       project: cwd,
       title: "Shared terminal paste",
       messages: ["hello"],
@@ -86,7 +86,7 @@ test(
       };
     }, TAIL);
     await browser.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
-    await t3.open(thread);
+    await harpia.open(thread);
     await screen.getByRole("button", "Toggle terminal drawer").tap();
     const terminal = screen.getByLabel("Terminal input");
     // The terminal surface can appear before its session can accept keystrokes.

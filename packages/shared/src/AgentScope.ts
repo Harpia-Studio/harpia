@@ -132,14 +132,14 @@ export function agentScopeCommand(input: {
 }): AgentScopeCommand {
   const { command, args, scope, shell = DEFAULT_SHELL } = input;
   if (scope === undefined) {
-    return { command: shell, args: ["-c", LAUNCH_SCRIPT, "t3-agent", command, ...args], shell };
+    return { command: shell, args: ["-c", LAUNCH_SCRIPT, "harpia-agent", command, ...args], shell };
   }
   return {
     command: shell,
     args: [
       "-c",
       SCOPED_LAUNCH_SCRIPT,
-      "t3-agent",
+      "harpia-agent",
       scope.runtimeDir,
       scope.systemdRun,
       "--user",

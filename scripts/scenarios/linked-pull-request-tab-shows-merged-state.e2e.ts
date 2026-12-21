@@ -10,24 +10,24 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "A linked pull request tab shows the merged state from its detail",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
+  async ({ harpia, app, browser, screen }) => {
+    const project = await harpia.project("demo");
     const input = {
       project,
       title: "Linked changes",
       messages: ["Start"],
     };
     // Replay advertises only its default until discovery publishes the named recordings.
-    const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
+    const thread = await harpia.thread({ ...input, model: "default" }).catch((error: unknown) => {
       if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
         throw error;
       }
-      return t3.thread(input);
+      return harpia.thread(input);
     });
     const key = {
       threadId: ThreadId.make(thread.threadId),
@@ -159,7 +159,7 @@ test(
       { project, url, title, openAt, mergedAt },
     );
     await browser.setViewport({ width: 1440, height: 900 });
-    await t3.open(thread);
+    await harpia.open(thread);
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
     await screen.getByRole("button", "Linked items L", { exact: true }).tap();
     await screen.getByRole("link", new RegExp(`^#42 ${title}`)).tap();

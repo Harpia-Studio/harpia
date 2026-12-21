@@ -88,7 +88,7 @@ describe("mergeProviderInstanceEnvironment", () => {
       }),
   );
 
-  const appDir = "/tmp/.mount_T3-CodXXXX";
+  const appDir = "/tmp/.mount_Harpia-CodXXXX";
   const systemLibraryPath = "/home/ada/lib:/home/ada/.local/lib";
   it.effect.each([
     {

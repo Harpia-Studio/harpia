@@ -46,7 +46,7 @@ import { cn } from "../../lib/cn";
 import { deriveBottomControlInsets } from "../../lib/reserved-regions";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
-import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
+import { HarpiaKeyboardCommands } from "../../native/HarpiaKeyboardCommands";
 import {
   useProjects,
   useServerConfigs,
@@ -142,7 +142,7 @@ function PaletteRow(props: {
       {searchMatchHintLabel(props.item.matchHint.field, m)}:{" "}
       {textDirectionIsolate(props.item.matchHint.text)}
       {splitSearchText(props.item.matchHint.text, props.item.matchHint.ranges).map((part) => (
-        <Text key={part.start} className={cn("text-sm", part.highlighted && "font-t3-bold")}>
+        <Text key={part.start} className={cn("text-sm", part.highlighted && "font-harpia-bold")}>
           {part.text}
         </Text>
       ))}
@@ -194,7 +194,7 @@ function PaletteRow(props: {
                 ? splitSearchText(props.item.title, props.item.titleRanges).map((part) => (
                     <Text
                       key={part.start}
-                      className={cn("text-base", part.highlighted && "font-t3-bold")}
+                      className={cn("text-base", part.highlighted && "font-harpia-bold")}
                     >
                       {part.text}
                     </Text>
@@ -715,7 +715,7 @@ export function CommandPalette(props: {
       onDismiss={handleDismissed}
     >
       <GestureHandlerRootView className="flex-1">
-        <T3KeyboardCommands enabledCommands={PALETTE_COMMANDS} onCommand={onCommand}>
+        <HarpiaKeyboardCommands enabledCommands={PALETTE_COMMANDS} onCommand={onCommand}>
           <KeyboardAvoidingView
             behavior="padding"
             className="flex-1 items-center justify-center py-4"
@@ -830,7 +830,7 @@ export function CommandPalette(props: {
               />
             </GlassSurface>
           </KeyboardAvoidingView>
-        </T3KeyboardCommands>
+        </HarpiaKeyboardCommands>
       </GestureHandlerRootView>
     </Modal>
   );

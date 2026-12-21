@@ -64,7 +64,7 @@ const makeGuest = (origin = "https://accounts.example.com") => {
   return { guest: guest as unknown as Electron.WebContents, mainFrame, handlers, state, call };
 };
 
-const bridgeLayer = layerFor({ t3codeWebAuthn: { browserPasskeys: true } });
+const bridgeLayer = layerFor({ harpiaWebAuthn: { browserPasskeys: true } });
 
 const attestationObject = (authData: ReadonlyArray<number>) => {
   const text = (value: string) => [0x60 + value.length, ...Buffer.from(value)];
@@ -274,7 +274,7 @@ describe("PreviewPasskeys", () => {
       const entitled = yield* PreviewPasskeys.PreviewPasskeys.pipe(
         Effect.provide(
           layerFor({
-            t3codeWebAuthn: {
+            harpiaWebAuthn: {
               touchIdKeychainAccessGroup: "ABC1234567.dev.getharpia.harpia.webauthn",
               browserPasskeys: false,
             },
@@ -293,7 +293,7 @@ describe("PreviewPasskeys", () => {
       const unpackaged = yield* PreviewPasskeys.PreviewPasskeys.pipe(
         Effect.provide(
           layerFor(
-            { t3codeWebAuthn: { touchIdKeychainAccessGroup: "X", browserPasskeys: true } },
+            { harpiaWebAuthn: { touchIdKeychainAccessGroup: "X", browserPasskeys: true } },
             false,
           ),
         ),

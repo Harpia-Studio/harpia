@@ -938,10 +938,10 @@ describe("DesktopWindow", () => {
         // A thread pop-out needs a ticket for its exact name, and a ticket buys one window.
         const popout = {
           url: "about:blank",
-          frameName: "t3-thread-popout:1",
+          frameName: "harpia-thread-popout:1",
         } as Electron.HandlerDetails;
         assert.deepEqual(openHandler(popout), { action: "deny" });
-        yield* desktopWindow.allowThreadPopout("t3-thread-popout:1");
+        yield* desktopWindow.allowThreadPopout("harpia-thread-popout:1");
         assert.deepEqual(openHandler({ ...popout, frameName: "other" }), { action: "deny" });
         const admitted = openHandler(popout);
         assert.strictEqual(admitted.action, "allow");

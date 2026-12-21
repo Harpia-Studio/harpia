@@ -71,14 +71,14 @@ import {
   STUDIO_ARTIFACT_OUTPUT_KEY,
 } from "@harpia/shared/studioArtifact";
 import {
-  compactT3McpToolOutput,
+  compactHarpiaMcpToolOutput,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
 } from "@harpia/shared/toolOutput";
-import { resolveT3McpToolId } from "@harpia/shared/harpiaMcpToolPresentation";
+import { resolveHarpiaMcpToolId } from "@harpia/shared/harpiaMcpToolPresentation";
 import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
 import {
-  CODEX_DIRECT_ONLY_T3_TOOL_SET,
+  CODEX_DIRECT_ONLY_HARPIA_TOOL_SET,
   MCP_DIRECT_TOOLS_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
@@ -280,7 +280,7 @@ const parseModeLimit = (value: string) => {
 const invalidModeLimit = HttpServerResponse.jsonUnsafe(
   {
     error: "invalid_mode_limit",
-    message: "T3-Mode-Limit must be <runtimeMode>/<interactionMode>, e.g. auto/default.",
+    message: "Harpia-Mode-Limit must be <runtimeMode>/<interactionMode>, e.g. auto/default.",
   },
   { status: 400, headers: { "cache-control": "no-store" } },
 );
@@ -1483,13 +1483,13 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
                 }
                 const screenshot =
                   exit._tag === "Success" &&
-                  SCREENSHOT_TOOLS.has(resolveT3McpToolId(toolName) ?? toolName) &&
+                  SCREENSHOT_TOOLS.has(resolveHarpiaMcpToolId(toolName) ?? toolName) &&
                   (yield* mcpSessions.value.areToolResultImagesRecovered(thread.providerInstanceId))
                     ? screenshotToolOutput(exit.value)
                     : undefined;
                 const output =
                   exit._tag === "Success"
-                    ? (screenshot ?? compactT3McpToolOutput(toolName, exit.value))
+                    ? (screenshot ?? compactHarpiaMcpToolOutput(toolName, exit.value))
                     : { isError: true };
                 if (output === undefined) return;
                 const studioRef =
@@ -1805,7 +1805,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
-/** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
+/** Every tool the Harpia MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
   layerOrchestratorToolkit,
@@ -1880,7 +1880,7 @@ const layerToolExposure = Layer.effect(
 const isMcpInternalError = Schema.is(McpSchema.InternalError);
 
 /**
- * Runs a deferred T3 MCP tool by name for ACP harnesses that freeze their tool list
+ * Runs a deferred Harpia MCP tool by name for ACP harnesses that freeze their tool list
  * per turn. Registered directly on `McpServer` so image results pass through intact.
  */
 const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* () {
@@ -1898,7 +1898,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
       inputSchema: {
         type: "object",
         properties: {
-          name: { type: "string", description: "Exact T3 MCP tool name." },
+          name: { type: "string", description: "Exact Harpia MCP tool name." },
           arguments: { type: "object", description: "Arguments object for that tool." },
         },
         required: ["name"],
@@ -1918,7 +1918,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         if (invocation?.thread === undefined) {
           return Effect.fail(
             new McpSchema.InvalidParams({
-              message: "tool_call requires an active T3 thread session.",
+              message: "tool_call requires an active Harpia thread session.",
             }),
           );
         }
@@ -2129,7 +2129,7 @@ const layerDeferredListing = McpServer.visibility(
       if (
         providerSessionId !== undefined &&
         headers[MCP_DIRECT_TOOLS_HEADER]?.trim() === "1" &&
-        !CODEX_DIRECT_ONLY_T3_TOOL_SET.has(target)
+        !CODEX_DIRECT_ONLY_HARPIA_TOOL_SET.has(target)
       ) {
         return false;
       }

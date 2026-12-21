@@ -44,7 +44,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("AUR release", 
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const inherited = yield* HostProcess.Environment;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-aur-release-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-aur-release-" });
       const aur = path.join(root, "packaging/aur");
       yield* fs.copy(path.join(import.meta.dirname, "../packaging/aur"), aur);
       const tools = path.join(root, "tools");
@@ -115,7 +115,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("AUR release", 
         assert.deepEqual(selected.stdout.trim().split("\n"), [
           version.replace("-nightly.", "_nightly."),
           "x86_64 aarch64",
-          `${localName}::https://github.com/pingdotgg/harpia/releases/download/v${version}/${prefix}-${upstreamArch}.AppImage`,
+          `${localName}::https://github.com/Harpia-Studio/harpia/releases/download/v${version}/${prefix}-${upstreamArch}.AppImage`,
           checksum.repeat(64),
           localName,
         ]);

@@ -48,17 +48,17 @@ describe("partitionOnboardingProjects", () => {
 describe("groupOnboardingProjects", () => {
   it("groups clones by origin, keeps local repos separate, and folds non-git folders away", () => {
     const main = candidate("/code/harpia", {
-      git: github("pingdotgg/t3code"),
+      git: github("Harpia-Studio/harpia"),
       threadCount: 79,
       lastActiveAt: "2026-08-21T12:00:00.000Z",
     });
     const clone = candidate("/code/clones/harpia-2", {
-      git: github("pingdotgg/t3code"),
+      git: github("Harpia-Studio/harpia"),
       threadCount: 13,
       lastActiveAt: "2026-08-10T12:00:00.000Z",
     });
     const older = candidate("/code/fleet", {
-      git: github("t3dotgg/fleet"),
+      git: github("Harpia-Studio/fleet"),
       threadCount: 295,
       lastActiveAt: "2026-08-22T00:00:00.000Z",
     });
@@ -77,13 +77,13 @@ describe("groupOnboardingProjects", () => {
       })),
     ).toEqual([
       {
-        label: "t3dotgg/fleet",
+        label: "Harpia-Studio/fleet",
         paths: ["/code/fleet"],
         threadCount: 295,
         lastActiveAt: "2026-08-22T00:00:00.000Z",
       },
       {
-        label: "pingdotgg/t3code",
+        label: "Harpia-Studio/harpia",
         paths: ["/code/harpia", "/code/clones/harpia-2"],
         threadCount: 92,
         lastActiveAt: "2026-08-21T12:00:00.000Z",

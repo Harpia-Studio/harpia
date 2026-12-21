@@ -36,7 +36,7 @@ export interface UsageAccessPrompt extends UsageAccessRequest {
 
 const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${prompt.instanceId}`;
 
-/** Asks before T3 reads an agent's usage files or sign-in. It stays until every agent is answered. */
+/** Asks before Harpia reads an agent's usage files or sign-in. It stays until every agent is answered. */
 export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
   const gt = useGT();
   const messages = useMessages();

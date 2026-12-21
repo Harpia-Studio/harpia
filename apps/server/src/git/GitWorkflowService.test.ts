@@ -74,7 +74,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
   it.effect("finds a name among the refs of every namespace", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ref-named-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-ref-named-" });
       const workflow = yield* GitWorkflowService.GitWorkflowService;
       const driver = yield* GitVcsDriver.GitVcsDriver;
       for (const args of [
@@ -87,7 +87,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
         yield* driver.execute({ operation: "test.setupRepo", cwd, args });
       }
       const found = yield* Effect.forEach(
-        ["main", "feature/topic", "alias", "mirrored", "t3/renamed", "feature/*"],
+        ["main", "feature/topic", "alias", "mirrored", "harpia/renamed", "feature/*"],
         (refName) => workflow.hasRefNamed({ cwd, refName }),
       );
       assert.deepEqual(found, [true, true, true, true, false, false]);
@@ -104,7 +104,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
           Layer.provideMerge(GitVcsDriver.layer),
           Layer.provideMerge(VcsProcess.layer),
           Layer.provideMerge(
-            ServerConfig.layerTest(process.cwd(), { prefix: "t3-ref-named-" }).pipe(
+            ServerConfig.layerTest(process.cwd(), { prefix: "harpia-ref-named-" }).pipe(
               Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
             ),
           ),
@@ -114,12 +114,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
     ),
   );
 
-  it.effect("writes t3-created-from-sha when base is a branch and when base is a raw SHA", () =>
+  it.effect("writes harpia-created-from-sha when base is a branch and when base is a raw SHA", () =>
     Effect.gen(function* () {
       const workflow = yield* GitWorkflowService.GitWorkflowService;
       const driver = yield* GitVcsDriver.GitVcsDriver;
       const path = yield* Path.Path;
-      const { repoDir, worktreesDir, initialSha } = yield* initTempRepo("t3-created-from-sha-");
+      const { repoDir, worktreesDir, initialSha } = yield* initTempRepo("harpia-created-from-sha-");
 
       const fromBranch = yield* workflow.createWorktree({
         cwd: repoDir,
@@ -135,7 +135,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
         initialSha,
       );
 
-      // Without baseRefName (or from a raw SHA), base is null; t3-created-from-sha must still record.
+      // Without baseRefName (or from a raw SHA), base is null; harpia-created-from-sha must still record.
       const fromSha = yield* workflow.createWorktree({
         cwd: repoDir,
         refName: initialSha,
@@ -145,7 +145,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       assert.equal(fromSha.worktree.refName, "feat/from-sha");
       assert.equal(yield* driver.readBranchBase(repoDir, "feat/from-sha"), null);
       assert.equal(yield* workflow.readBranchCreatedFromSha(repoDir, "feat/from-sha"), initialSha);
-    }).pipe(Effect.scoped, Effect.provide(testLayer("t3-created-from-sha-"))),
+    }).pipe(Effect.scoped, Effect.provide(testLayer("harpia-created-from-sha-"))),
   );
 
   it.effect("preflightLand detects conflicts without mutating either checkout", () =>
@@ -154,7 +154,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       const path = yield* Path.Path;
       const workflow = yield* GitWorkflowService.GitWorkflowService;
       const driver = yield* GitVcsDriver.GitVcsDriver;
-      const { repoDir, worktreesDir } = yield* initTempRepo("t3-preflight-conflict-");
+      const { repoDir, worktreesDir } = yield* initTempRepo("harpia-preflight-conflict-");
 
       const wt = yield* workflow.createWorktree({
         cwd: repoDir,
@@ -220,7 +220,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       );
       assert.equal((yield* driver.statusDetailsLocal(repoDir)).hasWorkingTreeChanges, false);
       assert.equal((yield* driver.statusDetailsLocal(wtPath)).hasWorkingTreeChanges, false);
-    }).pipe(Effect.scoped, Effect.provide(testLayer("t3-preflight-conflict-"))),
+    }).pipe(Effect.scoped, Effect.provide(testLayer("harpia-preflight-conflict-"))),
   );
 
   it.effect("landBranch succeeds for ff-only, merge, and squash (with diverged main)", () =>
@@ -229,7 +229,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       const path = yield* Path.Path;
       const workflow = yield* GitWorkflowService.GitWorkflowService;
       const driver = yield* GitVcsDriver.GitVcsDriver;
-      const { repoDir, worktreesDir } = yield* initTempRepo("t3-land-strategies-");
+      const { repoDir, worktreesDir } = yield* initTempRepo("harpia-land-strategies-");
 
       // 1. ff-only
       const ffWt = yield* workflow.createWorktree({
@@ -350,7 +350,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
         "line1-main\nline2\nline3\nline4\nline5-squash\n",
       );
       assert.equal(yield* fileSystem.readFileString(path.join(repoDir, "sq.txt")), "squashed\n");
-    }).pipe(Effect.scoped, Effect.provide(testLayer("t3-land-strategies-"))),
+    }).pipe(Effect.scoped, Effect.provide(testLayer("harpia-land-strategies-"))),
   );
 
   it.effect("aborts cleanly on conflict and supports rollbackLand to preMergeHeadSha", () =>
@@ -359,7 +359,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       const path = yield* Path.Path;
       const workflow = yield* GitWorkflowService.GitWorkflowService;
       const driver = yield* GitVcsDriver.GitVcsDriver;
-      const { repoDir, worktreesDir } = yield* initTempRepo("t3-land-conflict-rollback-");
+      const { repoDir, worktreesDir } = yield* initTempRepo("harpia-land-conflict-rollback-");
 
       const conflictWt = yield* workflow.createWorktree({
         cwd: repoDir,
@@ -453,7 +453,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
         landed.preMergeHeadSha,
       );
       assert.equal(yield* fileSystem.exists(path.join(repoDir, "rollback.txt")), false);
-    }).pipe(Effect.scoped, Effect.provide(testLayer("t3-land-conflict-rollback-"))),
+    }).pipe(Effect.scoped, Effect.provide(testLayer("harpia-land-conflict-rollback-"))),
   );
 
   it.effect("refuses dirty worktree, dirty root checkout, and busy checkout guard", () =>
@@ -462,7 +462,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       const path = yield* Path.Path;
       const workflow = yield* GitWorkflowService.GitWorkflowService;
       const driver = yield* GitVcsDriver.GitVcsDriver;
-      const { repoDir, worktreesDir } = yield* initTempRepo("t3-land-guards-");
+      const { repoDir, worktreesDir } = yield* initTempRepo("harpia-land-guards-");
 
       const wt = yield* workflow.createWorktree({
         cwd: repoDir,
@@ -527,6 +527,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
         }),
       );
       assert.isTrue(Exit.isFailure(busyExit));
-    }).pipe(Effect.scoped, Effect.provide(testLayer("t3-land-guards-"))),
+    }).pipe(Effect.scoped, Effect.provide(testLayer("harpia-land-guards-"))),
   );
 });

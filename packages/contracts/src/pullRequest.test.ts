@@ -47,10 +47,10 @@ const LIST_RESULT: PullRequestListResult = {
       host: "github.com",
       projectId: "project-1" as PullRequestListResult["entries"][number]["projectId"],
       projectTitle: "harpia",
-      repository: "pingdotgg/t3code",
+      repository: "Harpia-Studio/harpia",
       number: 1,
       title: "Add a pull requests page",
-      url: "https://github.com/pingdotgg/harpia/pull/1",
+      url: "https://github.com/Harpia-Studio/harpia/pull/1",
       author: { login: "octocat", name: null, avatarUrl: null },
       headBranch: "feat/page",
       baseBranch: "main",
@@ -67,7 +67,7 @@ const LIST_RESULT: PullRequestListResult = {
   ],
   errors: [],
   truncated: false,
-  nextCursors: { "github.com pingdotgg/t3code": "2026-07-02T00:00:00Z|1|1" },
+  nextCursors: { "github.com Harpia-Studio/harpia": "2026-07-02T00:00:00Z|1|1" },
 };
 
 describe("PullRequestListResult", () => {

@@ -75,7 +75,7 @@ import {
 import type { ThreadRunSummary } from "@harpia/client-runtime/state/shell";
 import type { ThreadHistoryGapSeam } from "@harpia/client-runtime/state/threads";
 import type { ToolCallVisibility } from "@harpia/contracts/settings";
-import { resolveT3McpToolDefinition } from "@harpia/shared/harpiaMcpToolPresentation";
+import { resolveHarpiaMcpToolDefinition } from "@harpia/shared/harpiaMcpToolPresentation";
 import { compactDynamicToolOutput } from "@harpia/shared/toolOutput";
 import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@harpia/shared/htmlRender";
 import type { StudioArtifactReference } from "@harpia/shared/studioArtifact";
@@ -1721,7 +1721,7 @@ function withoutSubagentDelegationRows(entries: ReadonlyArray<TimelineEntry>) {
       item?.type !== "dynamic_tool" ||
       item.runId === null ||
       (item.status !== "running" && item.status !== "completed") ||
-      resolveT3McpToolDefinition(item.toolName, item.input)?.summaryAction !== "delegate"
+      resolveHarpiaMcpToolDefinition(item.toolName, item.input)?.summaryAction !== "delegate"
     )
       return true;
     const output = compactDynamicToolOutput(item.output);

@@ -54,7 +54,7 @@ afterAll(() => NodeFS.rmSync(devServerHome, { recursive: true, force: true }));
 
 const devServerInput = {
   mode: "dev:server",
-  t3Home: devServerHome,
+  harpiaHome: devServerHome,
   browser: undefined,
   autoBootstrapProjectFromCwd: undefined,
   logWebSocketEvents: undefined,
@@ -79,7 +79,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             baseEnv: { HARPIA_DEV_WEB_HOST: "::1" },
             serverOffset: 0,
             webOffset: 0,
-            t3Home: undefined,
+            harpiaHome: undefined,
             browser: undefined,
             autoBootstrapProjectFromCwd: undefined,
             logWebSocketEvents: undefined,
@@ -98,7 +98,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           mode: "dev",
           serverOffset: 0,
           webOffset: 0,
-          t3Home: undefined,
+          harpiaHome: undefined,
           browser: undefined,
           autoBootstrapProjectFromCwd: undefined,
           logWebSocketEvents: undefined,
@@ -127,7 +127,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           },
           serverOffset: 0,
           webOffset: 0,
-          t3Home: undefined,
+          harpiaHome: undefined,
           browser: undefined,
           autoBootstrapProjectFromCwd: undefined,
           logWebSocketEvents: undefined,
@@ -147,14 +147,14 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
       }),
     );
 
-    it.effect("drops an inherited HARPIA_HOST and HARPIA_LAN from a parent T3 server", () =>
+    it.effect("drops an inherited HARPIA_HOST and HARPIA_LAN from a parent Harpia server", () =>
       Effect.gen(function* () {
         const env = yield* createDevRunnerEnv({
           mode: "dev",
           baseEnv: { HARPIA_PORT: "3773", HARPIA_HOST: "0.0.0.0", HARPIA_LAN: "true" },
           serverOffset: 0,
           webOffset: 0,
-          t3Home: undefined,
+          harpiaHome: undefined,
           browser: undefined,
           autoBootstrapProjectFromCwd: undefined,
           logWebSocketEvents: undefined,
@@ -188,16 +188,16 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
   });
 
   describe("runDevRunnerWithInput", () => {
-    it.effect("expands a home-relative T3 home the way the server does", () =>
+    it.effect("expands a home-relative Harpia home the way the server does", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        const homeFor = (t3Home: string) =>
+        const homeFor = (harpiaHome: string) =>
           createDevRunnerEnv({
             mode: "dev",
             baseEnv: {},
             serverOffset: 0,
             webOffset: 0,
-            t3Home,
+            harpiaHome,
             browser: undefined,
             autoBootstrapProjectFromCwd: undefined,
             logWebSocketEvents: undefined,
@@ -209,16 +209,16 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             Effect.map((env) => env.HARPIA_HOME),
           );
 
-        assert.equal(yield* homeFor("~/t3-dev"), path.join("/home/dev", "t3-dev"));
+        assert.equal(yield* homeFor("~/harpia-dev"), path.join("/home/dev", "harpia-dev"));
         assert.equal(yield* homeFor("~"), "/home/dev");
-        assert.equal(yield* homeFor("~\\t3-dev"), path.join("/home/dev", "t3-dev"));
-        assert.equal(yield* homeFor("  ~/t3-dev  "), path.join("/home/dev", "t3-dev"));
-        assert.equal(yield* homeFor("~someone/t3-dev"), path.resolve("~someone/t3-dev"));
-        assert.equal(yield* homeFor("relative/t3-dev"), path.resolve("relative/t3-dev"));
-        assert.equal(yield* homeFor("/tmp/t3-dev"), path.resolve("/tmp/t3-dev"));
+        assert.equal(yield* homeFor("~\\harpia-dev"), path.join("/home/dev", "harpia-dev"));
+        assert.equal(yield* homeFor("  ~/harpia-dev  "), path.join("/home/dev", "harpia-dev"));
+        assert.equal(yield* homeFor("~someone/harpia-dev"), path.resolve("~someone/harpia-dev"));
+        assert.equal(yield* homeFor("relative/harpia-dev"), path.resolve("relative/harpia-dev"));
+        assert.equal(yield* homeFor("/tmp/harpia-dev"), path.resolve("/tmp/harpia-dev"));
         // An explicit ~/.harpia would put state in the live userdata; leaving it implicit selects ~/.harpia/dev.
         assert.equal(yield* homeFor("~/.harpia"), undefined);
-        assert.equal(yield* homeFor("/home/dev/.t3/"), undefined);
+        assert.equal(yield* homeFor("/home/dev/.harpia/"), undefined);
       }),
     );
 
@@ -317,10 +317,10 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
       );
     });
 
-    describe("t3 home precedence", () => {
+    describe("harpia home precedence", () => {
       const makeWorktree = Effect.acquireRelease(
         Effect.sync(() => {
-          const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-devrunner-"));
+          const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "harpia-devrunner-"));
           NodeFS.writeFileSync(
             NodePath.join(root, ".git"),
             "gitdir: /elsewhere/.git/worktrees/x\n",
@@ -331,7 +331,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
       );
 
       const spawnedHome = (input: {
-        readonly t3Home: string | undefined;
+        readonly harpiaHome: string | undefined;
         readonly cwd: string;
         readonly ambientHome: string | undefined;
       }) =>
@@ -349,7 +349,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             }),
           );
 
-          yield* runDevRunnerWithInput({ ...devServerInput, t3Home: input.t3Home }).pipe(
+          yield* runDevRunnerWithInput({ ...devServerInput, harpiaHome: input.harpiaHome }).pipe(
             Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
             Effect.provideService(HostProcess.Platform, "linux"),
             Effect.provideService(HostProcess.WorkingDirectory, input.cwd),
@@ -364,12 +364,12 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           return captured?.HARPIA_HOME;
         });
 
-      it.effect("prefers the worktree .t3 over an ambient HARPIA_HOME", () =>
+      it.effect("prefers the worktree .harpia over an ambient HARPIA_HOME", () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
           const root = yield* makeWorktree;
           const home = yield* spawnedHome({
-            t3Home: undefined,
+            harpiaHome: undefined,
             cwd: root,
             ambientHome: path.join(root, "ambient-home"),
           });
@@ -397,7 +397,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
                   return Effect.succeed(mockProcess(0));
                 }),
               );
-              yield* runDevRunnerWithInput({ ...devServerInput, t3Home: undefined, seed }).pipe(
+              yield* runDevRunnerWithInput({ ...devServerInput, harpiaHome: undefined, seed }).pipe(
                 Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
                 Effect.provideService(HostProcess.Platform, "linux"),
                 Effect.provideService(HostProcess.WorkingDirectory, root),

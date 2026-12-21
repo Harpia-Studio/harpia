@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
-import { PI_T3_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
+import { PI_HARPIA_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
 
 interface RegisteredTool {
   readonly name: string;
@@ -70,7 +70,7 @@ export async function loadMcpBridge(
   const tools: RegisteredTool[] = [];
   const requests: Array<{ readonly method: string; readonly params?: unknown }> = [];
   let activeTools = ["read"];
-  let bridgeSourcePath = "/fixture/pi-t3-extension.ts";
+  let bridgeSourcePath = "/fixture/pi-harpia-extension.ts";
   const transports: Array<{
     readonly url: string;
     readonly authorization: string;
@@ -96,19 +96,19 @@ export async function loadMcpBridge(
     outputSchema: { type: "object", properties: { count: { type: "number" } } },
   }));
   const source = NodeModule.stripTypeScriptTypes(
-    PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+    PI_HARPIA_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
       "export default async function",
       "async function",
     ),
   );
-  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+  await NodeVM.runInNewContext(`${source}\nharpiaMcpExtension(pi)`, {
     process: {
       env: {
-        T3_MCP_BROWSER_TOOLS: options.browserToolsAvailable ? "1" : "0",
-        T3_MCP_URL: "http://fixture.invalid/mcp",
-        T3_MCP_BEARER_TOKEN: "fixture-token",
-        T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
-        T3_PI_RUNTIME_MODE: options.runtimeMode,
+        HARPIA_MCP_BROWSER_TOOLS: options.browserToolsAvailable ? "1" : "0",
+        HARPIA_MCP_URL: "http://fixture.invalid/mcp",
+        HARPIA_MCP_BEARER_TOKEN: "fixture-token",
+        HARPIA_PI_MCP_EXTENSION_PATH: "/fixture/pi-harpia-extension.ts",
+        HARPIA_PI_RUNTIME_MODE: options.runtimeMode,
       },
     },
     AbortSignal,

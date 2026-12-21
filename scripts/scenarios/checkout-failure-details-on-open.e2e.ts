@@ -4,13 +4,13 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "Opening a failed worktree thread shows checkout details",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("failed-checkout", {
+  async ({ harpia, app, browser, screen }) => {
+    const project = await harpia.project("failed-checkout", {
       "harpia.json": JSON.stringify({ worktreeSparsePatternsPath: "missing-patterns.txt" }),
     });
     await runPromise(
@@ -67,9 +67,9 @@ test(
       snapshot.value?.phase !== "failed" ||
       snapshot.value.worktreePath !== null
     ) {
-      throw new Error("The checkout did not fail before T3 recorded a worktree");
+      throw new Error("The checkout did not fail before Harpia recorded a worktree");
     }
-    await t3.open(thread);
+    await harpia.open(thread);
     await screen.getByRole("button", "Retry", { exact: true }).waitFor();
     await app.screenshot("checkout-failure-on-open");
     await expect(

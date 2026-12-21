@@ -1,6 +1,6 @@
 {
   "bcbc7a8ea8ec9aa2": "Harpia failed to start",
-  "eb7a98801da6a8d7": "Den här T3-hemkatalogen är inte tillgänglig",
+  "e9248ae228b229e5": "This Harpia home is unavailable",
   "a296e790f9a214aa": ["Byt till ", ["requestedApp"], "?"],
   "0ce4afa127b42905": [
     "Vid bytet stängs ",
@@ -56,25 +56,25 @@
   "cb62e480f60da446": "Harpia will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
   "7fc07aafd86a2874": "Falling back to the Windows backend so Harpia can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
-  "5ff80a4850460cbe": "Another Harpia server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's T3 home to each command. Then reopen Harpia. You can also set a separate HARPIA_HOME and pair with the running server.",
-  "f61c865679c31b7b": [
-    "The Harpia background service is using this T3 home (PID ",
+  "acea8cc02091b1f7": "Another Harpia server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `harpia update`. If the older launcher cannot update, run `harpia service uninstall` and optionally reinstall with `harpia service install` from a current CLI. Use `npx harpia@latest` if `harpia` is missing or outdated, and pass `--base-dir` with the service's Harpia home to each command. Then reopen Harpia. You can also set a separate HARPIA_HOME and pair with the running server.",
+  "424290e97a886303": [
+    "The Harpia background service is using this Harpia home (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this T3 home, and reopen Harpia. You can also set a separate HARPIA_HOME and pair with the running server."
+    "). Stop it with `harpia service uninstall`, passing `--base-dir` with this Harpia home, and reopen Harpia. You can also set a separate HARPIA_HOME and pair with the running server."
   ],
-  "9c1c9105c30d5efd": [
-    "The Harpia background service is using this T3 home (PID ",
+  "7b82b7f4d2083022": [
+    "The Harpia background service is using this Harpia home (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this T3 home, and reopen Harpia. You can also set a separate HARPIA_HOME and pair with the running server."
+    "). Stop it with `harpia service uninstall`, passing `--base-dir` with this Harpia home, and reopen Harpia. You can also set a separate HARPIA_HOME and pair with the running server."
   ],
-  "2bd50a42bc5b3695": [
-    "Another Harpia server (for example `t3 serve`, or one started over SSH) is using this T3 home (PID ",
+  "132a4eef20f2247d": [
+    "Another Harpia server (for example `harpia serve`, or one started over SSH) is using this Harpia home (PID ",
     ["pid"],
     ", port ",
     ["port"],
@@ -82,8 +82,8 @@
     ["version"],
     "). If a Harpia app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Harpia. You can also set a separate HARPIA_HOME and pair with the running server."
   ],
-  "a62e280af54e9a5a": [
-    "Another Harpia server (for example `t3 serve`, or one started over SSH) is using this T3 home (PID ",
+  "21c2d12e71a72a3d": [
+    "Another Harpia server (for example `harpia serve`, or one started over SSH) is using this Harpia home (PID ",
     ["pid"],
     ", port ",
     ["port"],

@@ -234,7 +234,7 @@ it.effect("mints a Harpia Connect credential under the host's device approval se
         typ: RELAY_MINT_REQUEST_TYP,
         payload: {
           iss: "https://relay.test",
-          aud: "t3-env:environment-1",
+          aud: "harpia-env:environment-1",
           sub: "cloud-user-1",
           // Longer than a file name can be, and not one: the marker is named by a digest.
           jti: "../mint-jti-1".padEnd(300, "x"),
@@ -330,7 +330,7 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
       onHttpRequest: (url, stored) => {
         seenUrls.push(url);
         if (url.endsWith("/link")) {
-          // Simulate CLI `t3 connect unlink` removing the request while `/link` is in flight.
+          // Simulate CLI `harpia connect unlink` removing the request while `/link` is in flight.
           stored.delete(CLOUD_HOST_REQUEST_SECRET);
           return Response.json({
             ok: true,
@@ -343,7 +343,7 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
             },
             endpointRuntime: null,
             relayIssuer: "https://relay.test",
-            environmentCredential: "t3env_new_credential",
+            environmentCredential: "harpiaenv_new_credential",
             cloudMintPublicKey: cloudMintKeys.publicKey,
           });
         }
@@ -410,7 +410,7 @@ it.effect("keeps a new link retryable when the tunnel config cannot be saved", (
       const error = yield* applyRelayConfig({
         relayUrl: "https://relay.test",
         cloudUserId: "cloud-user-2",
-        environmentCredential: "t3env_new_credential",
+        environmentCredential: "harpiaenv_new_credential",
         cloudMintPublicKey: cloudMintKeys.publicKey,
         endpointRuntime: { providerKind: "cloudflare_tunnel", connectorToken: "test-token" },
       }).pipe(Effect.flip);

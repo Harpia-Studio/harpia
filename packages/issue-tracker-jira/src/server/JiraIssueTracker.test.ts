@@ -423,7 +423,7 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
-  // https://github.com/pingdotgg/harpia/pull/38003#issuecomment-7101618257
+  // https://github.com/Harpia-Studio/harpia/pull/38003#issuecomment-7101618257
   it.effect(
     "posts a service desk comment as an internal note unless it replies to the customer",
     () =>

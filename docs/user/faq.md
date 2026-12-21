@@ -4,12 +4,12 @@
 
 No. A harness turns an LLM into an agent (tools, execution loop, and results)—like Claude Code's Agent SDK or Codex App Server. Harpia drives those harnesses through one fast interface; it does not work without at least one installed agent.
 
-Bring your own: Claude Code, Codex, Grok Build, OpenCode, Google Antigravity, Kiro, Pi, Muse Code, fx, or any [ACP agent](./providers-acp.md). See [Provider setup](./install.md#providers). (Longer read: [What is a harness?](https://t3.gg/blog/post/what-is-a-harness))
+Bring your own: Claude Code, Codex, Grok Build, OpenCode, Google Antigravity, Kiro, Pi, Muse Code, fx, or any [ACP agent](./providers-acp.md). See [Provider setup](./install.md#providers). (Longer read: [What is a harness?](https://getharpia.dev/blog/post/what-is-a-harness))
 
 ## Why use Harpia instead of Claude Code or the Codex app?
 
 - **Bring your own subscription**: Use Claude, Codex, and every other agent you already have installed in one place.
-- **Remote-first**: Run `t3 up` on any box and drive it from anywhere.
+- **Remote-first**: Run `harpia up` on any box and drive it from anywhere.
 - **Native mobile app**: Approve steps, review PRs, and steer threads from iOS and Android.
 - **Open source (MIT)**: Fork the source code under your own branding if you ever want something different.
 
@@ -27,7 +27,7 @@ Yes, for the source code. The [Apache License 2.0](https://github.com/Harpia-Stu
 
 ## Can I connect more than 3 machines with Harpia Connect?
 
-Yes. Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat**: T3 Chat Pro raises the limit to 10 machines, and Premier raises it to 100. See [More machines with T3 Chat](./remote-access.md#more-machines-with-t3-chat).
+Yes. Link a paid Harpia Classic account from your account menu → **Harpia Classic → Link Harpia Classic**: Harpia Classic Pro raises the limit to 10 machines, and Premier raises it to 100. See [More machines with Harpia Classic](./remote-access.md#more-machines-with-harpia-classic).
 
 ## Why is my Claude 5-hour limit draining so fast?
 
@@ -35,15 +35,15 @@ Since v0.1.7, Claude in Harpia drains your 5-hour limit at the same rate as Clau
 
 ## How do I use Harpia remotely?
 
-Your agents run wherever the Harpia server runs (desktop, server, or VPS). Run `t3 up` on that machine and connect via Harpia Connect, LAN, Tailscale, or [app.getharpia.dev](https://app.getharpia.dev). See [Remote access](./remote-access.md).
+Your agents run wherever the Harpia server runs (desktop, server, or VPS). Run `harpia up` on that machine and connect via Harpia Connect, LAN, Tailscale, or [app.getharpia.dev](https://app.getharpia.dev). See [Remote access](./remote-access.md).
 
 ## How do I use Harpia on my phone?
 
-Install the [iOS](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=dev.getharpia.t3code) app and connect it to your computer with Harpia Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
+Install the [iOS](https://apps.apple.com/us/app/harpia-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=dev.getharpia.harpia) app and connect it to your computer with Harpia Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
 
 ## Why does Harpia Connect keep disconnecting?
 
-Open **Settings → Environments**, select the machine, and choose **Details**—the first failed check identifies the cause. See [Harpia Connect troubleshooting](./t3-connect-troubleshooting.md). Tailscale also works great as a direct fallback.
+Open **Settings → Environments**, select the machine, and choose **Details**—the first failed check identifies the cause. See [Harpia Connect troubleshooting](./harpia-connect-troubleshooting.md). Tailscale also works great as a direct fallback.
 
 ## Will I get banned for using my subscription?
 
@@ -61,9 +61,9 @@ Yes. Add another provider instance in **Settings → Providers** with its own en
 
 No. Harpia focuses on frontier coding agents.
 
-## Does my code go to T3 servers?
+## Does my code go to Harpia servers?
 
-No. Code and prompts go directly from your machine to your chosen provider. With Harpia Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); T3's relay coordinates the link without proxying your HTTP/WebSocket sessions.
+No. Code and prompts go directly from your machine to your chosen provider. With Harpia Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); Harpia's relay coordinates the link without proxying your HTTP/WebSocket sessions.
 
 Harpia sends basic product usage events (provider, model, token totals—no prompts or file contents). Disable with `HARPIA_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1`. See [Product usage data](./telemetry.md).
 
@@ -77,7 +77,7 @@ Yes—on-device speech on iOS, Android, and macOS 26+ desktop, or via a paired e
 
 ## Does it work on Windows, Mac, and Linux?
 
-Yes, all three (desktop app and CLI). Note: there is no standalone `t3` binary for Intel Macs (use the desktop app there), and Windows users can also run agents inside WSL. See [Install](./install.md).
+Yes, all three (desktop app and CLI). Note: there is no standalone `harpia` binary for Intel Macs (use the desktop app there), and Windows users can also run agents inside WSL. See [Install](./install.md).
 
 ## Why is my provider not showing up?
 

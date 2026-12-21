@@ -1139,7 +1139,7 @@ describe("source control tools", () => {
   it.effect("opens a PR from a project folder that is a repository without a remote", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-root-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-pr-root-" });
       yield* fs.makeDirectory(`${root}/.git`);
       const opened: Array<string> = [];
       const harness = yield* makeHarness({

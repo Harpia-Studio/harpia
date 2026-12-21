@@ -57,7 +57,7 @@ const CLIENT_TRACING_RESOURCE = {
     "service.namespace": "harpia",
     "service.instance.id": ClientTracer.serviceInstanceId,
     ...releaseResourceAttributes(RELEASE_CHANNEL),
-    "service.runtime": "t3-web",
+    "service.runtime": "harpia-web",
     "harpia.client.surface": isElectron ? "desktop" : "web",
     "service.version": APP_VERSION,
     ...browserResourceAttributes(),

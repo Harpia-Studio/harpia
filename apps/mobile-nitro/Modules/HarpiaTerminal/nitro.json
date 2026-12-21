@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "harpiaterminal"],
+  "apple": {
+    "moduleName": "HarpiaTerminal"
+  },
+  "android": {
+    "namespace": ["app", "harpiaterminal"],
+    "cxxLibName": "HarpiaTerminal"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/Vendor"]
+}

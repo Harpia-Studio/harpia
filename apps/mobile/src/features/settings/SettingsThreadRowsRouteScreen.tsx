@@ -86,14 +86,14 @@ function useSampleChipContent(): ThreadRowItemContent {
   return {
     environmentId: SAMPLE_ENVIRONMENT_ID,
     title,
-    titleClassName: "text-base font-t3-medium text-foreground",
+    titleClassName: "text-base font-harpia-medium text-foreground",
     project: {
       title: "harpia",
-      projectIcon: { kind: "monogram", text: "T3", color: "blue" },
+      projectIcon: { kind: "monogram", text: "Harpia", color: "blue" },
       workspaceRoot: null,
       faviconPath: null,
     },
-    branch: "t3/mobile-workflows",
+    branch: "harpia/mobile-workflows",
     isWorktree: true,
     issues: [{ displayKey: "#41" }, { displayKey: "#42" }],
     pr: presentThreadPr(
@@ -102,7 +102,7 @@ function useSampleChipContent(): ThreadRowItemContent {
         title,
         url: "https://example.com/pull/18642",
         baseRef: "main",
-        headRef: "t3/mobile-workflows",
+        headRef: "harpia/mobile-workflows",
         state: "merged",
       },
       null,
@@ -165,8 +165,8 @@ function PictureChoice(props: {
           className={cn(
             "shrink",
             props.selected
-              ? "font-t3-bold text-foreground"
-              : "font-t3-medium text-foreground-muted",
+              ? "font-harpia-bold text-foreground"
+              : "font-harpia-medium text-foreground-muted",
           )}
         >
           {props.label}
@@ -303,7 +303,7 @@ export function SettingsThreadRowsRouteScreen() {
       >
         <View className="gap-2">
           <View className="flex-row items-center justify-between gap-2 px-2">
-            <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+            <Text textRole="footnote" className="font-harpia-medium text-foreground-muted">
               {gt({ context: "sample of how thread rows look" })`Preview`}
             </Text>
             <Pressable
@@ -319,7 +319,7 @@ export function SettingsThreadRowsRouteScreen() {
                 size={13}
                 tintColorClassName="accent-primary-text"
               />
-              <Text className="text-sm font-t3-medium text-primary-text">
+              <Text className="text-sm font-harpia-medium text-primary-text">
                 {gt({ context: "make a new random set of sample threads" })`Randomize`}
               </Text>
             </Pressable>
@@ -347,8 +347,8 @@ export function SettingsThreadRowsRouteScreen() {
                     className={cn(
                       "text-xs",
                       active
-                        ? "font-t3-bold text-foreground"
-                        : "font-t3-medium text-foreground-muted",
+                        ? "font-harpia-bold text-foreground"
+                        : "font-harpia-medium text-foreground-muted",
                     )}
                   >
                     {label}
@@ -443,7 +443,7 @@ export function SettingsThreadRowsRouteScreen() {
               style={{ opacity: ready ? 1 : 0.4 }}
             >
               <SymbolView name="plus" size={14} tintColorClassName="accent-primary-text" />
-              <Text className="font-t3-medium text-primary-text">
+              <Text className="font-harpia-medium text-primary-text">
                 {gt({ context: "flexible empty space in a layout" })`Spacer`}
               </Text>
             </Pressable>
@@ -460,7 +460,7 @@ export function SettingsThreadRowsRouteScreen() {
           />
         </SettingsSection>
         <View className="gap-2">
-          <Text textRole="footnote" className="px-2 font-t3-medium text-foreground-muted">
+          <Text textRole="footnote" className="px-2 font-harpia-medium text-foreground-muted">
             {gt`Row height`}
           </Text>
           <View className="flex-row gap-2.5">

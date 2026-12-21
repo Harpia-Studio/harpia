@@ -66,10 +66,10 @@ describe("filesystem read access", () => {
 
 describe("filesystem browse model", () => {
   it("derives the browse target and navigation state", () => {
-    expect(getFilesystemBrowsePath("~/projects/t3")).toEqual({
+    expect(getFilesystemBrowsePath("~/projects/harpia")).toEqual({
       isBrowsing: true,
       directoryPath: "~/projects/",
-      filterQuery: "t3",
+      filterQuery: "harpia",
       parentPath: "~/",
       canBrowseUp: true,
     });
@@ -110,7 +110,9 @@ describe("filesystem browse model", () => {
     });
     expect(getFilesystemBrowseTabCompletion([], "x")).toBeNull();
     // The list also shows substring and fuzzy matches; Tab completes only the typed name.
-    expect(getFilesystemBrowseTabCompletion([entry("harpia"), entry("my-harpia")], "t3")).toEqual({
+    expect(
+      getFilesystemBrowseTabCompletion([entry("harpia"), entry("my-harpia")], "harpia"),
+    ).toEqual({
       name: "harpia",
       isComplete: true,
     });
@@ -202,9 +204,9 @@ describe("browse entry filtering", () => {
     filterFilesystemBrowseEntries(entries, query).visibleEntries.map((entry) => entry.name);
 
   it("matches substrings and subsequences, best match first", () => {
-    expect(names("code")).toEqual(["harpia", "Harpia-old", "my-harpia"]);
-    expect(names("t3c")).toEqual(["harpia", "Harpia-old", "my-harpia"]);
-    expect(names("tcd")).toEqual(["harpia", "Harpia-old", "my-harpia"]);
+    expect(names("pia")).toEqual(["harpia", "Harpia-old", "my-harpia"]);
+    expect(names("har")).toEqual(["harpia", "Harpia-old", "my-harpia"]);
+    expect(names("hrp")).toEqual(["harpia", "Harpia-old", "my-harpia"]);
     expect(names("xyz")).toEqual([]);
   });
 });

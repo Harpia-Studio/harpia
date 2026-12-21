@@ -283,7 +283,7 @@ it.effect(
             scenario,
           );
         }
-        assert.equal(yield* branchConfig("t3-merge-base"), expected.base, scenario);
+        assert.equal(yield* branchConfig("harpia-merge-base"), expected.base, scenario);
       }
     }).pipe(Effect.provide(layerTest)),
 );
@@ -426,7 +426,7 @@ it.effect.each([
       if (scenario !== "restart") {
         // Simulate a failed Git admin directory write without relying on Unix permissions.
         const admin = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
-        yield* fs.remove(path.join(admin, "t3-submodules-pending"));
+        yield* fs.remove(path.join(admin, "harpia-submodules-pending"));
       }
 
       const notes = path.join(worktreePath, "notes.md");
@@ -454,7 +454,7 @@ it.effect.each([
 );
 
 it.effect(
-  "recreates a worktree from default branch with fresh t3-created-from-sha after merged branch deletion",
+  "recreates a worktree from default branch with fresh harpia-created-from-sha after merged branch deletion",
   () =>
     Effect.gen(function* () {
       const { fs, path, workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
@@ -475,7 +475,7 @@ it.effect(
         yield* git(workspaceRoot, [
           "config",
           "--get",
-          `branch.${thread.branch}.t3-created-from-sha`,
+          `branch.${thread.branch}.harpia-created-from-sha`,
         ]),
         mainTip,
       );

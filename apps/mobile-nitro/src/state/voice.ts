@@ -26,7 +26,7 @@ import {
   type VoiceTranscriptionDestination,
 } from "@harpia/contracts";
 import { effectiveSpeechLanguage } from "@harpia/shared/speech";
-import { T3Voice } from "app-t3voice";
+import { HarpiaVoice } from "app-harpiavoice";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, type HttpClient } from "effect/http";
 import * as Option from "effect/Option";
@@ -49,8 +49,8 @@ import { preferencesAtom } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, sessionHasScope } from "./server.ts";
 
-let nativeVoice: T3Voice | undefined;
-export const getNativeVoice = (): T3Voice => (nativeVoice ??= new T3Voice());
+let nativeVoice: HarpiaVoice | undefined;
+export const getNativeVoice = (): HarpiaVoice => (nativeVoice ??= new HarpiaVoice());
 
 const storedGrant = Atom.make(Effect.promise(readVoiceGrant)).pipe(
   Atom.keepAlive,

@@ -78,6 +78,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("telemetry identi
         ),
         { distinctId: installId, installId },
       );
-    }).pipe(Effect.provide(layerIdentity("t3-telemetry-identify-install-"))),
+    }).pipe(Effect.provide(layerIdentity("harpia-telemetry-identify-install-"))),
   );
 });

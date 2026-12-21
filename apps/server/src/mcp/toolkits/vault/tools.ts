@@ -58,7 +58,7 @@ const VaultRunCliTool = Tool.make("harpia_vault_run_cli", {
 
 const VaultHttpTool = Tool.make("harpia_vault_http", {
   description:
-    "Send an HTTP request through the T3 API Keys Gateway. The server injects auth for allowed hosts without exposing keys and scrubs the response.",
+    "Send an HTTP request through the Harpia API Keys Gateway. The server injects auth for allowed hosts without exposing keys and scrubs the response.",
   parameters: VaultExecuteHttpInput,
   success: VaultExecuteHttpResult,
   failure: VaultToolFailure,

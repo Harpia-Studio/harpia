@@ -21,11 +21,13 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ServerConfig from "../config.ts";
 
 function checkpointRefForThreadTurn(threadId: ThreadId, turnCount: number): CheckpointRef {
-  return CheckpointRef.make(`refs/t3/checkpoints/${Base64Url.encode(threadId)}/turn/${turnCount}`);
+  return CheckpointRef.make(
+    `refs/harpia/checkpoints/${Base64Url.encode(threadId)}/turn/${turnCount}`,
+  );
 }
 
 const layerServerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
-  prefix: "t3-checkpoint-store-test-",
+  prefix: "harpia-checkpoint-store-test-",
 });
 const layerVcsProcessTest = VcsProcess.layer.pipe(
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -583,8 +585,8 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
           yield* initRepoWithCommit(NodePath.join(tmp, clone));
         }
         const refs = {
-          fromCheckpointRef: CheckpointRef.make("refs/t3/test/nested/0"),
-          toCheckpointRef: CheckpointRef.make("refs/t3/test/nested/1"),
+          fromCheckpointRef: CheckpointRef.make("refs/harpia/test/nested/0"),
+          toCheckpointRef: CheckpointRef.make("refs/harpia/test/nested/1"),
         };
         // Captured before the clone was tracked, so this snapshot holds it as a gitlink.
         yield* checkpointStore.captureCheckpoint({
@@ -629,7 +631,7 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         const head = yield* git(tmp, ["rev-parse", "HEAD"]);
 
         expect(yield* checkpointStore.resolveCleanHead(tmp)).toBe(head);
-        const checkpointRef = CheckpointRef.make("refs/t3/test/clean/head");
+        const checkpointRef = CheckpointRef.make("refs/harpia/test/clean/head");
         yield* checkpointStore.captureHeadCheckpoint({ cwd: tmp, checkpointRef, head, seenAt: 1 });
         expect(yield* git(tmp, ["ls-tree", "-r", checkpointRef])).toBe(
           yield* git(tmp, ["ls-tree", "-r", "HEAD"]),
@@ -650,7 +652,7 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         yield* writeTextFile(NodePath.join(tmp, "later.txt"), "later\n");
         yield* git(tmp, ["add", "later.txt"]);
         yield* git(tmp, ["commit", "-m", "later"], { committedAt: "@1000 +0000" });
-        const toCheckpointRef = CheckpointRef.make("refs/t3/test/clean/after");
+        const toCheckpointRef = CheckpointRef.make("refs/harpia/test/clean/after");
         yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: toCheckpointRef });
         expect(
           yield* checkpointStore.listAuthoredPaths({

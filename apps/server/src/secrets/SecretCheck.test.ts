@@ -186,7 +186,7 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
 });
 
 const layerTest = Layer.mergeAll(
-  ServerConfig.layerTest(process.cwd(), { prefix: "t3-secret-check-" }),
+  ServerConfig.layerTest(process.cwd(), { prefix: "harpia-secret-check-" }),
   ModelManifest.layerTest,
   ProviderLatestVersions.layer,
   ServerSettings.layerTest(),

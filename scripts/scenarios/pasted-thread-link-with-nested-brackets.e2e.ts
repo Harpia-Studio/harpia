@@ -1,22 +1,22 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { environmentId, runPromise, test, WEB } from "./t3.ts";
+import { environmentId, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "A pasted thread link with nested brackets becomes a clean chip",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const source = await t3.thread({
+  async ({ harpia, app, browser, screen }) => {
+    const project = await harpia.project("demo");
+    const source = await harpia.thread({
       project,
       title: "Release checklist",
       messages: ["Checklist"],
     });
-    const target = await t3.thread({ project, title: "Release notes", messages: ["Notes"] });
+    const target = await harpia.thread({ project, title: "Release notes", messages: ["Notes"] });
     const environment = await runPromise(environmentId(app.baseUrl ?? ""));
     const href = `https://app.getharpia.dev/threads/${environment}/${encodeURIComponent(source.threadId)}`;
-    await t3.open(target);
+    await harpia.open(target);
     await screen.getByRole("textbox").tap();
 
     await browser.evaluate((text) => {

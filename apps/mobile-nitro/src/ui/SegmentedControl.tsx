@@ -1,5 +1,5 @@
 import { flattenThemeColor, themeColorWithAlpha } from "@harpia/shared/mobileTheme";
-import { SegmentedControlView } from "app-t3uikit";
+import { SegmentedControlView } from "app-harpiauikit";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 

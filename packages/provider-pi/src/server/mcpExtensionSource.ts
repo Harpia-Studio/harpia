@@ -1,29 +1,29 @@
-// No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
+// No Harpia imports inside the string; resolve Pi and typebox from the user's Pi install.
 import {
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  HARPIA_BROWSER_TOOL_INSTRUCTIONS,
+  HARPIA_ORCHESTRATION_INSTRUCTIONS,
 } from "@harpia/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@harpia/provider-core/server/runtimeInstructions";
 import { SKILL_TRAILING_PUNCTUATION } from "@harpia/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@harpia/shared/markdownLinks";
 
-export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
+export const PI_HARPIA_MCP_EXTENSION_FILENAME = "pi-harpia-mcp-extension.ts";
 
-export const T3_MCP_BROWSER_TOOLS_ENV = "T3_MCP_BROWSER_TOOLS";
+export const HARPIA_MCP_BROWSER_TOOLS_ENV = "HARPIA_MCP_BROWSER_TOOLS";
 
-export const T3_MCP_URL_ENV = "T3_MCP_URL";
-export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
-export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
-export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
-export const T3_PI_DISABLED_SKILLS_ENV = "T3_PI_DISABLED_SKILLS";
-export const T3_PI_SLASH_ONLY_SKILLS_ENV = "T3_PI_SLASH_ONLY_SKILLS";
-export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
-export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
+export const HARPIA_MCP_URL_ENV = "HARPIA_MCP_URL";
+export const HARPIA_MCP_BEARER_ENV = "HARPIA_MCP_BEARER_TOKEN";
+export const HARPIA_PI_RUNTIME_MODE_ENV = "HARPIA_PI_RUNTIME_MODE";
+export const HARPIA_PI_MCP_EXTENSION_PATH_ENV = "HARPIA_PI_MCP_EXTENSION_PATH";
+export const HARPIA_PI_DISABLED_SKILLS_ENV = "HARPIA_PI_DISABLED_SKILLS";
+export const HARPIA_PI_SLASH_ONLY_SKILLS_ENV = "HARPIA_PI_SLASH_ONLY_SKILLS";
+export const PI_HARPIA_SERVICE_TIER_COMMAND = "harpia-service-tier";
+export const PI_HARPIA_PREPARED_COMPACTION_COMMAND = "harpia-prepared-compaction";
 // Pi reports no compaction settings over RPC, so the extension reports its model's compaction
 // point as this status whenever a turn starts or the model changes.
-export const PI_T3_COMPACTION_POINT_STATUS = "t3-compaction-point";
-// Turns that status on; T3 sends it before each turn while background compaction is on.
-export const PI_T3_COMPACTION_POINT_COMMAND = "t3-compaction-point";
+export const PI_HARPIA_COMPACTION_POINT_STATUS = "harpia-compaction-point";
+// Turns that status on; Harpia sends it before each turn while background compaction is on.
+export const PI_HARPIA_COMPACTION_POINT_COMMAND = "harpia-compaction-point";
 // Pi's built-in compaction.reserveTokens.
 const PI_DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
 // Anthropic models with fast mode (the \`speed\` field, no beta header); Pi's catalog lists no tiers for them.
@@ -38,7 +38,7 @@ export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
 
 // Pi serializes the first 2,000 characters of a tool result. Keep that prefix intact
 // and show a bounded continuation only to the summarizer on the copy.
-export const PI_T3_COMPACTION_EXTENSION_SOURCE = `\
+export const PI_HARPIA_COMPACTION_EXTENSION_SOURCE = `\
 import * as Pi from "@earendil-works/pi-coding-agent";
 
 function preserveToolOutput(preparation) {
@@ -55,7 +55,7 @@ function preserveToolOutput(preparation) {
   preparation.turnPrefixMessages = preparation.turnPrefixMessages.flatMap(withTail);
 }
 
-export default function t3Compaction(pi: Pi.ExtensionAPI) {
+export default function harpiaCompaction(pi: Pi.ExtensionAPI) {
   pi.on("session_before_compact", ({ preparation }) => {
     const { messagesToSummarize, turnPrefixMessages, settings, tokensBefore } = preparation;
     const messages = [...messagesToSummarize, ...turnPrefixMessages];
@@ -70,7 +70,7 @@ export default function t3Compaction(pi: Pi.ExtensionAPI) {
 }
 `;
 
-export const PI_T3_MCP_EXTENSION_SOURCE = `\
+export const PI_HARPIA_MCP_EXTENSION_SOURCE = `\
 import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -79,20 +79,20 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { Type } from "typebox";
 
-const URL_ENV = ${JSON.stringify(T3_MCP_URL_ENV)};
-const TOKEN_ENV = ${JSON.stringify(T3_MCP_BEARER_ENV)};
-const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
-const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
-const DISABLED_SKILLS_ENV = ${JSON.stringify(T3_PI_DISABLED_SKILLS_ENV)};
-const SLASH_ONLY_SKILLS_ENV = ${JSON.stringify(T3_PI_SLASH_ONLY_SKILLS_ENV)};
-const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
-const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
-const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
+const URL_ENV = ${JSON.stringify(HARPIA_MCP_URL_ENV)};
+const TOKEN_ENV = ${JSON.stringify(HARPIA_MCP_BEARER_ENV)};
+const RUNTIME_MODE_ENV = ${JSON.stringify(HARPIA_PI_RUNTIME_MODE_ENV)};
+const EXTENSION_PATH_ENV = ${JSON.stringify(HARPIA_PI_MCP_EXTENSION_PATH_ENV)};
+const DISABLED_SKILLS_ENV = ${JSON.stringify(HARPIA_PI_DISABLED_SKILLS_ENV)};
+const SLASH_ONLY_SKILLS_ENV = ${JSON.stringify(HARPIA_PI_SLASH_ONLY_SKILLS_ENV)};
+const BROWSER_TOOLS_ENV = ${JSON.stringify(HARPIA_MCP_BROWSER_TOOLS_ENV)};
+const BROWSER_INSTRUCTIONS = ${JSON.stringify(HARPIA_BROWSER_TOOL_INSTRUCTIONS.trim())};
+const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(HARPIA_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
-const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
-const PREPARED_COMPACTION_COMMAND = ${JSON.stringify(PI_T3_PREPARED_COMPACTION_COMMAND)};
-const COMPACTION_POINT_STATUS = ${JSON.stringify(PI_T3_COMPACTION_POINT_STATUS)};
-const COMPACTION_POINT_COMMAND = ${JSON.stringify(PI_T3_COMPACTION_POINT_COMMAND)};
+const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_HARPIA_SERVICE_TIER_COMMAND)};
+const PREPARED_COMPACTION_COMMAND = ${JSON.stringify(PI_HARPIA_PREPARED_COMPACTION_COMMAND)};
+const COMPACTION_POINT_STATUS = ${JSON.stringify(PI_HARPIA_COMPACTION_POINT_STATUS)};
+const COMPACTION_POINT_COMMAND = ${JSON.stringify(PI_HARPIA_COMPACTION_POINT_COMMAND)};
 const DEFAULT_COMPACTION_RESERVE_TOKENS = ${PI_DEFAULT_COMPACTION_RESERVE_TOKENS};
 const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MODE_MODELS)});
 const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
@@ -200,7 +200,7 @@ async function isWorkspaceEdit(toolName: string, input: unknown, cwd: string): P
   }
 }
 
-// T3 keys "Always allow this session" on this text, so a cut summary ends with the
+// Harpia keys "Always allow this session" on this text, so a cut summary ends with the
 // full input's hash: calls that differ only past the cut get separate grants.
 function toolInputSummary(input: unknown): string {
   let text: string;
@@ -362,7 +362,7 @@ function createMcpClient(endpoint: string, token: string) {
         {
           protocolVersion: PROTOCOL,
           capabilities: {},
-          clientInfo: { name: "t3-pi-mcp", version: "1.0.0" },
+          clientInfo: { name: "harpia-pi-mcp", version: "1.0.0" },
         },
         signal,
       );
@@ -388,9 +388,9 @@ function createMcpClient(endpoint: string, token: string) {
   };
 }
 
-export default async function t3McpExtension(pi: ExtensionAPI) {
+export default async function harpiaMcpExtension(pi: ExtensionAPI) {
   // RPC has no trust prompt, so Pi skips an untrusted folder's protected resources. Session
-  // replacement reruns this factory without project_trust, and T3 drops notices outside a turn,
+  // replacement reruns this factory without project_trust, and Harpia drops notices outside a turn,
   // so check each session's first turn. An explicit --no-approve is deliberate and stays quiet.
   let projectTrustChecked = false;
   pi.on("before_agent_start", (_event, ctx) => {
@@ -529,7 +529,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     };
   });
 
-  // Pi has no service tier setting, so T3 sets one through this command before each turn.
+  // Pi has no service tier setting, so Harpia sets one through this command before each turn.
   // Only a tier the active model offers is sent; Standard sends none.
   let serviceTier: string | undefined;
   pi.registerCommand(SERVICE_TIER_COMMAND, {
@@ -539,7 +539,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     },
   });
 
-  // Off until T3 asks, so the status exists only while background compaction is on.
+  // Off until Harpia asks, so the status exists only while background compaction is on.
   let reportsCompactionPoint = false;
   const reportCompactionPoint = (model, ctx, cleared = false) => {
     if (!reportsCompactionPoint) return;
@@ -576,7 +576,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     },
   });
 
-  // A compaction T3 ran on a copy of this session while it worked. Pi keeps every entry from
+  // A compaction Harpia ran on a copy of this session while it worked. Pi keeps every entry from
   // firstKeptEntryId on, so it is used only while the copy's cut and last entry are still on the
   // branch. A later context edit can replace or remove a message the summary already covers.
   type PreparedCompaction = {
@@ -710,7 +710,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     if (changed) return replacement;
   });
 
-  // Pi deliberately leaves permission policy to extensions. T3's injected
+  // Pi deliberately leaves permission policy to extensions. Harpia's injected
   // bridge uses Pi's public blocking tool hook so the shared runtime modes
   // keep their normal meaning without replacing or shadowing Pi's runtime.
   // Only Pi's own search is known to be read-only. An extension that replaces
@@ -729,7 +729,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const extensionPath = env(EXTENSION_PATH_ENV);
     if (extensionPath === undefined || !readOnlyMcpTools.has(name) || typeof pi.getAllTools !== "function") return false;
     // A user extension may own the same name. Only our registered HTTP bridge
-    // may inherit the canonical T3 server's read-only annotation.
+    // may inherit the canonical Harpia server's read-only annotation.
     return pi.getAllTools().some((tool) => tool.name === name &&
       typeof tool.sourceInfo?.path === "string" &&
       NodePath.resolve(tool.sourceInfo.path) === NodePath.resolve(extensionPath));
@@ -761,7 +761,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   if (endpoint === undefined || token === undefined) {
     pi.on("session_start", async (_event, ctx) => {
       ctx.ui.notify(
-        "harpia MCP unavailable: T3_MCP_URL or T3_MCP_BEARER_TOKEN is missing.",
+        "harpia MCP unavailable: HARPIA_MCP_URL or HARPIA_MCP_BEARER_TOKEN is missing.",
         "warning",
       );
     });
@@ -778,7 +778,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     "request_secret",
     "send_to_user",
   ]);
-  const ALIAS_PREFIX = "mcp__t3-code__";
+  const ALIAS_PREFIX = "mcp__harpia-code__";
   let deferOptionalTools = supportsExposure;
   const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
   // An alias follows its public tool: gone when --exclude-tools removed it,
@@ -797,7 +797,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
 
   const registerTools = () => {
     // Preserve public names for saved loadouts and tool selectors. The alias,
-    // Pi's own MCP name for T3, reserves it against Pi's configured MCP servers.
+    // Pi's own MCP name for Harpia, reserves it against Pi's configured MCP servers.
     // model-only keeps it out of codemode; it hides its own declaration.
     const prefixes = supportsExposure ? ["mcp__harpia__", ALIAS_PREFIX] : ["mcp__harpia__"];
     readOnlyMcpTools.clear();
@@ -813,7 +813,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
           label: name,
           // Pi records active declarations in the transcript even when hidden, and
           // estimates context from them. The model sees only the public schema;
-          // T3's server still validates the arguments.
+          // Harpia's server still validates the arguments.
           description: isAlias ? "Same as mcp__harpia__" + name + "." : (tool.description ?? name),
           parameters: jsonSchemaToTypebox(isAlias ? { type: "object" } : tool.inputSchema),
           ...(supportsExposure ? { outputSchema: mcpOutputSchema(tool) } : {}),
@@ -864,7 +864,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   };
 
   // CLI extensions load before builtins, and Pi keeps the first registration
-  // of a tool name. Register now so the bridge owns the T3 namespace even when
+  // of a tool name. Register now so the bridge owns the Harpia namespace even when
   // mcp.json configures it; retry a failed connection at session_start.
   await ensureStarted().catch(() => undefined);
 
@@ -876,7 +876,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     deferOptionalTools = hasToolSearch;
     if (exposureChanged) registerTools();
     // Completion gateways can silently drop calls to undeclared tools named
-    // in history or guidance. Eagerly load T3 schemas, including after tree
+    // in history or guidance. Eagerly load Harpia schemas, including after tree
     // restores, while retaining deferred exposure for Pi's allowlist rules.
     // Pi still applies --tools/--exclude-tools to this active loadout.
     const eagerSchemas = ctx.model?.api === "openai-completions";

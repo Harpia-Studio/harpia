@@ -1,4 +1,4 @@
-// T3 ingest retains events and deduplicates retries by UUID.
+// Harpia ingest retains events and deduplicates retries by UUID.
 import * as HostProcess from "@harpia/shared/HostProcess";
 import { isCiEnvironment, isDoNotTrackSet } from "@harpia/shared/otelEnvironment";
 import type { ClientOs } from "@harpia/contracts";
@@ -249,7 +249,7 @@ export const make = Effect.gen(function* () {
           ? {
               ...event.properties,
               $process_person_profile: false,
-              t3CodeVersion: packageJson.version,
+              harpiaVersion: packageJson.version,
               telemetryChannel: ServerConfig.telemetryChannel,
             }
           : {
@@ -259,7 +259,7 @@ export const make = Effect.gen(function* () {
               platform: hostPlatform,
               wsl: wslDistro,
               arch: hostArchitecture,
-              t3CodeVersion: packageJson.version,
+              harpiaVersion: packageJson.version,
               telemetryChannel: ServerConfig.telemetryChannel,
               clientType,
               serverOs: serverOsFromNodePlatform(hostPlatform),

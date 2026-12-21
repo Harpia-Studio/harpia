@@ -120,7 +120,7 @@ describe("slashOnlySkills", () => {
   );
 
   it.effect(
-    "preserves body horizontal rules, respects mentionsFrom and <t3_context>, and escapes closing tags",
+    "preserves body horizontal rules, respects mentionsFrom and <harpia_context>, and escapes closing tags",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -142,7 +142,7 @@ describe("slashOnlySkills", () => {
         ).toBe(handoff);
 
         const withContext =
-          'Inspect [Terminal: out; ref=t1]\n\n<t3_context version="1">\n<context kind="terminal" id="t1">\n  $deploy\n</context>\n</t3_context>';
+          'Inspect [Terminal: out; ref=t1]\n\n<harpia_context version="1">\n<context kind="terminal" id="t1">\n  $deploy\n</context>\n</harpia_context>';
         expect(
           yield* expandSlashOnlySkillsInText(withContext, {
             disabledSkills: [],
@@ -151,7 +151,7 @@ describe("slashOnlySkills", () => {
         ).toBe(withContext);
 
         const withSkillTagInContext =
-          'Run $deploy\n\n<t3_context version="1">\n<context kind="terminal" id="t1">\n  <skill name="deploy">\n</context>\n</t3_context>';
+          'Run $deploy\n\n<harpia_context version="1">\n<context kind="terminal" id="t1">\n  <skill name="deploy">\n</context>\n</harpia_context>';
         const expandedWithContextTag = yield* expandSlashOnlySkillsInText(
           withSkillTagInContext,
           {

@@ -100,11 +100,11 @@ const turnItems = [
     ),
   ),
   item(6, { type: "dynamic_tool", toolName: "harpia.harpia_thread_read", status: "running" }),
-  item(5, { type: "dynamic_tool", toolName: "mcp__harpia__t3_feedback", status: "running" }),
-  item(6, { type: "dynamic_tool", toolName: "mcp__harpia__t3_feedback", status: "failed" }),
+  item(5, { type: "dynamic_tool", toolName: "mcp__harpia__harpia_feedback", status: "running" }),
+  item(6, { type: "dynamic_tool", toolName: "mcp__harpia__harpia_feedback", status: "failed" }),
   // The call making the card in the active run, as Claude names it and as OpenCode 2 does.
-  item(6, { type: "dynamic_tool", toolName: "mcp__harpia__t3_feedback", status: "running" }),
-  item(6, { type: "dynamic_tool", toolName: "harpia-thread_1_t3_feedback", status: "running" }),
+  item(6, { type: "dynamic_tool", toolName: "mcp__harpia__harpia_feedback", status: "running" }),
+  item(6, { type: "dynamic_tool", toolName: "harpia-thread_1_harpia_feedback", status: "running" }),
 ];
 
 const harness = Effect.gen(function* () {
@@ -254,7 +254,7 @@ const harness = Effect.gen(function* () {
       });
     }),
   );
-  const layer = Feedback.layer(() => ["harpia_thread_read", "t3_feedback"]).pipe(
+  const layer = Feedback.layer(() => ["harpia_thread_read", "harpia_feedback"]).pipe(
     Layer.provideMerge(Store.layer),
     Layer.provideMerge(
       Layer.mergeAll(
@@ -435,14 +435,14 @@ it.effect("scrubs the caller's private values and sends only the event contract"
       expect(closed.conversationTrace).toBeUndefined();
 
       yield* Ref.set(telemetry, true);
-      const sent = yield* feedback.submit({ ...input, subject: "t3 thread show" }, fromThread);
+      const sent = yield* feedback.submit({ ...input, subject: "harpia thread show" }, fromThread);
       expect("sent" in sent && sent.sent).toBe(true);
       expect(yield* Ref.get(events)).toEqual([
         [
           "agent.feedback",
           {
             kind: "bug",
-            subject: "t3 thread show",
+            subject: "harpia thread show",
             userRequested: false,
             trace: null,
             source: "mcp",
@@ -451,7 +451,7 @@ it.effect("scrubs the caller's private values and sends only the event contract"
           },
         ],
       ]);
-      // Not a T3 tool or command, so filed under general: the agent's word for it is not sent.
+      // Not a Harpia tool or command, so filed under general: the agent's word for it is not sent.
       yield* feedback.submit({ ...input, subject: "agent-device" }, { source: "cli" });
       expect((yield* Ref.get(events))[1]).toEqual([
         "agent.feedback",
@@ -464,10 +464,10 @@ it.effect("scrubs the caller's private values and sends only the event contract"
         },
       ]);
       yield* feedback.submit({ ...input, subject: "mcp__harpia__harpia_thread_read" }, fromThread);
-      // Codex's second server, for T3 tools kept out of Code Mode, in both of its forms.
+      // Codex's second server, for Harpia tools kept out of Code Mode, in both of its forms.
       for (const subject of [
         "harpia-direct.harpia_thread_read",
-        "mcp__t3-code-direct__harpia_thread_read",
+        "mcp__harpia-direct__harpia_thread_read",
       ])
         yield* feedback.submit({ ...input, subject }, { source: "cli" });
       expect(
@@ -483,7 +483,7 @@ it.effect("scrubs the caller's private values and sends only the event contract"
         { subject: "harpia_thread_read", userRequested: false, sent: false, threadId: null },
         { subject: "harpia_thread_read", userRequested: false, sent: true, threadId },
         { subject: "general", userRequested: false, sent: true, threadId: null },
-        { subject: "t3 thread show", userRequested: false, sent: true, threadId },
+        { subject: "harpia thread show", userRequested: false, sent: true, threadId },
         { subject: "harpia_thread_read", userRequested: true, sent: false, threadId },
       ]);
     }).pipe(Effect.provide(layer));
@@ -581,7 +581,7 @@ it.effect(
         expect((yield* Effect.flip(feedback.submit(input, fromThread))).message).toBe(
           "This turn already sent 3 agent feedback reports; nothing was sent.",
         );
-        // Outside a turn, such as `t3 feedback`, 10 an hour.
+        // Outside a turn, such as `harpia feedback`, 10 an hour.
         const fromCli = { source: "cli" as const };
         yield* Effect.replicateEffect(feedback.submit(input, fromCli), 10, { discard: true });
         expect((yield* Effect.flip(feedback.submit(input, fromCli))).message).toBe(
@@ -619,11 +619,11 @@ it.effect("a card holds the outline and the conversation, and sends the one the 
         { turn: 5, type: "tool", tool: "Read", outcome: "ok" },
         { turn: 5, type: "tool", tool: "shell", outcome: "error" },
         { turn: 5, type: "tool", tool: "harpia_thread_read", outcome: "unfinished" },
-        { turn: 5, type: "tool", tool: "t3_feedback", outcome: "error" },
+        { turn: 5, type: "tool", tool: "harpia_feedback", outcome: "error" },
       ]);
-      expect(outline.entries.filter((entry) => entry.tool === "t3_feedback")).toEqual([
-        { turn: 4, type: "tool", tool: "t3_feedback", outcome: "unfinished" },
-        { turn: 5, type: "tool", tool: "t3_feedback", outcome: "error" },
+      expect(outline.entries.filter((entry) => entry.tool === "harpia_feedback")).toEqual([
+        { turn: 4, type: "tool", tool: "harpia_feedback", outcome: "unfinished" },
+        { turn: 5, type: "tool", tool: "harpia_feedback", outcome: "error" },
       ]);
 
       // The conversation is the same outline with the scrubbed text of its turns, newest kept

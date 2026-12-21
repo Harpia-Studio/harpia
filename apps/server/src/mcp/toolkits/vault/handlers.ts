@@ -21,7 +21,7 @@ const resolveCallerThreadContext = Effect.fn("VaultMcpHandlers.resolveCallerThre
     if (scope.thread === undefined) {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: "Vault tools require an active T3 thread context.",
+        message: "Vault tools require an active Harpia thread context.",
       });
     }
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;

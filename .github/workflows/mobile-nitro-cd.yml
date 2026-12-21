@@ -21,9 +21,9 @@ on:
       - apps/mobile/deps/**
       - apps/mobile/src/features/browser/preview-stream.browser.ts
       - apps/mobile/src/features/devices/device-stream.browser.ts
-      - apps/mobile/modules/t3-highlights/**
-      - apps/mobile/modules/t3-terminal/**
-      - apps/mobile/modules/t3-preview-tunnel/ios/T3SocksListener.swift
+      - apps/mobile/modules/harpia-highlights/**
+      - apps/mobile/modules/harpia-terminal/**
+      - apps/mobile/modules/harpia-preview-tunnel/ios/HarpiaSocksListener.swift
       - native/libghostty-vt/**
       - .github/workflows/mobile-nitro-cd.yml
       - .github/scripts/asc-next-build-number.*
@@ -80,7 +80,7 @@ jobs:
             exit 1
           fi
 
-      # Full checkout: Modules/T3Terminal/Vendor symlinks to apps/mobile/modules/t3-terminal/Vendor/*.a.
+      # Full checkout: Modules/HarpiaTerminal/Vendor symlinks to apps/mobile/modules/harpia-terminal/Vendor/*.a.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -106,14 +106,14 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          task-cache-read-token: ${{ secrets.HARPIA_TASK_CACHE_READ_TOKEN }}
           install-args: --filter=@harpia/mobile-nitro...
 
-      - name: Cache T3Markdown vendor
+      - name: Cache HarpiaMarkdown vendor
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: apps/mobile-nitro/Modules/T3Markdown/vendor
-          key: nitro-t3markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/T3Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
+          path: apps/mobile-nitro/Modules/HarpiaMarkdown/vendor
+          key: nitro-harpiamarkdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/HarpiaMarkdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
 
       - name: Cache SwiftPM SourcePackages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -223,7 +223,7 @@ jobs:
         if: steps.shipped.outputs.unchanged != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/Library/Caches/t3-nitro-xcode-cas
+          path: ~/Library/Caches/harpia-nitro-xcode-cas
           key: nitro-ios-xcode-cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.release.outputs.native }}
           restore-keys: |
             nitro-ios-xcode-cas-v1-${{ runner.os }}-${{ runner.arch }}-
@@ -255,7 +255,7 @@ jobs:
             AppIdentifierPrefix="${team_id}." \
             CURRENT_PROJECT_VERSION="$NEXT_BUILD" \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
-            COMPILATION_CACHE_CAS_PATH="$HOME/Library/Caches/t3-nitro-xcode-cas"
+            COMPILATION_CACHE_CAS_PATH="$HOME/Library/Caches/harpia-nitro-xcode-cas"
 
       - name: Export and upload to TestFlight
         if: steps.shipped.outputs.unchanged != 'true' && (github.event_name == 'push' || inputs.upload)
@@ -354,7 +354,7 @@ jobs:
 
       - name: Prepare Android build cache
         run: |
-          cache="$HOME/.cache/t3-nitro-android-apk"
+          cache="$HOME/.cache/harpia-nitro-android-apk"
           {
             echo "GRADLE_USER_HOME=$cache/gradle"
             echo "CCACHE_DIR=$cache/ccache"
@@ -369,7 +369,7 @@ jobs:
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
           key: ${{ github.repository }}-nitro-android-apk
-          path: ~/.cache/t3-nitro-android-apk
+          path: ~/.cache/harpia-nitro-android-apk
 
       - name: Configure Gradle and ccache
         run: |
@@ -391,14 +391,14 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          task-cache-read-token: ${{ secrets.HARPIA_TASK_CACHE_READ_TOKEN }}
           install-args: --filter=@harpia/mobile-nitro...
 
-      - name: Cache T3Markdown vendor
+      - name: Cache HarpiaMarkdown vendor
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: apps/mobile-nitro/Modules/T3Markdown/vendor
-          key: nitro-t3markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/T3Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
+          path: apps/mobile-nitro/Modules/HarpiaMarkdown/vendor
+          key: nitro-harpiamarkdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/HarpiaMarkdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
 
       - name: Prepare native Android project
         run: vp run --filter @harpia/mobile-nitro prepare:native

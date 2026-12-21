@@ -14,13 +14,17 @@ const { registry, phaseAtom, configAtom, runAttachmentUploadCycle, uploadCacheFi
   }),
 );
 
-vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
+vi.mock("app-harpiauikit", () => ({ HarpiaUIKit: vi.fn() }));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
-  t3Platform: () => ({ writeCacheFile: async () => {}, uploadCacheFile, cancelUpload: () => {} }),
+  harpiaPlatform: () => ({
+    writeCacheFile: async () => {},
+    uploadCacheFile,
+    cancelUpload: () => {},
+  }),
 }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));

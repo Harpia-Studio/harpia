@@ -9,14 +9,14 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Stream from "effect/Stream";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "Dismissing clone progress leaves the later failure notification visible",
   WEB,
-  async ({ t3, app, screen, browser }) => {
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Other work", messages: ["Start"] });
+  async ({ harpia, app, screen, browser }) => {
+    const project = await harpia.project("demo");
+    const thread = await harpia.thread({ project, title: "Other work", messages: ["Start"] });
     const gitRequest = Promise.withResolvers<NodeHttp.ServerResponse>();
     const remote = NodeHttp.createServer((_request, response) => {
       gitRequest.resolve(response);
@@ -36,7 +36,7 @@ test(
       );
       const name = "pending-clone";
       const origin = app.baseUrl ?? "";
-      await t3.open(thread);
+      await harpia.open(thread);
       await screen.getByText("Start", { exact: true }).waitFor();
 
       await runPromise(

@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 const DRAFT = "Fix login";
 const CORRECTED = "Fix logout";
@@ -47,8 +47,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "Regenerating a thread title uses the replacement after an ACP agent clears its draft",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo", { "title-agent.mjs": ACP });
+  async ({ harpia, app, screen }) => {
+    const project = await harpia.project("demo", { "title-agent.mjs": ACP });
     const instanceId = ProviderInstanceId.make("scenario-title-agent");
     const settingsPath = NodePath.join(HARPIA_HOME, "userdata/settings.json");
     const originalSettings = await NodeFSP.readFile(settingsPath, "utf8");
@@ -94,12 +94,12 @@ test(
         }).pipe(Effect.scoped),
       );
 
-      const thread = await t3.thread({
+      const thread = await harpia.thread({
         project,
         title: "Earlier work",
         messages: ["Fix the bug that happens when signing out."],
       });
-      await t3.open(thread);
+      await harpia.open(thread);
       await screen.getByRole("button", "Thread actions for Earlier work").tap();
       await screen.getByRole("menuitem", "Regenerate title").tap();
       await screen.getByRole("button", /^Thread actions for Fix (?:login|logout)$/).waitFor();

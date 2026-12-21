@@ -6,7 +6,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 const SESSION_TITLE = "Native session to recover";
 const ACP = `
@@ -39,11 +39,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 `;
 
 test(
-  "A failed history import protects the native session once its T3 thread exists",
+  "A failed history import protects the native session once its Harpia thread exists",
   WEB,
-  async ({ t3, app, screen }) => {
+  async ({ harpia, app, screen }) => {
     const instanceId = ProviderInstanceId.make("scenario-failed-import-agent");
-    const project = await t3.project("demo", { "session-agent.mjs": ACP });
+    const project = await harpia.project("demo", { "session-agent.mjs": ACP });
     await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(HARPIA_HOME, app.baseUrl ?? "");
@@ -67,7 +67,7 @@ test(
       }).pipe(Effect.scoped),
     );
 
-    await t3.open(`/settings/providers?instanceId=${instanceId}`);
+    await harpia.open(`/settings/providers?instanceId=${instanceId}`);
     await screen.getByRole("button", "List sessions", { exact: true }).tap({ timeout: 60_000 });
     await screen.getByText(SESSION_TITLE, { exact: true }).waitFor();
     const remove = screen.getByRole("button", "Delete", { exact: true });

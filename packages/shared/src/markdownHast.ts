@@ -176,7 +176,7 @@ export function rehypePreserveImageSourceMeta() {
   };
 }
 
-const IMAGE_SRC_PROTOCOLS = [...(defaultSchema.protocols?.src ?? []), "file", "t3-context"];
+const IMAGE_SRC_PROTOCOLS = [...(defaultSchema.protocols?.src ?? []), "file", "harpia-context"];
 const NORMALIZED_HREF_SCHEMES = new Set([
   ...(defaultSchema.protocols?.href ?? []),
   "file",
@@ -254,8 +254,8 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
       ...(defaultSchema.protocols?.href ?? []),
       "file",
       "sandbox",
-      "t3-citation",
-      "t3-context",
+      "harpia-citation",
+      "harpia-context",
       "customization",
       "sidecar",
       THREAD_LINK_PROTOCOL,

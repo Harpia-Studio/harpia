@@ -11,7 +11,7 @@ import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { harpiaPlatform } from "../../platform/native.ts";
 import {
   preferencesAtom,
   preferencesLoadedAtom,
@@ -569,7 +569,7 @@ export function AppearanceScreen() {
   const themeIds = { light: preferences.lightThemeId, dark: preferences.darkThemeId };
   const androidNavStyle: AndroidNavigationStyle = resolveAndroidNavigationStyle(
     preferences.androidNavigationStyle,
-    Platform.OS === "android" ? t3Platform().deviceManufacturer() : null,
+    Platform.OS === "android" ? harpiaPlatform().deviceManufacturer() : null,
   );
   const { appearance } = typography;
 

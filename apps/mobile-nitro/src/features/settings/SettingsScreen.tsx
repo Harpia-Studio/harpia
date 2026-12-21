@@ -36,7 +36,7 @@ import { NOT_AVAILABLE_YET } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
 import { filterSettingsSections } from "./settingsSearch.ts";
-import { openAccount } from "./T3ConnectProfilePage.tsx";
+import { openAccount } from "./HarpiaConnectProfilePage.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 

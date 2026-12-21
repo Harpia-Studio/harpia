@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
-import { t3Platform } from "../platform/native.ts";
+import { harpiaPlatform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 /** apps/mobile's usePullRequestReviewDraft store, kept as a file beside the environment caches. */
@@ -34,7 +34,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let saved: Readonly<Record<string, ReviewDraft>> | undefined;
 
 function load() {
-  loading ??= t3Platform()
+  loading ??= harpiaPlatform()
     .readCacheFile(DRAFTS_FILE)
     .catch(() => undefined)
     .then((raw) => {
@@ -60,7 +60,7 @@ function flush(): Promise<boolean> {
       ),
     );
     try {
-      await t3Platform().writeCacheFile(DRAFTS_FILE, JSON.stringify({ version: 1, drafts }));
+      await harpiaPlatform().writeCacheFile(DRAFTS_FILE, JSON.stringify({ version: 1, drafts }));
       saved = current.drafts;
       if (appAtomRegistry.get(state).error !== null)
         appAtomRegistry.set(state, { ...appAtomRegistry.get(state), error: null });

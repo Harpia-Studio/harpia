@@ -58,7 +58,7 @@ const checkWith = (
       const config = yield* ServerConfig.ServerConfig;
       return ServerConfig.make({ ...config, ...overrides });
     }),
-  ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-otlp-check-" })));
+  ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "harpia-otlp-check-" })));
   const layer = OtlpEndpointCheck.layer.pipe(
     Layer.provide(httpClientLayer ?? Layer.succeed(HttpClient.HttpClient, httpClient)),
     Layer.provide(configLayer),
@@ -75,7 +75,7 @@ const check = (input: Parameters<OtlpEndpointCheck.OtlpEndpointCheck["Service"][
   });
 
 describe("OtlpEndpointCheck", () => {
-  it.effect("keeps T3 credentials paired with each running signal endpoint", () => {
+  it.effect("keeps Harpia credentials paired with each running signal endpoint", () => {
     const signalExport = { ...DEFAULT_SIGNAL_EXPORT, headers: { "x-api-key": "secret" } };
     const { requests, layer } = checkWith(200, {
       otlpTracesUrl: "https://collector.example.com/v1/traces",
@@ -111,7 +111,7 @@ describe("OtlpEndpointCheck", () => {
       200,
       {
         otlpLogsUrl: runningUrl,
-        otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer t3" } },
+        otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer harpia" } },
         otelEnvironment: OtelEnvironment.none,
       },
       undefined,
@@ -124,7 +124,7 @@ describe("OtlpEndpointCheck", () => {
 
       yield* check({ signal: "logs", url: runningUrl });
       assert.strictEqual(requests[1]?.url, runningUrl);
-      assert.strictEqual(requests[1]?.headers.authorization, "Bearer t3");
+      assert.strictEqual(requests[1]?.headers.authorization, "Bearer harpia");
     }).pipe(Effect.provide(layer));
   });
 
@@ -134,7 +134,7 @@ describe("OtlpEndpointCheck", () => {
       200,
       {
         otlpLogsUrl: url,
-        otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer t3" } },
+        otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer harpia" } },
         otelEnvironment: OtelEnvironment.none,
       },
       undefined,
@@ -146,7 +146,7 @@ describe("OtlpEndpointCheck", () => {
         url: "https://collector.example.com/v1/logs?api_key=REDACTED",
       });
       assert.strictEqual(requests[0]?.url, url);
-      assert.strictEqual(requests[0]?.headers.authorization, "Bearer t3");
+      assert.strictEqual(requests[0]?.headers.authorization, "Bearer harpia");
     }).pipe(Effect.provide(layer));
   });
 

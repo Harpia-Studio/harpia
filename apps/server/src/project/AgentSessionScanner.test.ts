@@ -631,7 +631,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("excludes the home directory, temporary root, and T3 data directory", () =>
+    it.effect("excludes the home directory, temporary root, and Harpia data directory", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const claudeHomePath = yield* makeTempDir("harpia-claude-home-");
@@ -658,7 +658,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("excludes T3-managed worktree sandboxes", () =>
+    it.effect("excludes Harpia-managed worktree sandboxes", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const claudeHomePath = yield* makeTempDir("harpia-claude-home-");
@@ -694,7 +694,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         yield* fileSystem.makeDirectory(path.join(repo, ".git"));
         yield* fileSystem.writeFileString(
           path.join(repo, ".git", "config"),
-          '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:pingdotgg/t3code.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n',
+          '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:Harpia-Studio/harpia.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n',
         );
         const worktreeGitDir = path.join(repo, ".git", "worktrees", "wt");
         yield* fileSystem.makeDirectory(worktreeGitDir, { recursive: true });
@@ -709,7 +709,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         yield* fileSystem.makeDirectory(submoduleGitDir, { recursive: true });
         yield* fileSystem.writeFileString(
           path.join(submoduleGitDir, "config"),
-          '[remote "origin"]\n\turl = ssh://gitlab.com/pingdotgg/libs/vendor.git\n',
+          '[remote "origin"]\n\turl = ssh://gitlab.com/Harpia-Studio/libs/vendor.git\n',
         );
         yield* fileSystem.writeFileString(
           path.join(submodule, ".git"),
@@ -722,7 +722,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         yield* fileSystem.makeDirectory(worktreeOnlyGitDir, { recursive: true });
         yield* fileSystem.writeFileString(
           path.join(worktreeOnly, ".git", "config"),
-          '[remote "origin"]\n\turl = git@github.com:pingdotgg/other.git\n',
+          '[remote "origin"]\n\turl = git@github.com:Harpia-Studio/other.git\n',
         );
         yield* fileSystem.writeFileString(path.join(worktreeOnlyGitDir, "commondir"), "../..\n");
         yield* fileSystem.writeFileString(
@@ -731,7 +731,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         );
 
         // Not offered: the config is unreadable, so the repository could be bare; and
-        // the main checkout is reached through a symlink into T3's own state.
+        // the main checkout is reached through a symlink into Harpia's own state.
         const configBaseDir = yield* fileSystem.realPath(
           yield* makeTempDir("harpia-scanner-base-"),
         );
@@ -783,14 +783,14 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         ).toEqual([
           {
             path: worktreeOnly,
-            git: { remoteKey: "github.com/pingdotgg/other", repository: "pingdotgg/other" },
+            git: { remoteKey: "github.com/harpia-studio/other", repository: "Harpia-Studio/other" },
             threadCount: 1,
           },
           {
             path: submodule,
             git: {
-              remoteKey: "gitlab.com/pingdotgg/libs/vendor",
-              repository: "pingdotgg/libs/vendor",
+              remoteKey: "gitlab.com/harpia-studio/libs/vendor",
+              repository: "Harpia-Studio/libs/vendor",
             },
             threadCount: 1,
           },
@@ -798,7 +798,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           { path: plain, git: null, threadCount: 1 },
           {
             path: repo,
-            git: { remoteKey: "github.com/pingdotgg/t3code", repository: "pingdotgg/t3code" },
+            git: {
+              remoteKey: "github.com/harpia-studio/harpia",
+              repository: "Harpia-Studio/harpia",
+            },
             threadCount: 2,
           },
         ]);

@@ -647,7 +647,7 @@ const make = Effect.gen(function* () {
                   Effect.provideService(Path.Path, path),
                 )
               : [];
-      const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
+      const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-handoff-" }).pipe(
         Effect.mapError(
           (cause) =>
             new ThreadHandoffError({
@@ -975,7 +975,7 @@ const make = Effect.gen(function* () {
       if (scope.thread === undefined) {
         return yield* new ThreadHandoffError({
           reason: "refused",
-          message: "Only an agent running in a T3 thread can ask to move it.",
+          message: "Only an agent running in a Harpia thread can ask to move it.",
         });
       }
       const threadId = scope.thread.threadId;

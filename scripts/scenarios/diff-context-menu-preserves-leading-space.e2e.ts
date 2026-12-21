@@ -6,21 +6,21 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "Opening a diff file from its context menu keeps its leading space",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ harpia, app, browser, screen }) => {
     const file = " notes.txt";
     const editorArgs = `${HARPIA_HOME}/editor-args.txt`;
-    const project = await t3.project("demo", {
+    const project = await harpia.project("demo", {
       [file]: "Notes being edited\n",
       "notes.txt": "A different file\n",
     });
-    await t3.open("/");
+    await harpia.open("/");
     await screen.getByRole("textbox").waitFor();
-    const thread = await t3.thread({
+    const thread = await harpia.thread({
       project,
       title: "Open the changed notes",
       messages: ["first"],
@@ -33,7 +33,7 @@ test(
       }),
     );
 
-    await t3.open(thread);
+    await harpia.open(thread);
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
     await screen.getByText("Diff", { exact: true }).tap();
     const title = browser.locator("[data-title]").filter({ hasText: "notes.txt" });

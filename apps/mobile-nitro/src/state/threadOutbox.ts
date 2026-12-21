@@ -30,7 +30,7 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
-import { t3Platform } from "../platform/native.ts";
+import { harpiaPlatform } from "../platform/native.ts";
 import { discardAttachmentFiles, uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
@@ -217,7 +217,7 @@ function setOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
   publishOutbox(chats);
   writes = writes
     .catch(() => undefined)
-    .then(() => t3Platform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats })));
+    .then(() => harpiaPlatform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats })));
   return writes;
 }
 
@@ -463,7 +463,7 @@ let started: Promise<void> | undefined;
 
 /** Reads the saved outbox and sends whatever can go. Call once at app start. */
 export function startThreadOutbox(): Promise<void> {
-  started ??= t3Platform()
+  started ??= harpiaPlatform()
     .readCacheFile(OUTBOX_FILE)
     .catch(() => undefined)
     .then((raw) => {

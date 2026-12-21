@@ -46,7 +46,7 @@ export interface TelemetryCounters {
   readonly backend: GroupCounters;
   readonly electron: GroupCounters;
   readonly monitor: GroupCounters;
-  readonly allT3: GroupCounters;
+  readonly allHarpia: GroupCounters;
 }
 
 export interface ProcessDelta {
@@ -80,7 +80,7 @@ export interface MergeProcessesResult {
     readonly backend: ResourceTelemetryAggregate;
     readonly electron: ResourceTelemetryAggregate;
     readonly monitor: ResourceTelemetryAggregate;
-    readonly allT3: ResourceTelemetryAggregate;
+    readonly allHarpia: ResourceTelemetryAggregate;
   };
   readonly deltas: ReadonlyArray<ProcessDelta>;
 }
@@ -97,7 +97,7 @@ export const emptyTelemetryCounters = (): TelemetryCounters => ({
   backend: emptyGroupCounters(),
   electron: emptyGroupCounters(),
   monitor: emptyGroupCounters(),
-  allT3: emptyGroupCounters(),
+  allHarpia: emptyGroupCounters(),
 });
 
 export function processIdentityKey(pid: number, startTimeMs: number): string {
@@ -314,7 +314,7 @@ function applyLifecycleCounters(input: {
   let backend = input.counters.backend;
   let electron = input.counters.electron;
   let monitor = input.counters.monitor;
-  let allT3 = input.counters.allT3;
+  let allHarpia = input.counters.allHarpia;
   for (const processDelta of input.deltas) {
     const group = categoryGroup(processDelta.category);
     switch (group) {
@@ -328,7 +328,7 @@ function applyLifecycleCounters(input: {
         monitor = incrementCounters(monitor, processDelta);
         break;
     }
-    allT3 = incrementCounters(allT3, processDelta);
+    allHarpia = incrementCounters(allHarpia, processDelta);
   }
 
   for (const [identityKey, current] of input.current) {
@@ -345,7 +345,7 @@ function applyLifecycleCounters(input: {
         monitor = incrementCounters(monitor, { processStarts: 1 });
         break;
     }
-    allT3 = incrementCounters(allT3, { processStarts: 1 });
+    allHarpia = incrementCounters(allHarpia, { processStarts: 1 });
   }
 
   for (const [identityKey, previous] of input.previous) {
@@ -362,10 +362,10 @@ function applyLifecycleCounters(input: {
         monitor = incrementCounters(monitor, { processExits: 1 });
         break;
     }
-    allT3 = incrementCounters(allT3, { processExits: 1 });
+    allHarpia = incrementCounters(allHarpia, { processExits: 1 });
   }
 
-  return { backend, electron, monitor, allT3 };
+  return { backend, electron, monitor, allHarpia };
 }
 
 function aggregate(
@@ -627,7 +627,7 @@ export function mergeProcesses(input: MergeProcessesInput): MergeProcessesResult
       backend: aggregate(backendProcesses, counters.backend),
       electron: aggregate(electronProcesses, counters.electron),
       monitor: aggregate(monitorProcesses, counters.monitor),
-      allT3: aggregate(ordered, counters.allT3),
+      allHarpia: aggregate(ordered, counters.allHarpia),
     },
     deltas: processDeltas,
   };

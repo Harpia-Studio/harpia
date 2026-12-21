@@ -55,7 +55,7 @@ const LEFTOVER_WORKTREE_ENTRIES = new Set(["node_modules", ".next"]);
 
 // A stopped turn can interrupt recovery after `git worktree add` and before the submodules are in.
 // Kept in the worktree's Git admin folder: it outlasts a restart and leaves with the worktree.
-const PENDING_SUBMODULES_MARK = "t3-submodules-pending";
+const PENDING_SUBMODULES_MARK = "harpia-submodules-pending";
 
 export interface RecreatedWorktree {
   readonly project: Project;

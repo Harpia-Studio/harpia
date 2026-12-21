@@ -19,19 +19,19 @@ import {
 describe("normalizeGitRemoteUrl", () => {
   it("canonicalizes equivalent GitHub remotes across protocol variants", () => {
     expect(normalizeGitRemoteUrl("git@github.com:HarpiaStudio/Harpia.git")).toBe(
-      "github.com/t3tools/harpia",
+      "github.com/harpiastudio/harpia",
     );
     expect(normalizeGitRemoteUrl("https://github.com/HarpiaStudio/Harpia.git")).toBe(
-      "github.com/t3tools/harpia",
+      "github.com/harpiastudio/harpia",
     );
     expect(normalizeGitRemoteUrl("ssh://git@github.com/HarpiaStudio/Harpia")).toBe(
-      "github.com/t3tools/harpia",
+      "github.com/harpiastudio/harpia",
     );
     expect(normalizeGitRemoteUrl("https://github.com/HarpiaStudio/Harpia.git?view=compact")).toBe(
-      "github.com/t3tools/harpia",
+      "github.com/harpiastudio/harpia",
     );
     expect(normalizeGitRemoteUrl("https://github.com/HarpiaStudio/Harpia.git#section")).toBe(
-      "github.com/t3tools/harpia",
+      "github.com/harpiastudio/harpia",
     );
     expect(normalizeGitRemoteUrl("https://code.example.test/team/%C3%84pp.git")).toBe(
       normalizeGitRemoteUrl("git@code.example.test:team/Äpp.git"),
@@ -43,10 +43,10 @@ describe("normalizeGitRemoteUrl", () => {
 
   it("preserves nested group paths for providers like GitLab", () => {
     expect(normalizeGitRemoteUrl("git@gitlab.com:HarpiaStudio/platform/Harpia.git")).toBe(
-      "gitlab.com/t3tools/platform/harpia",
+      "gitlab.com/harpiastudio/platform/harpia",
     );
     expect(normalizeGitRemoteUrl("https://gitlab.com/HarpiaStudio/platform/Harpia.git")).toBe(
-      "gitlab.com/t3tools/platform/harpia",
+      "gitlab.com/harpiastudio/platform/harpia",
     );
   });
 
@@ -154,12 +154,12 @@ describe("parseOriginUrlFromGitConfig", () => {
       '[remote "upstream"]',
       "\turl = https://github.com/other/repo.git",
       '[remote "origin"]',
-      "\turl = git@github.com:pingdotgg/t3code.git",
+      "\turl = git@github.com:Harpia-Studio/harpia.git",
       "\tfetch = +refs/heads/*:refs/remotes/origin/*",
       '[branch "main"]',
       "\tremote = origin",
     ].join("\n");
-    expect(parseOriginUrlFromGitConfig(config)).toBe("git@github.com:pingdotgg/t3code.git");
+    expect(parseOriginUrlFromGitConfig(config)).toBe("git@github.com:Harpia-Studio/harpia.git");
   });
 
   it("forgets only the remote whose URL list Git resets", () => {

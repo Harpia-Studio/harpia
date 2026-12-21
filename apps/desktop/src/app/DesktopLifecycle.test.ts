@@ -267,7 +267,7 @@ describe("DesktopLifecycle", () => {
         Effect.provideService(HostProcess.Arguments, [
           "/opt/Harpia/harpia",
           "--no-sandbox",
-          "T3CODE://pair?token=spent",
+          "harpia://pair?token=spent",
           "harpia://new?prompt=hello",
         ]),
       );

@@ -248,7 +248,7 @@ describe("CursorAgentSdkProcessRunner", () => {
   const writeFakeWorker = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-worker-test-" });
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-cursor-worker-test-" });
     const scriptPath = path.join(dir, "fake-worker.cjs");
     yield* fs.writeFileString(scriptPath, FAKE_WORKER_SCRIPT);
     return scriptPath;
@@ -599,7 +599,7 @@ describe("CursorAgentSdkProcessRunner", () => {
   );
 
   it.live(
-    "strips inherited HARPIA_AGENT_*, HARPIA_AGENT_SESSION, T3_ACP_MCP_*, and HARPIA_THREAD_ID env vars from the spawned worker",
+    "strips inherited HARPIA_AGENT_*, HARPIA_AGENT_SESSION, HARPIA_ACP_MCP_*, and HARPIA_THREAD_ID env vars from the spawned worker",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -620,8 +620,8 @@ describe("CursorAgentSdkProcessRunner", () => {
               HARPIA_AGENT_TOKEN: "ambient-agent-token",
               HARPIA_AGENT_ENDPOINT: "http://127.0.0.1:9999/mcp",
               HARPIA_AGENT_SESSION: "1",
-              T3_ACP_MCP_TOKEN: "ambient-acp-token",
-              T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:9999/acp",
+              HARPIA_ACP_MCP_TOKEN: "ambient-acp-token",
+              HARPIA_ACP_MCP_ENDPOINT: "http://127.0.0.1:9999/acp",
               HARPIA_THREAD_ID: "thread:ambient",
               CURSOR_WORKER_KEEP: "preserved",
             }),
@@ -635,8 +635,8 @@ describe("CursorAgentSdkProcessRunner", () => {
           assert.isUndefined(workerEnv.HARPIA_AGENT_TOKEN);
           assert.isUndefined(workerEnv.HARPIA_AGENT_ENDPOINT);
           assert.isUndefined(workerEnv.HARPIA_AGENT_SESSION);
-          assert.isUndefined(workerEnv.T3_ACP_MCP_TOKEN);
-          assert.isUndefined(workerEnv.T3_ACP_MCP_ENDPOINT);
+          assert.isUndefined(workerEnv.HARPIA_ACP_MCP_TOKEN);
+          assert.isUndefined(workerEnv.HARPIA_ACP_MCP_ENDPOINT);
           assert.isUndefined(workerEnv.HARPIA_THREAD_ID);
           assert.equal(workerEnv.CURSOR_WORKER_KEEP, "preserved");
 

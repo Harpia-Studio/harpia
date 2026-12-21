@@ -2,7 +2,7 @@ import {
   TunnelWebView as NativeTunnelWebView,
   type TunnelLoadError,
   type TunnelNavigation,
-} from "app-t3uikit";
+} from "app-harpiauikit";
 import type { EnvironmentId } from "@harpia/contracts";
 import { type Ref, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
@@ -62,7 +62,7 @@ export interface TunnelLoadFailure {
 }
 
 /**
- * apps/mobile's TunnelWebView (Modules/T3UIKit/src/TunnelWebView.nitro.ts): a native webview whose
+ * apps/mobile's TunnelWebView (Modules/HarpiaUIKit/src/TunnelWebView.nitro.ts): a native webview whose
  * localhost is the environment's loopback, reached through its preview tunnel. Remount it with a
  * `key` for another environment.
  */

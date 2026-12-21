@@ -226,8 +226,8 @@ const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
     msg`Use a 1Password reference like ${{ example: "op://vault/item/field" }}.`,
   ],
   [
-    "Use a T3 Local Vault reference like vault://global/MY_SECRET or vault://project/<projectId>/MY_SECRET.",
-    msg`Use a T3 Local Vault reference like ${{ example: "vault://global/MY_SECRET" }}.`,
+    "Use a Harpia Local Vault reference like vault://global/MY_SECRET or vault://project/<projectId>/MY_SECRET.",
+    msg`Use a Harpia Local Vault reference like ${{ example: "vault://global/MY_SECRET" }}.`,
   ],
 ]);
 

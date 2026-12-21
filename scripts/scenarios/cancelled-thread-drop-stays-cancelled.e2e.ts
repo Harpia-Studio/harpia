@@ -4,14 +4,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "Cancelling a file drop's navigation leaves the thread composer empty",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    await t3.thread({ project, title: "Drop destination", messages: ["Destination message"] });
+  async ({ harpia, app, browser, screen }) => {
+    const project = await harpia.project("demo");
+    await harpia.thread({ project, title: "Drop destination", messages: ["Destination message"] });
     const file = `${HARPIA_HOME}/workflows/drop-test.ts`;
     await runPromise(
       FileSystem.FileSystem.use((fs) =>
@@ -21,7 +21,7 @@ test(
             Effect.andThen(
               fs.writeFileString(
                 file,
-                'export default T3.workflow("drop-test", { version: 1, payload: Schema.Struct({}) }, Effect.fn(function* () { return "Done"; }));\n',
+                'export default Harpia.workflow("drop-test", { version: 1, payload: Schema.Struct({}) }, Effect.fn(function* () { return "Done"; }));\n',
               ),
             ),
           ),
@@ -48,7 +48,7 @@ test(
           }).pipe(Effect.scoped),
         ),
     };
-    await t3.open("/workflows?definitions=true&file=drop-test.ts");
+    await harpia.open("/workflows?definitions=true&file=drop-test.ts");
     const editor = browser.locator('[contenteditable="true"]');
     await editor.focus();
     await browser.keyboard.press("Control+Home");

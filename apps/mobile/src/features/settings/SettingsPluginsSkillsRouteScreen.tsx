@@ -234,7 +234,7 @@ function EnvironmentPluginsSkillsSection(props: {
   return (
     <View className="gap-5">
       {props.showEnvironmentHeader ? (
-        <Text textRole="headline" className="px-1 font-t3-semibold text-foreground">
+        <Text textRole="headline" className="px-1 font-harpia-semibold text-foreground">
           {props.environment.label}
         </Text>
       ) : null}
@@ -260,7 +260,7 @@ function EnvironmentPluginsSkillsSection(props: {
       {!hasAnyItems ? (
         <SettingsSection>
           <View className="gap-1 p-4">
-            <Text className="font-t3-medium text-sm text-foreground">
+            <Text className="font-harpia-medium text-sm text-foreground">
               <T>No plugins or skills installed.</T>
             </Text>
             <Text className="text-xs text-foreground-muted">
@@ -357,10 +357,13 @@ function ContextBudgetSection(props: { readonly budget: PluginsContextBudget }) 
     <SettingsSection title={gt`Context budget`}>
       <View className="gap-3 p-4">
         <View className="flex-row items-baseline justify-between gap-2">
-          <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+          <Text textRole="footnote" className="font-harpia-medium text-foreground-muted">
             <T>Auto-loaded skill descriptions</T>
           </Text>
-          <Text textRole="footnote" className={cn("font-t3-semibold tabular-nums", usageToneClass)}>
+          <Text
+            textRole="footnote"
+            className={cn("font-harpia-semibold tabular-nums", usageToneClass)}
+          >
             {gt`${{ used: budget.autoCharCount.toLocaleString() }} / ${{ limit: budget.budgetThresholdChars.toLocaleString() }} chars`}
           </Text>
         </View>
@@ -502,7 +505,10 @@ function SkillModeRow(props: {
   return (
     <View className={cn("gap-2.5 px-4 py-3", props.divider && "border-t border-separator")}>
       <View className="flex-row items-center justify-between gap-2">
-        <Text className="min-w-0 flex-1 font-t3-medium text-sm text-foreground" numberOfLines={1}>
+        <Text
+          className="min-w-0 flex-1 font-harpia-medium text-sm text-foreground"
+          numberOfLines={1}
+        >
           {props.name}
         </Text>
         {props.descriptionCharCount !== undefined ? (

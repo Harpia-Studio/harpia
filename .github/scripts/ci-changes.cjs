@@ -21,14 +21,14 @@ const RUNS_EVERYTHING = [
 // Includes cross-package reads absent from package.json dependencies.
 const EXTRA_OWNERS = [
   // Vite configs and tsconfigs of these apps import scripts/lib directly.
-  [/^scripts\/lib\//, ["@harpia/desktop", "@harpia/mobile", "@harpia/web", "t3"]],
+  [/^scripts\/lib\//, ["@harpia/desktop", "@harpia/mobile", "@harpia/web", "harpia"]],
   // scripts/build-desktop-artifact.ts reads the GNOME extension manifest.
   [/^apps\/desktop\/gnome-extension\//, ["@harpia/scripts"]],
   [/^native\/browser-secret\//, ["@harpia/desktop"]],
   [/^native\/kde-snap-shot\//, ["@harpia/desktop"]],
   [/^native\/libghostty-vt\//, ["@harpia/web", "@harpia/mobile-nitro"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
-  [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["t3"]],
+  [/^docs\/user\/harpia-connect-troubleshooting\.md$/, ["harpia"]],
   // apps/mobile-nitro imports/bundles/symlinks shared catalogs, assets, browser streams, and native sources from apps/mobile.
   [/^apps\/mobile\/gt\.config\.json$/, ["@harpia/mobile-nitro"]],
   [/^apps\/mobile\/src\/i18n\/translations\//, ["@harpia/mobile-nitro"]],
@@ -37,9 +37,9 @@ const EXTRA_OWNERS = [
     /^apps\/mobile\/src\/features\/(browser\/preview-stream|devices\/device-stream)\.browser\.ts$/,
     ["@harpia/mobile-nitro"],
   ],
-  [/^apps\/mobile\/modules\/(t3-highlights|t3-terminal)\//, ["@harpia/mobile-nitro"]],
+  [/^apps\/mobile\/modules\/(harpia-highlights|harpia-terminal)\//, ["@harpia/mobile-nitro"]],
   [
-    /^apps\/mobile\/modules\/t3-preview-tunnel\/ios\/T3SocksListener\.swift$/,
+    /^apps\/mobile\/modules\/harpia-preview-tunnel\/ios\/HarpiaSocksListener\.swift$/,
     ["@harpia/mobile-nitro"],
   ],
 ];
@@ -48,18 +48,18 @@ const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 // These tests read other packages without declaring dependencies.
 const TEST_ONLY_DEPS = {
   // Evals import the server's source to test its real model-facing text.
-  "@harpia/evals": ["t3"],
+  "@harpia/evals": ["harpia"],
   "@harpia/provider-pi": ["@harpia/client-runtime"],
   "@harpia/scripts": [
     "@harpia/desktop",
     "@harpia/mobile",
     "@harpia/web",
-    "t3",
+    "harpia",
     "@harpia/provider-cursor",
   ],
 };
 // The server bundles the web build without importing it.
-const BUILD_ONLY_DEPS = { t3: ["@harpia/web"] };
+const BUILD_ONLY_DEPS = { harpia: ["@harpia/web"] };
 
 const MOBILE_NATIVE =
   /^apps\/mobile\/.*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
@@ -79,7 +79,7 @@ const DESKTOP_LAUNCH = [
   /^scripts\/(smoke-desktop-app\.ts|fixtures\/desktop-launch\/)/,
 ];
 
-const OWN_TEST_JOB = new Set(["t3", "@harpia/web", "@harpia/monorepo"]);
+const OWN_TEST_JOB = new Set(["harpia", "@harpia/web", "@harpia/monorepo"]);
 
 function readWorkspace() {
   const patterns = [];
@@ -188,13 +188,13 @@ function decide(files, packages, full) {
   return {
     affected: [...affected].sort(),
     outputs: {
-      build: has("@harpia/desktop") || has("t3") || has("@harpia/web") || desktopLaunch,
+      build: has("@harpia/desktop") || has("harpia") || has("@harpia/web") || desktopLaunch,
       desktop_launch: desktopLaunch,
       test: tested.length > 0,
       // Empty means every package the Test job covers.
       test_packages: everything ? "" : tested.map((pkg) => pkg.name).join(" "),
       test_web: has("@harpia/web"),
-      test_server: has("t3"),
+      test_server: has("harpia"),
       rust: everything || rust,
       release_smoke: scriptsChanged,
       mobile_native: files === null || files.some((file) => MOBILE_NATIVE.test(file)),

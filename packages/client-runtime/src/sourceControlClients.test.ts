@@ -15,17 +15,17 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
   it("reads a GitHub pull request, lower-casing the repository", () => {
     expect(parse("https://github.com/HarpiaStudio/Harpia/pull/123")).toEqual({
       host: "github.com",
-      repository: "t3tools/harpia",
+      repository: "harpiastudio/harpia",
       number: 123,
     });
   });
 
   it("reads a GitCafe pull request at its canonical /pull/ path and the older /pulls/ path", () => {
     for (const path of ["pull", "pulls"]) {
-      const url = `https://git.cafe/PingDotGG/Harpia/${path}/23897`;
+      const url = `https://git.cafe/Harpia-Studio/harpia/${path}/23897`;
       expect(parse(url), path).toEqual({
         host: "git.cafe",
-        repository: "pingdotgg/t3code",
+        repository: "harpia-studio/harpia",
         number: 23897,
       });
       expect(kindOf(url), path).toBe("gitcafe");
@@ -73,9 +73,9 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
   });
 
   it("reads a GitLab merge request on any host, nested groups and all", () => {
-    expect(parse("https://gitlab.com/t3tools/platform/harpia/-/merge_requests/42")).toEqual({
+    expect(parse("https://gitlab.com/harpia/platform/harpia/-/merge_requests/42")).toEqual({
       host: "gitlab.com",
-      repository: "t3tools/platform/harpia",
+      repository: "harpia/platform/harpia",
       number: 42,
     });
     expect(parse("https://code.acme.test/team/project/-/merge_requests/9")).toEqual({
@@ -116,28 +116,28 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
   });
 
   it("survives trailing segments, a trailing slash and a query string", () => {
-    expect(parse("https://github.com/t3tools/harpia/pull/123/files?w=1")).toEqual({
+    expect(parse("https://github.com/harpia/harpia/pull/123/files?w=1")).toEqual({
       host: "github.com",
-      repository: "t3tools/harpia",
+      repository: "harpia/harpia",
       number: 123,
     });
-    expect(parse("https://github.com/t3tools/harpia/pull/123/")).toEqual({
+    expect(parse("https://github.com/harpia/harpia/pull/123/")).toEqual({
       host: "github.com",
-      repository: "t3tools/harpia",
+      repository: "harpia/harpia",
       number: 123,
     });
   });
 
   it("claims nothing it cannot be sure of", () => {
     for (const link of [
-      "https://github.com/t3tools/harpia/issues/123",
-      "https://git.cafe/pingdotgg/harpia/issues/23897",
-      "https://git.cafe/pingdotgg/harpia/pull/abc",
-      "https://git.cafe/pingdotgg/t3code",
-      "https://github.com/t3tools/harpia/commit/0a1b2c3",
-      "https://github.com/t3tools/harpia",
-      "https://github.com/t3tools/harpia/pull/abc",
-      "https://gitlab.com/t3tools/harpia/-/issues/12",
+      "https://github.com/harpia/harpia/issues/123",
+      "https://git.cafe/Harpia-Studio/harpia/issues/23897",
+      "https://git.cafe/Harpia-Studio/harpia/pull/abc",
+      "https://git.cafe/Harpia-Studio/harpia",
+      "https://github.com/harpia/harpia/commit/0a1b2c3",
+      "https://github.com/harpia/harpia",
+      "https://github.com/harpia/harpia/pull/abc",
+      "https://gitlab.com/harpia/harpia/-/issues/12",
       "https://blog.example.test/2026/updates/archive/pull/3",
       "https://scm.example.test/tfs/Collection/Project/_git/Repo",
       "https://scm.example.test/tfs/Collection/Project/pullrequest/123",
@@ -145,7 +145,7 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
       "https://scm.example.test/tfs/Collection/Project/_git/Repo/pullrequest/0",
       "https://scm.example.test/tfs/Collection/Project/_git/Repo/pullrequest/9007199254740992",
       "ftp://scm.example.test/tfs/Collection/Project/_git/Repo/pullrequest/123",
-      "javascript:alert(1)//github.com/t3tools/harpia/pull/1",
+      "javascript:alert(1)//github.com/harpia/harpia/pull/1",
       "not a url",
     ]) {
       expect(parse(link), link).toBeNull();
@@ -154,13 +154,13 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
 });
 
 describe("sourceControlClients.isSameChangeRequest", () => {
-  const linked = "https://github.com/pingdotgg/harpia/pull/42";
+  const linked = "https://github.com/Harpia-Studio/harpia/pull/42";
 
   it("matches the same pull request whatever its case or trailing path", () => {
     expect(
       sourceControlClients.isSameChangeRequest(
         linked,
-        "https://github.com/PingDotGG/Harpia/pull/42/files",
+        "https://github.com/Harpia-Studio/harpia/pull/42/files",
       ),
     ).toBe(true);
   });
@@ -189,11 +189,11 @@ describe("sourceControlClients.recognizeRemote", () => {
 describe("sourceControlClients repository keys", () => {
   // Persisted as `repositoryIdentity.canonicalKey` and in thread pull request keys.
   it.each([
-    ["git@github.com:HarpiaStudio/Harpia.git", "github.com/t3tools/harpia"],
+    ["git@github.com:HarpiaStudio/Harpia.git", "github.com/harpiastudio/harpia"],
     ["ssh://git@gitlab.company.com:2222/team/project.git", "gitlab.company.com/team/project"],
     [
       "git@ssh.dev.azure.com:v3/HarpiaStudio/Platform/Harpia",
-      "dev.azure.com/t3tools/platform/_git/harpia",
+      "dev.azure.com/harpiastudio/platform/_git/harpia",
     ],
   ])("keys %s as %s", (remote, key) => {
     expect(sourceControlClients.repositoryKeyFromRemote(remote)).toBe(key);

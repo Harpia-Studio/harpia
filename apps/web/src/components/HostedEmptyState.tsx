@@ -12,7 +12,7 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { HarpiaWordmark, HarpiaWordmarkLetters } from "./HarpiaWordmark";
 import { InstallHarpiaCommands } from "./InstallHarpiaCommands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
-import { useT3ConnectAuthPrompt } from "./clerk/useT3ConnectAuthPrompt";
+import { useHarpiaConnectAuthPrompt } from "./clerk/useHarpiaConnectAuthPrompt";
 import { CloudEnvironmentConnectRows } from "./cloud/CloudEnvironmentConnectList";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -57,7 +57,7 @@ export function HostedEmptyState() {
               </Button>
             ) : (
               <ol className="w-full space-y-4 text-left">
-                {cloudEnabled ? <T3ConnectSteps /> : <PairingSteps />}
+                {cloudEnabled ? <HarpiaConnectSteps /> : <PairingSteps />}
               </ol>
             )}
           </EmptyContent>
@@ -67,10 +67,10 @@ export function HostedEmptyState() {
   );
 }
 
-function T3ConnectSteps() {
+function HarpiaConnectSteps() {
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const loadFailed = useClerkLoadFailed();
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  const { openAuthPrompt } = useHarpiaConnectAuthPrompt();
   // The connection runtime adds compatible computers by itself, which unmounts this screen.
   // A checkbox adds one it left out: a computer removed on this device earlier.
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
@@ -93,7 +93,7 @@ function T3ConnectSteps() {
         )}
       </SetupStep>
       <SetupStep number={2}>
-        <RunOnComputer command="t3 connect" />
+        <RunOnComputer command="harpia connect" />
         {isSignedIn ? (
           <div className="mt-4 space-y-1.5">
             <CloudEnvironmentConnectRows
@@ -127,7 +127,7 @@ function PairingSteps() {
   return (
     <>
       <SetupStep number={1}>
-        <RunOnComputer command="t3 pair" />
+        <RunOnComputer command="harpia pair" />
       </SetupStep>
       <SetupStep number={2}>
         <Button render={<Link to="/settings/connections" />} size="sm">

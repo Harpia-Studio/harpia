@@ -26,7 +26,7 @@ import {
 } from "@harpia/shared/paletteSearch";
 import { searchMatchHintLabel } from "@harpia/shared/paletteSearchCopy";
 import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@harpia/shared/textDirection";
-import { T3UIKit } from "app-t3uikit";
+import { HarpiaUIKit } from "app-harpiauikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import {
@@ -856,8 +856,8 @@ function CommandPaletteContent() {
 
 const NO_THREAD_SHELL = Atom.make(null);
 
-let nativeUIKit: T3UIKit | undefined;
-const uikit = () => (nativeUIKit ??= new T3UIKit());
+let nativeUIKit: HarpiaUIKit | undefined;
+const uikit = () => (nativeUIKit ??= new HarpiaUIKit());
 let paletteController: ViewController | undefined;
 
 export function registerCommandPaletteCommandRunner(

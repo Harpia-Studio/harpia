@@ -37,7 +37,7 @@ export class OpenCode2Server extends Context.Service<
     ) => Effect.Effect<A, E | OpenCodeRuntime.OpenCodeRuntimeError, R>;
     /** Drops a configured server's verified connection, so the next use reads its version again. */
     readonly forget: Effect.Effect<void>;
-    /** Stops an owned server no one is borrowing; a configured server is not T3's to stop. */
+    /** Stops an owned server no one is borrowing; a configured server is not Harpia's to stop. */
     readonly closeIdle: Effect.Effect<void>;
     /** Each newly verified connection; borrowing a running server publishes nothing. */
     readonly connections: Stream.Stream<OpenCode2Connection>;
@@ -46,7 +46,7 @@ export class OpenCode2Server extends Context.Service<
 
 /**
  * OpenCode 2 always requires one and prints a generated one to stdout
- * otherwise, so T3 supplies its own and keeps it in memory.
+ * otherwise, so Harpia supplies its own and keeps it in memory.
  */
 const generatePassword = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;

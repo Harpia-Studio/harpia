@@ -223,10 +223,10 @@ describe("scoreThreadSearch", () => {
   it("ranks a title holding the words above the app's own branch prefix and project name", () => {
     const busy = { activityAt: NOW, opens: { openedAt: NOW, score: 6, picks: [] } };
     expect(
-      rankTitles("t3 connect", [
+      rankTitles("harpia connect", [
         thread("Diagnose Connect provisioning failures", {
           ...busy,
-          branch: "t3/diagnose-connect",
+          branch: "harpia/diagnose-connect",
           projectTitle: "harpia",
         }),
         thread("Harpia Connect Tunnel Lifecycle Review", { projectTitle: "harpia" }),
@@ -242,7 +242,7 @@ describe("scoreThreadSearch", () => {
 
   it("matches pull request numbers, branches, and projects with every token somewhere", () => {
     const subject = thread("Trim model lists", {
-      branch: "t3/trim-mcp-models",
+      branch: "harpia/trim-mcp-models",
       projectTitle: "harpia",
       pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
     });
@@ -263,7 +263,7 @@ describe("scoreThreadSearch", () => {
       [],
     );
     // Words with digits still forgive one.
-    expect(rankTitles("t3coed", [thread("harpia perf audit"), thread("Other")])).toEqual([
+    expect(rankTitles("haripa", [thread("harpia perf audit"), thread("Other")])).toEqual([
       "harpia perf audit",
     ]);
     expect(rankTitles("oath2", [thread("Fix oauth2 redirect")])).toEqual(["Fix oauth2 redirect"]);
@@ -370,7 +370,7 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     // A query folded elsewhere may hold stray spaces.
     expect(scoreThreadSearch('" lag"', thread("Fix sidebar lag"), NOW)).not.toBeNull();
     const subject = thread("Trim model lists", {
-      branch: "t3/cleanup-payloads",
+      branch: "harpia/cleanup-payloads",
       pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
     });
     expect(
@@ -382,7 +382,7 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     });
     expect(scoreThreadSearch(foldSearchQuery('"payloads mcp"'), subject, NOW)).toBeNull();
     // A branch or pull request pasted in quotes still finds its thread.
-    for (const query of ['"t3/cleanup-payloads"', '"#22889"', '"pr 22889"']) {
+    for (const query of ['"harpia/cleanup-payloads"', '"#22889"', '"pr 22889"']) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).not.toBeNull();
     }
     expect(scoreSearchTerms(foldSearchQuery('"pull requests"'), ["Open pull requests"])).not.toBe(
@@ -499,14 +499,17 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
       pullRequests: [
         {
           number: 22889,
-          references: ["pingdotgg/t3code#22889", "https://github.com/pingdotgg/harpia/pull/22889"],
+          references: [
+            "Harpia-Studio/harpia#22889",
+            "https://github.com/Harpia-Studio/harpia/pull/22889",
+          ],
         },
       ],
     });
     for (const query of [
       "harpia#22889",
-      "github.com/pingdotgg/harpia/pull/22889",
-      "https://github.com/pingdotgg/harpia/pull/22889/files",
+      "github.com/Harpia-Studio/harpia/pull/22889",
+      "https://github.com/Harpia-Studio/harpia/pull/22889/files",
       "5fe6f59c",
       "beebox",
     ]) {
@@ -514,15 +517,15 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
     }
     expect(scoreThreadSearch("github.com", subject, NOW)).toBeNull();
     // A number is never cut short.
-    for (const query of ["github.com/pingdotgg/harpia/pull/2288", "harpia#2288"]) {
+    for (const query of ["github.com/Harpia-Studio/harpia/pull/2288", "harpia#2288"]) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).toBeNull();
     }
   });
 
   it("ranks threads linked to the pull request or issue a query names first", () => {
     const busy = { activityAt: NOW, pinned: true };
-    const url = "https://github.com/pingdotgg/harpia/pull/22889";
-    const issueUrl = "https://github.com/pingdotgg/harpia/issues/22889";
+    const url = "https://github.com/Harpia-Studio/harpia/pull/22889";
+    const issueUrl = "https://github.com/Harpia-Studio/harpia/issues/22889";
     const pullRequest = (repository: string, number: number, link = "") => ({
       number,
       references: [
@@ -533,17 +536,20 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
     const issue = (displayKey: string, url: string) => ({
       displayKey,
       title: "Crash on start",
-      scope: "pingdotgg/t3code",
+      scope: "Harpia-Studio/harpia",
       url,
     });
     const linked = [
       thread("Shipped it", {
-        pullRequests: [pullRequest("pingdotgg/t3code", 22889, `${url}/files`)],
+        pullRequests: [pullRequest("Harpia-Studio/harpia", 22889, `${url}/files`)],
       }),
       thread("Crash report", { issues: [issue("#22889", `${issueUrl}#top`)] }),
     ];
     const others = [
-      thread("Longer number", { ...busy, pullRequests: [pullRequest("pingdotgg/t3code", 228890)] }),
+      thread("Longer number", {
+        ...busy,
+        pullRequests: [pullRequest("Harpia-Studio/harpia", 228890)],
+      }),
       thread("Repo named issues", { pullRequests: [pullRequest("acme/issues", 7)] }),
       thread("Linear work", {
         issues: [issue("ENG-41", "https://linear.app/acme/issue/ENG-41/x")],
@@ -563,7 +569,7 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
         ...linked,
       ]);
     };
-    for (const query of ["22889", "#22889", "pingdotgg/t3code#22889"]) {
+    for (const query of ["22889", "#22889", "Harpia-Studio/harpia#22889"]) {
       expect(rankWith(query).slice(0, 2), query).toEqual(["Shipped it", "Crash report"]);
     }
     for (const query of ["pr 22889", url, `${url}/files?w=1`]) {
@@ -579,7 +585,7 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
     const unlinked = ["Shipped it", "Crash report", "Repo named issues"];
     for (const query of [
       `${url}abc`,
-      "pingdotgg/t3code#22889 notes",
+      "Harpia-Studio/harpia#22889 notes",
       "2288",
       "https://github.com/acme/issues/pull/8",
     ]) {

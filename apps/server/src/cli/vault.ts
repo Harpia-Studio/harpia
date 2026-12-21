@@ -434,7 +434,7 @@ export const httpVaultCommand = Command.make("http", {
   requestPath: Argument.String("path"),
 }).pipe(
   Command.withDescription(
-    "Send an HTTP request via the T3 API Keys Gateway without exposing keys.",
+    "Send an HTTP request via the Harpia API Keys Gateway without exposing keys.",
   ),
   Command.withHandler(({ baseDir, project, folder, body, header, apiKey, method, requestPath }) =>
     withVault(
@@ -479,7 +479,7 @@ export const sudoVaultCommand = Command.make("sudo", {
   command: Argument.String("command"),
   args: Argument.String("args").pipe(Argument.variadic),
 }).pipe(
-  Command.withDescription("Execute a non-destructive command through T3 Managed Sudo."),
+  Command.withDescription("Execute a non-destructive command through Harpia Managed Sudo."),
   Command.withHandler(({ baseDir, command, args }) =>
     withVault(
       baseDir,

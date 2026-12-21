@@ -95,7 +95,7 @@ fragment LinearPageInfo on PageInfo {
   endCursor
 }
 
-query T3Viewer {
+query HarpiaViewer {
   viewer {
     ...LinearUser
   }
@@ -111,7 +111,7 @@ query T3Viewer {
   }
 }
 
-query T3Issues(
+query HarpiaIssues(
   $first: Int!
   $after: String
   $filter: IssueFilter!
@@ -134,7 +134,7 @@ query T3Issues(
   }
 }
 
-query T3Issue($id: String!, $comments: Int!) {
+query HarpiaIssue($id: String!, $comments: Int!) {
   issue(id: $id) {
     ...LinearIssue
     # Linear's cursor over an issue's labels repeats labels, so read them as one page.
@@ -205,7 +205,7 @@ query T3Issue($id: String!, $comments: Int!) {
   }
 }
 
-query T3Comments($id: String!, $first: Int!, $after: String) {
+query HarpiaComments($id: String!, $first: Int!, $after: String) {
   issue(id: $id) {
     comments(first: $first, after: $after, orderBy: createdAt) {
       nodes {
@@ -218,7 +218,7 @@ query T3Comments($id: String!, $first: Int!, $after: String) {
   }
 }
 
-query T3Team($key: String!) {
+query HarpiaTeam($key: String!) {
   teams(first: 1, filter: { key: { eq: $key } }) {
     nodes {
       id
@@ -271,7 +271,7 @@ query T3Team($key: String!) {
   }
 }
 
-mutation T3IssueCreate($input: IssueCreateInput!) {
+mutation HarpiaIssueCreate($input: IssueCreateInput!) {
   issueCreate(input: $input) {
     success
     issue {
@@ -281,31 +281,31 @@ mutation T3IssueCreate($input: IssueCreateInput!) {
   }
 }
 
-mutation T3IssueUpdate($id: String!, $input: IssueUpdateInput!) {
+mutation HarpiaIssueUpdate($id: String!, $input: IssueUpdateInput!) {
   issueUpdate(id: $id, input: $input) {
     success
   }
 }
 
-mutation T3CommentCreate($input: CommentCreateInput!) {
+mutation HarpiaCommentCreate($input: CommentCreateInput!) {
   commentCreate(input: $input) {
     success
   }
 }
 
-mutation T3ReactionCreate($input: ReactionCreateInput!) {
+mutation HarpiaReactionCreate($input: ReactionCreateInput!) {
   reactionCreate(input: $input) {
     success
   }
 }
 
-mutation T3ReactionDelete($id: String!) {
+mutation HarpiaReactionDelete($id: String!) {
   reactionDelete(id: $id) {
     success
   }
 }
 
-query T3IssueReactions($id: String!) {
+query HarpiaIssueReactions($id: String!) {
   issue(id: $id) {
     reactions {
       ...LinearReaction
@@ -313,7 +313,7 @@ query T3IssueReactions($id: String!) {
   }
 }
 
-query T3CommentReactions($id: String!) {
+query HarpiaCommentReactions($id: String!) {
   comment(id: $id) {
     issue {
       id
@@ -375,7 +375,7 @@ fragment LinearDocumentSummary on Document {
   }
 }
 
-query T3IssueRich($id: String!, $comments: Int!) {
+query HarpiaIssueRich($id: String!, $comments: Int!) {
   issue(id: $id) {
     ...LinearIssue
     allLabels: labels(first: 250) {
@@ -488,19 +488,19 @@ query T3IssueRich($id: String!, $comments: Int!) {
   }
 }
 
-mutation T3IssueArchive($id: String!) {
+mutation HarpiaIssueArchive($id: String!) {
   issueArchive(id: $id) {
     success
   }
 }
 
-mutation T3IssueDelete($id: String!) {
+mutation HarpiaIssueDelete($id: String!) {
   issueDelete(id: $id) {
     success
   }
 }
 
-mutation T3CommentUpdate($id: String!, $input: CommentUpdateInput!) {
+mutation HarpiaCommentUpdate($id: String!, $input: CommentUpdateInput!) {
   commentUpdate(id: $id, input: $input) {
     success
     comment {
@@ -509,13 +509,13 @@ mutation T3CommentUpdate($id: String!, $input: CommentUpdateInput!) {
   }
 }
 
-mutation T3CommentDelete($id: String!) {
+mutation HarpiaCommentDelete($id: String!) {
   commentDelete(id: $id) {
     success
   }
 }
 
-mutation T3IssueRelationCreate($input: IssueRelationCreateInput!) {
+mutation HarpiaIssueRelationCreate($input: IssueRelationCreateInput!) {
   issueRelationCreate(input: $input) {
     success
     issueRelation {
@@ -525,13 +525,13 @@ mutation T3IssueRelationCreate($input: IssueRelationCreateInput!) {
   }
 }
 
-mutation T3IssueRelationDelete($id: String!) {
+mutation HarpiaIssueRelationDelete($id: String!) {
   issueRelationDelete(id: $id) {
     success
   }
 }
 
-mutation T3AttachmentCreate($input: AttachmentCreateInput!) {
+mutation HarpiaAttachmentCreate($input: AttachmentCreateInput!) {
   attachmentCreate(input: $input) {
     success
     attachment {
@@ -542,13 +542,13 @@ mutation T3AttachmentCreate($input: AttachmentCreateInput!) {
   }
 }
 
-mutation T3AttachmentDelete($id: String!) {
+mutation HarpiaAttachmentDelete($id: String!) {
   attachmentDelete(id: $id) {
     success
   }
 }
 
-mutation T3LabelCreate($input: IssueLabelCreateInput!) {
+mutation HarpiaLabelCreate($input: IssueLabelCreateInput!) {
   issueLabelCreate(input: $input) {
     success
     issueLabel {
@@ -557,7 +557,7 @@ mutation T3LabelCreate($input: IssueLabelCreateInput!) {
   }
 }
 
-query T3Projects($first: Int!, $after: String, $includeArchived: Boolean) {
+query HarpiaProjects($first: Int!, $after: String, $includeArchived: Boolean) {
   projects(first: $first, after: $after, includeArchived: $includeArchived) {
     nodes {
       ...LinearProjectSummary
@@ -568,7 +568,7 @@ query T3Projects($first: Int!, $after: String, $includeArchived: Boolean) {
   }
 }
 
-query T3Project($id: String!) {
+query HarpiaProject($id: String!) {
   project(id: $id) {
     ...LinearProjectSummary
     content
@@ -580,7 +580,7 @@ query T3Project($id: String!) {
   }
 }
 
-mutation T3ProjectCreate($input: ProjectCreateInput!) {
+mutation HarpiaProjectCreate($input: ProjectCreateInput!) {
   projectCreate(input: $input) {
     success
     project {
@@ -589,7 +589,7 @@ mutation T3ProjectCreate($input: ProjectCreateInput!) {
   }
 }
 
-mutation T3ProjectUpdate($id: String!, $input: ProjectUpdateInput!) {
+mutation HarpiaProjectUpdate($id: String!, $input: ProjectUpdateInput!) {
   projectUpdate(id: $id, input: $input) {
     success
     project {
@@ -598,7 +598,7 @@ mutation T3ProjectUpdate($id: String!, $input: ProjectUpdateInput!) {
   }
 }
 
-query T3Cycles($first: Int!, $after: String, $filter: CycleFilter) {
+query HarpiaCycles($first: Int!, $after: String, $filter: CycleFilter) {
   cycles(first: $first, after: $after, filter: $filter) {
     nodes {
       ...LinearCycleSummary
@@ -609,7 +609,7 @@ query T3Cycles($first: Int!, $after: String, $filter: CycleFilter) {
   }
 }
 
-query T3Users($first: Int!, $after: String, $includeDisabled: Boolean) {
+query HarpiaUsers($first: Int!, $after: String, $includeDisabled: Boolean) {
   users(first: $first, after: $after, includeDisabled: $includeDisabled) {
     nodes {
       ...LinearUser
@@ -622,7 +622,7 @@ query T3Users($first: Int!, $after: String, $includeDisabled: Boolean) {
   }
 }
 
-query T3Documents($first: Int!, $after: String, $includeArchived: Boolean) {
+query HarpiaDocuments($first: Int!, $after: String, $includeArchived: Boolean) {
   documents(first: $first, after: $after, includeArchived: $includeArchived) {
     nodes {
       ...LinearDocumentSummary
@@ -633,14 +633,14 @@ query T3Documents($first: Int!, $after: String, $includeArchived: Boolean) {
   }
 }
 
-query T3Document($id: String!) {
+query HarpiaDocument($id: String!) {
   document(id: $id) {
     ...LinearDocumentSummary
     content
   }
 }
 
-mutation T3DocumentCreate($input: DocumentCreateInput!) {
+mutation HarpiaDocumentCreate($input: DocumentCreateInput!) {
   documentCreate(input: $input) {
     success
     document {
@@ -649,7 +649,7 @@ mutation T3DocumentCreate($input: DocumentCreateInput!) {
   }
 }
 
-mutation T3DocumentUpdate($id: String!, $input: DocumentUpdateInput!) {
+mutation HarpiaDocumentUpdate($id: String!, $input: DocumentUpdateInput!) {
   documentUpdate(id: $id, input: $input) {
     success
     document {
@@ -658,19 +658,19 @@ mutation T3DocumentUpdate($id: String!, $input: DocumentUpdateInput!) {
   }
 }
 
-mutation T3DocumentDelete($id: String!) {
+mutation HarpiaDocumentDelete($id: String!) {
   documentDelete(id: $id) {
     success
   }
 }
 
-mutation T3DocumentUnarchive($id: String!) {
+mutation HarpiaDocumentUnarchive($id: String!) {
   documentUnarchive(id: $id) {
     success
   }
 }
 
-mutation T3FileUpload(
+mutation HarpiaFileUpload(
   $contentType: String!
   $filename: String!
   $size: Int!
@@ -692,7 +692,7 @@ mutation T3FileUpload(
   }
 }
 
-mutation T3AttachmentUpdate($id: String!, $input: AttachmentUpdateInput!) {
+mutation HarpiaAttachmentUpdate($id: String!, $input: AttachmentUpdateInput!) {
   attachmentUpdate(id: $id, input: $input) {
     success
     attachment {
@@ -704,7 +704,7 @@ mutation T3AttachmentUpdate($id: String!, $input: AttachmentUpdateInput!) {
   }
 }
 
-query T3SearchIssues(
+query HarpiaSearchIssues(
   $term: String!
   $first: Int!
   $after: String
@@ -754,13 +754,13 @@ query T3SearchIssues(
   }
 }
 
-mutation T3IssueUnarchive($id: String!) {
+mutation HarpiaIssueUnarchive($id: String!) {
   issueUnarchive(id: $id) {
     success
   }
 }
 
-mutation T3IssueBatchUpdate($ids: [UUID!]!, $input: IssueUpdateInput!) {
+mutation HarpiaIssueBatchUpdate($ids: [UUID!]!, $input: IssueUpdateInput!) {
   issueBatchUpdate(ids: $ids, input: $input) {
     success
     issues {
@@ -771,19 +771,19 @@ mutation T3IssueBatchUpdate($ids: [UUID!]!, $input: IssueUpdateInput!) {
   }
 }
 
-mutation T3IssueSubscribe($id: String!) {
+mutation HarpiaIssueSubscribe($id: String!) {
   issueSubscribe(id: $id) {
     success
   }
 }
 
-mutation T3IssueUnsubscribe($id: String!) {
+mutation HarpiaIssueUnsubscribe($id: String!) {
   issueUnsubscribe(id: $id) {
     success
   }
 }
 
-mutation T3CommentCreateRich($input: CommentCreateInput!) {
+mutation HarpiaCommentCreateRich($input: CommentCreateInput!) {
   commentCreate(input: $input) {
     success
     comment {
@@ -795,19 +795,19 @@ mutation T3CommentCreateRich($input: CommentCreateInput!) {
   }
 }
 
-mutation T3CommentResolve($id: String!) {
+mutation HarpiaCommentResolve($id: String!) {
   commentResolve(id: $id) {
     success
   }
 }
 
-mutation T3CommentUnresolve($id: String!) {
+mutation HarpiaCommentUnresolve($id: String!) {
   commentUnresolve(id: $id) {
     success
   }
 }
 
-query T3IssueCommentsRich($id: String!, $first: Int!, $after: String) {
+query HarpiaIssueCommentsRich($id: String!, $first: Int!, $after: String) {
   issue(id: $id) {
     comments(first: $first, after: $after, orderBy: createdAt) {
       nodes {
@@ -824,7 +824,7 @@ query T3IssueCommentsRich($id: String!, $first: Int!, $after: String) {
   }
 }
 
-mutation T3LabelUpdate($id: String!, $input: IssueLabelUpdateInput!) {
+mutation HarpiaLabelUpdate($id: String!, $input: IssueLabelUpdateInput!) {
   issueLabelUpdate(id: $id, input: $input) {
     success
     issueLabel {
@@ -833,13 +833,13 @@ mutation T3LabelUpdate($id: String!, $input: IssueLabelUpdateInput!) {
   }
 }
 
-mutation T3LabelDelete($id: String!) {
+mutation HarpiaLabelDelete($id: String!) {
   issueLabelDelete(id: $id) {
     success
   }
 }
 
-mutation T3WorkflowStateCreate($input: WorkflowStateCreateInput!) {
+mutation HarpiaWorkflowStateCreate($input: WorkflowStateCreateInput!) {
   workflowStateCreate(input: $input) {
     success
     workflowState {
@@ -848,7 +848,7 @@ mutation T3WorkflowStateCreate($input: WorkflowStateCreateInput!) {
   }
 }
 
-mutation T3WorkflowStateUpdate($id: String!, $input: WorkflowStateUpdateInput!) {
+mutation HarpiaWorkflowStateUpdate($id: String!, $input: WorkflowStateUpdateInput!) {
   workflowStateUpdate(id: $id, input: $input) {
     success
     workflowState {
@@ -857,25 +857,25 @@ mutation T3WorkflowStateUpdate($id: String!, $input: WorkflowStateUpdateInput!) 
   }
 }
 
-mutation T3WorkflowStateArchive($id: String!) {
+mutation HarpiaWorkflowStateArchive($id: String!) {
   workflowStateArchive(id: $id) {
     success
   }
 }
 
-mutation T3ProjectArchive($id: String!) {
+mutation HarpiaProjectArchive($id: String!) {
   projectArchive(id: $id) {
     success
   }
 }
 
-mutation T3ProjectUnarchive($id: String!) {
+mutation HarpiaProjectUnarchive($id: String!) {
   projectUnarchive(id: $id) {
     success
   }
 }
 
-mutation T3ProjectDelete($id: String!) {
+mutation HarpiaProjectDelete($id: String!) {
   projectDelete(id: $id) {
     success
   }
@@ -895,7 +895,7 @@ fragment LinearProjectMilestoneSummary on ProjectMilestone {
   }
 }
 
-query T3ProjectMilestones($first: Int!, $after: String, $filter: ProjectMilestoneFilter) {
+query HarpiaProjectMilestones($first: Int!, $after: String, $filter: ProjectMilestoneFilter) {
   projectMilestones(first: $first, after: $after, filter: $filter) {
     nodes {
       ...LinearProjectMilestoneSummary
@@ -906,7 +906,7 @@ query T3ProjectMilestones($first: Int!, $after: String, $filter: ProjectMileston
   }
 }
 
-mutation T3ProjectMilestoneCreate($input: ProjectMilestoneCreateInput!) {
+mutation HarpiaProjectMilestoneCreate($input: ProjectMilestoneCreateInput!) {
   projectMilestoneCreate(input: $input) {
     success
     projectMilestone {
@@ -915,7 +915,7 @@ mutation T3ProjectMilestoneCreate($input: ProjectMilestoneCreateInput!) {
   }
 }
 
-mutation T3ProjectMilestoneUpdate($id: String!, $input: ProjectMilestoneUpdateInput!) {
+mutation HarpiaProjectMilestoneUpdate($id: String!, $input: ProjectMilestoneUpdateInput!) {
   projectMilestoneUpdate(id: $id, input: $input) {
     success
     projectMilestone {
@@ -924,7 +924,7 @@ mutation T3ProjectMilestoneUpdate($id: String!, $input: ProjectMilestoneUpdateIn
   }
 }
 
-mutation T3ProjectMilestoneDelete($id: String!) {
+mutation HarpiaProjectMilestoneDelete($id: String!) {
   projectMilestoneDelete(id: $id) {
     success
   }
@@ -946,7 +946,7 @@ fragment LinearProjectUpdateSummary on ProjectUpdate {
   }
 }
 
-query T3ProjectUpdates($first: Int!, $after: String, $filter: ProjectUpdateFilter) {
+query HarpiaProjectUpdates($first: Int!, $after: String, $filter: ProjectUpdateFilter) {
   projectUpdates(first: $first, after: $after, filter: $filter) {
     nodes {
       ...LinearProjectUpdateSummary
@@ -957,7 +957,7 @@ query T3ProjectUpdates($first: Int!, $after: String, $filter: ProjectUpdateFilte
   }
 }
 
-mutation T3ProjectUpdateCreate($input: ProjectUpdateCreateInput!) {
+mutation HarpiaProjectUpdateCreate($input: ProjectUpdateCreateInput!) {
   projectUpdateCreate(input: $input) {
     success
     projectUpdate {
@@ -966,7 +966,7 @@ mutation T3ProjectUpdateCreate($input: ProjectUpdateCreateInput!) {
   }
 }
 
-mutation T3ProjectUpdateUpdate($id: String!, $input: ProjectUpdateUpdateInput!) {
+mutation HarpiaProjectUpdateUpdate($id: String!, $input: ProjectUpdateUpdateInput!) {
   projectUpdateUpdate(id: $id, input: $input) {
     success
     projectUpdate {
@@ -975,13 +975,13 @@ mutation T3ProjectUpdateUpdate($id: String!, $input: ProjectUpdateUpdateInput!) 
   }
 }
 
-mutation T3ProjectUpdateArchive($id: String!) {
+mutation HarpiaProjectUpdateArchive($id: String!) {
   projectUpdateArchive(id: $id) {
     success
   }
 }
 
-query T3Cycle($id: String!) {
+query HarpiaCycle($id: String!) {
   cycle(id: $id) {
     ...LinearCycleSummary
     description
@@ -994,7 +994,7 @@ query T3Cycle($id: String!) {
   }
 }
 
-mutation T3CycleUpdate($id: String!, $input: CycleUpdateInput!) {
+mutation HarpiaCycleUpdate($id: String!, $input: CycleUpdateInput!) {
   cycleUpdate(id: $id, input: $input) {
     success
     cycle {
@@ -1003,7 +1003,7 @@ mutation T3CycleUpdate($id: String!, $input: CycleUpdateInput!) {
   }
 }
 
-mutation T3CycleArchive($id: String!) {
+mutation HarpiaCycleArchive($id: String!) {
   cycleArchive(id: $id) {
     success
   }
@@ -1021,7 +1021,7 @@ fragment LinearInitiativeSummary on Initiative {
   }
 }
 
-query T3Initiatives($first: Int!, $after: String, $includeArchived: Boolean) {
+query HarpiaInitiatives($first: Int!, $after: String, $includeArchived: Boolean) {
   initiatives(first: $first, after: $after, includeArchived: $includeArchived) {
     nodes {
       ...LinearInitiativeSummary
@@ -1032,7 +1032,7 @@ query T3Initiatives($first: Int!, $after: String, $includeArchived: Boolean) {
   }
 }
 
-query T3Initiative($id: String!) {
+query HarpiaInitiative($id: String!) {
   initiative(id: $id) {
     ...LinearInitiativeSummary
     content
@@ -1044,7 +1044,7 @@ query T3Initiative($id: String!) {
   }
 }
 
-mutation T3InitiativeCreate($input: InitiativeCreateInput!) {
+mutation HarpiaInitiativeCreate($input: InitiativeCreateInput!) {
   initiativeCreate(input: $input) {
     success
     initiative {
@@ -1053,7 +1053,7 @@ mutation T3InitiativeCreate($input: InitiativeCreateInput!) {
   }
 }
 
-mutation T3InitiativeUpdate($id: String!, $input: InitiativeUpdateInput!) {
+mutation HarpiaInitiativeUpdate($id: String!, $input: InitiativeUpdateInput!) {
   initiativeUpdate(id: $id, input: $input) {
     success
     initiative {
@@ -1062,13 +1062,13 @@ mutation T3InitiativeUpdate($id: String!, $input: InitiativeUpdateInput!) {
   }
 }
 
-mutation T3InitiativeDelete($id: String!) {
+mutation HarpiaInitiativeDelete($id: String!) {
   initiativeDelete(id: $id) {
     success
   }
 }
 
-query T3CustomViews($first: Int!, $after: String, $includeArchived: Boolean) {
+query HarpiaCustomViews($first: Int!, $after: String, $includeArchived: Boolean) {
   customViews(first: $first, after: $after, includeArchived: $includeArchived) {
     nodes {
       id
@@ -1088,7 +1088,7 @@ query T3CustomViews($first: Int!, $after: String, $includeArchived: Boolean) {
   }
 }
 
-query T3Notifications($first: Int!, $after: String, $includeArchived: Boolean) {
+query HarpiaNotifications($first: Int!, $after: String, $includeArchived: Boolean) {
   notifications(first: $first, after: $after, includeArchived: $includeArchived) {
     nodes {
       id
@@ -1110,7 +1110,7 @@ query T3Notifications($first: Int!, $after: String, $includeArchived: Boolean) {
   }
 }
 
-mutation T3NotificationUpdate($id: String!, $input: NotificationUpdateInput!) {
+mutation HarpiaNotificationUpdate($id: String!, $input: NotificationUpdateInput!) {
   notificationUpdate(id: $id, input: $input) {
     success
   }

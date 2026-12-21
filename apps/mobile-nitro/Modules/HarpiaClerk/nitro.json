@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "harpiaclerk"],
+  "apple": {
+    "moduleName": "HarpiaClerk"
+  },
+  "android": {
+    "namespace": ["app", "harpiaclerk"],
+    "cxxLibName": "HarpiaClerk"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

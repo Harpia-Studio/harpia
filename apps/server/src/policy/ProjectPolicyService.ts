@@ -49,7 +49,7 @@ const APPROVAL_TTL_MS = 15 * 60 * 1000;
 const MAX_APPROVALS = 100;
 const MAX_AUDIT_ENTRIES = 200;
 
-export const T3_POLICY_GUARD_HOOK_MARKER = "# HARPIA-POLICY-GUARD-HOOK-V1";
+export const HARPIA_POLICY_GUARD_HOOK_MARKER = "# HARPIA-POLICY-GUARD-HOOK-V1";
 export const HARPIA_POLICY_GUARD_BLOCK_BEGIN = "# BEGIN HARPIA-POLICY-GUARD-V1";
 export const HARPIA_POLICY_GUARD_BLOCK_END = "# END HARPIA-POLICY-GUARD-V1";
 const HARPIA_POLICY_GUARD_SHIM_MARKER = "# HARPIA-POLICY-GUARD-SHIM-V1";
@@ -72,18 +72,18 @@ function shellSingleQuote(value: string): string {
 const GUARD_HOOK_BLOCKS: Readonly<Record<PolicyGuardHookKind, string>> = {
   "pre-push": [
     HARPIA_POLICY_GUARD_BLOCK_BEGIN,
-    T3_POLICY_GUARD_HOOK_MARKER,
+    HARPIA_POLICY_GUARD_HOOK_MARKER,
     "# Managed by Harpia Project Policy & Guardrails.",
     "# Blocks destructive non-fast-forward (force) pushes while allowing normal pushes.",
-    "# Set T3_ALLOW_PROTECTED_PUSH=1 to intentionally bypass for a single push.",
-    'if [ "${T3_ALLOW_PROTECTED_PUSH:-0}" != "1" ]; then',
+    "# Set HARPIA_ALLOW_PROTECTED_PUSH=1 to intentionally bypass for a single push.",
+    'if [ "${HARPIA_ALLOW_PROTECTED_PUSH:-0}" != "1" ]; then',
     '  _harpia_stdin="$(mktemp)"',
     "  trap 'rm -f \"$_harpia_stdin\"' EXIT",
     '  cat > "$_harpia_stdin"',
     "  while read -r local_ref local_sha remote_ref remote_sha; do",
     '    if [ "$remote_sha" != "0000000000000000000000000000000000000000" ] && [ -n "$remote_sha" ] && [ -n "$local_sha" ]; then',
     '      if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then',
-    '        echo "Harpia Policy Guard: non-fast-forward (force) push to $remote_ref is blocked. Set T3_ALLOW_PROTECTED_PUSH=1 to override." >&2',
+    '        echo "Harpia Policy Guard: non-fast-forward (force) push to $remote_ref is blocked. Set HARPIA_ALLOW_PROTECTED_PUSH=1 to override." >&2',
     "        exit 1",
     "      fi",
     "    fi",
@@ -94,11 +94,11 @@ const GUARD_HOOK_BLOCKS: Readonly<Record<PolicyGuardHookKind, string>> = {
   ].join("\n"),
   "pre-commit": [
     HARPIA_POLICY_GUARD_BLOCK_BEGIN,
-    T3_POLICY_GUARD_HOOK_MARKER,
+    HARPIA_POLICY_GUARD_HOOK_MARKER,
     "# Managed by Harpia Project Policy & Guardrails.",
     "# Blocks AI agent commits in the primary checkout so agents work in isolated worktrees.",
-    "# Set T3_ALLOW_PROTECTED_COMMIT=1 to intentionally bypass for a single commit.",
-    'if [ "${T3_ALLOW_PROTECTED_COMMIT:-0}" != "1" ] && [ "${HARPIA_AGENT_SESSION:-0}" = "1" ]; then',
+    "# Set HARPIA_ALLOW_PROTECTED_COMMIT=1 to intentionally bypass for a single commit.",
+    'if [ "${HARPIA_ALLOW_PROTECTED_COMMIT:-0}" != "1" ] && [ "${HARPIA_AGENT_SESSION:-0}" = "1" ]; then',
     '  _harpia_git_dir="$(git rev-parse --git-dir 2>/dev/null || true)"',
     '  _harpia_common_dir="$(git rev-parse --git-common-dir 2>/dev/null || true)"',
     "  _harpia_is_primary=0",
@@ -110,7 +110,7 @@ const GUARD_HOOK_BLOCKS: Readonly<Record<PolicyGuardHookKind, string>> = {
     "    fi",
     "  fi",
     '  if [ "$_harpia_is_primary" = "1" ]; then',
-    '    echo "Harpia Policy Guard: agent commits in the primary checkout are blocked. Move to an isolated worktree using harpia_worktree_handoff and land with harpia_worktree_land, or set T3_ALLOW_PROTECTED_COMMIT=1 to override." >&2',
+    '    echo "Harpia Policy Guard: agent commits in the primary checkout are blocked. Move to an isolated worktree using harpia_worktree_handoff and land with harpia_worktree_land, or set HARPIA_ALLOW_PROTECTED_COMMIT=1 to override." >&2',
     "    exit 1",
     "  fi",
     "fi",
@@ -118,10 +118,10 @@ const GUARD_HOOK_BLOCKS: Readonly<Record<PolicyGuardHookKind, string>> = {
   ].join("\n"),
   "post-merge": [
     HARPIA_POLICY_GUARD_BLOCK_BEGIN,
-    T3_POLICY_GUARD_HOOK_MARKER,
+    HARPIA_POLICY_GUARD_HOOK_MARKER,
     "# Managed by Harpia Project Policy & Guardrails.",
-    "if command -v t3 >/dev/null 2>&1; then",
-    "  (t3 policy cleanup-sweep </dev/null >/dev/null 2>&1 &)",
+    "if command -v harpia >/dev/null 2>&1; then",
+    "  (harpia policy cleanup-sweep </dev/null >/dev/null 2>&1 &)",
     "elif command -v harpia >/dev/null 2>&1; then",
     "  (harpia policy cleanup-sweep </dev/null >/dev/null 2>&1 &)",
     "fi",
@@ -198,7 +198,7 @@ function stripManagedBlockFromHook(
   const endIdx =
     beginIdx >= 0 ? normalizedText.indexOf(HARPIA_POLICY_GUARD_BLOCK_END, beginIdx) : -1;
   if (beginIdx < 0 || endIdx <= beginIdx) {
-    if (normalizedText.includes(T3_POLICY_GUARD_HOOK_MARKER)) {
+    if (normalizedText.includes(HARPIA_POLICY_GUARD_HOOK_MARKER)) {
       return { action: "delete" };
     }
     return { action: "unchanged" };
@@ -252,9 +252,9 @@ function parseCoreHooksPathFromGitConfig(configText: string): string | null {
 function inspectHookBytes(
   rawBytes: Uint8Array,
   kind: PolicyGuardHookKind,
-): { readonly managedByT3: boolean; readonly upToDate: boolean } {
+): { readonly managedByHarpia: boolean; readonly upToDate: boolean } {
   if (rawBytes.includes(0)) {
-    return { managedByT3: false, upToDate: false };
+    return { managedByHarpia: false, upToDate: false };
   }
   const text = new TextDecoder().decode(rawBytes);
   const expectedBlock = GUARD_HOOK_BLOCKS[kind];
@@ -263,14 +263,14 @@ function inspectHookBytes(
   if (beginIdx >= 0 && endIdx > beginIdx) {
     const existingBlock = text.slice(beginIdx, endIdx + HARPIA_POLICY_GUARD_BLOCK_END.length);
     return {
-      managedByT3: true,
+      managedByHarpia: true,
       upToDate: existingBlock === expectedBlock && !text.includes("\r"),
     };
   }
-  if (text.includes(T3_POLICY_GUARD_HOOK_MARKER)) {
-    return { managedByT3: true, upToDate: false };
+  if (text.includes(HARPIA_POLICY_GUARD_HOOK_MARKER)) {
+    return { managedByHarpia: true, upToDate: false };
   }
-  return { managedByT3: false, upToDate: false };
+  return { managedByHarpia: false, upToDate: false };
 }
 
 function buildInstalledHookContent(input: {
@@ -306,7 +306,7 @@ function buildInstalledHookContent(input: {
       content: updated.endsWith("\n") ? updated : `${updated}\n`,
     };
   }
-  if (normalizedText.includes(T3_POLICY_GUARD_HOOK_MARKER)) {
+  if (normalizedText.includes(HARPIA_POLICY_GUARD_HOOK_MARKER)) {
     return { ok: true, content: renderStandaloneHook(kind) };
   }
   const newlineIdx = normalizedText.indexOf("\n");
@@ -1321,7 +1321,7 @@ const make = Effect.gen(function* () {
             {
               hookPath,
               installed: false,
-              managedByT3: false,
+              managedByHarpia: false,
               upToDate: false,
             } satisfies PolicyGuardHookEntry,
           ] as const;
@@ -1335,7 +1335,7 @@ const make = Effect.gen(function* () {
           {
             hookPath,
             installed: true,
-            managedByT3: inspection.managedByT3,
+            managedByHarpia: inspection.managedByHarpia,
             upToDate: inspection.upToDate,
           } satisfies PolicyGuardHookEntry,
         ] as const;
@@ -1356,7 +1356,7 @@ const make = Effect.gen(function* () {
       isGitRepo: true,
       hookPath: hooks[primaryKind].hookPath,
       installed: targetEntries.some((entry) => entry.installed),
-      managedByT3: targetEntries.every((entry) => entry.managedByT3),
+      managedByHarpia: targetEntries.every((entry) => entry.managedByHarpia),
       upToDate: targetEntries.every((entry) => entry.upToDate),
       hooks,
     };
@@ -1375,7 +1375,7 @@ const make = Effect.gen(function* () {
       repoPath,
       hookPath: hooks[primaryKind].hookPath,
       installed: targetEntries.some((entry) => entry.installed),
-      managedByT3: targetEntries.every((entry) => entry.managedByT3),
+      managedByHarpia: targetEntries.every((entry) => entry.managedByHarpia),
       upToDate: targetEntries.every((entry) => entry.upToDate),
       hooks,
     };
@@ -1390,7 +1390,7 @@ const make = Effect.gen(function* () {
     isMultiRoot: true,
     hookPath: null,
     installed: repositories.some((repo) => repo.installed),
-    managedByT3: repositories.every((repo) => repo.managedByT3),
+    managedByHarpia: repositories.every((repo) => repo.managedByHarpia),
     upToDate: repositories.every((repo) => repo.upToDate),
     repositories,
   });
@@ -1475,7 +1475,7 @@ const make = Effect.gen(function* () {
       isGitRepo: false,
       hookPath: null,
       installed: false,
-      managedByT3: false,
+      managedByHarpia: false,
       upToDate: false,
     } satisfies PolicyGuardHookStatus;
   });
@@ -1613,7 +1613,7 @@ const make = Effect.gen(function* () {
             const existingShim = yield* fs
               .readFileString(shimPath)
               .pipe(Effect.orElseSucceed(() => null));
-            if (existingShim !== null && existingShim.includes(T3_POLICY_GUARD_HOOK_MARKER)) {
+            if (existingShim !== null && existingShim.includes(HARPIA_POLICY_GUARD_HOOK_MARKER)) {
               continue;
             }
             const originalTarget = resolveWrapperOriginalHookTarget(hookTarget, entry);
@@ -1816,7 +1816,7 @@ const make = Effect.gen(function* () {
           const entryText = yield* fs
             .readFileString(path.join(hookTarget.managedWrapperDir, entry))
             .pipe(Effect.orElseSucceed(() => ""));
-          if (entryText.includes(T3_POLICY_GUARD_HOOK_MARKER)) {
+          if (entryText.includes(HARPIA_POLICY_GUARD_HOOK_MARKER)) {
             hasRemainingManagedHooks = true;
             break;
           }

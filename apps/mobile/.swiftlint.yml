@@ -1,15 +1,15 @@
 included:
   - ios/Harpia
-  - modules/t3-composer-editor/ios
-  - modules/t3-native-controls/ios
-  - modules/t3-terminal/ios
-  - modules/t3-review-diff/ios
-  - modules/t3-voice-transcription/ios
+  - modules/harpia-composer-editor/ios
+  - modules/harpia-native-controls/ios
+  - modules/harpia-terminal/ios
+  - modules/harpia-review-diff/ios
+  - modules/harpia-voice-transcription/ios
 
 excluded:
   - ios/Pods
   - ios/build
-  - modules/t3-terminal/Vendor
+  - modules/harpia-terminal/Vendor
 
 reporter: xcode
 

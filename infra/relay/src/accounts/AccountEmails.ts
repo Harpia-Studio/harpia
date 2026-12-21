@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-export const ACCOUNT_EMAIL_REPLY_TO = "privacy@t3.tools";
+export const ACCOUNT_EMAIL_REPLY_TO = "privacy@harpia.tools";
 
 export const accountEmailSender = (relayApiZoneName: string) => ({
   domain: `mail.${relayApiZoneName}`,
@@ -28,11 +28,11 @@ const deletionNoticeText = `Your Harpia account has been deleted.
 
 Our systems: we've deleted your Harpia Connect account, linked environments and tunnels, and registered phones and notification settings. Usage data and logs linked to your account, and our backups, are deleted within 30 days.
 
-Your devices: uninstalling Harpia doesn't remove its data from your computer. To remove your threads, projects and settings, uninstall the app and delete the .t3 folder in your home folder. On a phone, deleting the app removes its data.
+Your devices: uninstalling Harpia doesn't remove its data from your computer. To remove your threads, projects and settings, uninstall the app and delete the .harpia folder in your home folder. On a phone, deleting the app removes its data.
 
 Didn't delete your account, or have a question? Reply to this email or write to ${ACCOUNT_EMAIL_REPLY_TO}.
 
-T3 Tools, Inc. · https://t3.codes`;
+Harpia Tools, Inc. · https://getharpia.dev`;
 
 // Hosted by the marketing site; email clients don't render SVG or inline images reliably.
 const BRAND_ICON_URL = "https://getharpia.dev/apple-touch-icon.png";
@@ -56,7 +56,7 @@ const deletionNoticeHtml = `<!doctype html>
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;">
             <tr>
               <td align="center" style="padding:56px 0 0;">
-                <img src="${BRAND_ICON_URL}" width="64" height="64" alt="T3" style="display:block;width:64px;height:64px;border:1px solid rgba(255,255,255,0.14);border-radius:14px;color:#f1f3f7;font-weight:700;font-size:20px;" />
+                <img src="${BRAND_ICON_URL}" width="64" height="64" alt="Harpia" style="display:block;width:64px;height:64px;border:1px solid rgba(255,255,255,0.14);border-radius:14px;color:#f1f3f7;font-weight:700;font-size:20px;" />
               </td>
             </tr>
             <tr>
@@ -78,7 +78,7 @@ const deletionNoticeHtml = `<!doctype html>
                   <tr>
                     <td style="padding:22px 24px;">
                       <p style="margin:0 0 6px;font-size:13px;font-weight:600;color:#6e9bfb;">Your devices</p>
-                      <p style="margin:0;font-size:15px;line-height:1.6;color:#f1f3f7;">Uninstalling Harpia doesn't remove its data from your computer. To remove your threads, projects and settings, uninstall the app <strong style="font-weight:650;">and</strong> delete the <span style="white-space:nowrap;font-weight:650;">.t3</span> folder in your home folder.</p>
+                      <p style="margin:0;font-size:15px;line-height:1.6;color:#f1f3f7;">Uninstalling Harpia doesn't remove its data from your computer. To remove your threads, projects and settings, uninstall the app <strong style="font-weight:650;">and</strong> delete the <span style="white-space:nowrap;font-weight:650;">.harpia</span> folder in your home folder.</p>
                       <p style="margin:10px 0 0;font-size:15px;line-height:1.6;color:#a3a3a3;">On a phone, deleting the app removes its data.</p>
                     </td>
                   </tr>

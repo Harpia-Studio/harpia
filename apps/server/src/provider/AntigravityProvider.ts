@@ -64,7 +64,7 @@ const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
 const isOtherAccount = (previous: string | undefined, next: string | undefined) =>
   previous !== undefined && next !== undefined && previous !== next;
 
-const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {
+const PublishingUsage = Context.Reference<boolean>("harpia/provider/AntigravityPublishingUsage", {
   defaultValue: () => false,
 });
 

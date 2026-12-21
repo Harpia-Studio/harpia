@@ -126,7 +126,7 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
           // Let curl fail a stalled fetch while Homebrew still owns the install and its locks.
           environment.HOMEBREW_CURLRC = yield* Effect.gen(function* () {
             const path = yield* input.fileSystem.makeTempFileScoped({
-              prefix: "t3-homebrew-curl-",
+              prefix: "harpia-homebrew-curl-",
             });
             yield* input.fileSystem.writeFileString(
               path,

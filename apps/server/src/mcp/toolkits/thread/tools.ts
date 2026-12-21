@@ -262,7 +262,7 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
-const SubmitOutputTool = Tool.make("t3_submit_output", {
+const SubmitOutputTool = Tool.make("harpia_submit_output", {
   ...commandTool,
   description:
     "Return this turn's result as data, when the message asked for one. `json`: JSON text matching the schema it gave. A rejection says what did not fit; fix it and call again.",

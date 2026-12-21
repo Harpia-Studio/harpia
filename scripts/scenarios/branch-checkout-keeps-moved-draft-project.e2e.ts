@@ -2,15 +2,15 @@
 import { expect } from "e2e";
 
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "A late branch checkout leaves the draft in the project chosen while it was pending",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ harpia, app, browser, screen }) => {
     const settings = { "harpia.json": JSON.stringify({ defaultThreadEnvMode: "local" }) };
-    const project = await t3.project("demo", settings);
-    await t3.project("other-project", settings);
+    const project = await harpia.project("demo", settings);
+    await harpia.project("other-project", settings);
     await runPromise(run("git", ["branch", "feature"], { cwd: project }));
     await browser.addInitScript(() => {
       const starts = new WeakMap<WebSocket, string>();
@@ -66,7 +66,7 @@ test(
       } as typeof WebSocket.prototype.addEventListener;
     });
 
-    await t3.open("/");
+    await harpia.open("/");
     const projectPicker = browser.locator("[data-draft-project-trigger]");
     await projectPicker.waitFor();
     if ((await projectPicker.textContent())?.trim() !== "demo") {

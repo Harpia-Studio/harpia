@@ -93,7 +93,7 @@ function EnvironmentPickerRow(props: {
             tintColorClassName="accent-icon-muted"
           />
           <View className="min-w-0 flex-1 gap-1">
-            <Text className="text-base font-t3-medium text-foreground" numberOfLines={1}>
+            <Text className="text-base font-harpia-medium text-foreground" numberOfLines={1}>
               {props.title}
             </Text>
             <View className="flex-row items-center gap-1.5">
@@ -176,7 +176,7 @@ function ToggleRow(props: {
       <Text
         className={cn(
           "min-w-0 flex-1 text-base text-foreground",
-          Platform.OS !== "android" && "font-t3-medium",
+          Platform.OS !== "android" && "font-harpia-medium",
         )}
         numberOfLines={1}
       >
@@ -255,14 +255,14 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           {pinnedEnvironments.length > 0 ? (
             <>
               <View className="gap-2">
-                <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
+                <Text className="px-1 text-xs font-harpia-bold uppercase text-foreground-muted">
                   <T context="section heading for pinned environments">Pinned</T>
                 </Text>
                 {renderRows(pinnedEnvironments)}
               </View>
               {otherEnvironments.length > 0 ? (
                 <View className="gap-2">
-                  <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
+                  <Text className="px-1 text-xs font-harpia-bold uppercase text-foreground-muted">
                     <T context="section heading for unpinned environments">Other environments</T>
                   </Text>
                   {renderRows(otherEnvironments)}

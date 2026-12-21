@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 function matchingActions(settings: ServerSettings) {
   return Object.values(settings.projectSettingsOverrides)
@@ -26,9 +26,9 @@ const readConfig = (origin: string) =>
 test(
   "Retrying a shortcut file error saves the shortcut for the original action",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Project work", messages: ["Start"] });
+  async ({ harpia, app, browser, screen }) => {
+    const project = await harpia.project("demo");
+    const thread = await harpia.thread({ project, title: "Project work", messages: ["Start"] });
     const origin = app.baseUrl ?? "";
     const { keybindingsConfigPath } = await readConfig(origin);
     const original = await runPromise(
@@ -42,7 +42,7 @@ test(
       );
 
     await browser.setViewport({ width: 1920, height: 1000 });
-    await t3.open(thread);
+    await harpia.open(thread);
     await screen.getByRole("button", "Add project script", { exact: true }).tap();
     await browser.locator("#script-name").fill("Run smoke checks");
     await browser.locator("#script-command").fill("echo checks");

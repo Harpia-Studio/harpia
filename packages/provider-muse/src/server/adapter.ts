@@ -44,8 +44,8 @@ import * as ProviderHost from "@harpia/provider-core/server/ProviderHost";
 import * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@harpia/provider-core/server/McpProviderSessions";
 import {
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_DEFERRED_PROXY_INSTRUCTIONS,
+  HARPIA_BROWSER_TOOL_INSTRUCTIONS,
+  HARPIA_DEFERRED_PROXY_INSTRUCTIONS,
 } from "@harpia/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@harpia/provider-core/server/runtimeInstructions";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
@@ -361,7 +361,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       let relaunchable = false;
       let nativeSessionId: string | undefined;
       let thread: OrchestrationV2ProviderThread | undefined;
-      let hasT3Mcp = false;
+      let hasHarpiaMcp = false;
       let hasBrowserTools = false;
       let active: ActiveTurn | undefined;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
@@ -1204,7 +1204,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       });
       /**
        * A workflow child's approval is runless: the turn that started the workflow
-       * may end long before the child asks, and T3 keeps a runless request on the
+       * may end long before the child asks, and Harpia keeps a runless request on the
        * thread until Muse settles it.
        */
       const publishRequest = Effect.fnUntraced(function* (native: PendingRequest["native"]) {
@@ -1332,7 +1332,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                   required: true,
                 })),
               };
-        // Muse does not propagate allowAll to workflow children; T3 answers for them.
+        // Muse does not propagate allowAll to workflow children; Harpia answers for them.
         const autoApprove = child && input.runtimePolicy.runtimeMode === "full-access";
         const entry: PendingRequest = {
           native,
@@ -1766,7 +1766,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
             const row: MuseRetryRow = {
               method,
               nativeId: turn.retries[index]?.nativeId ?? `retry:${retry.sourceRange.first.id}`,
-              // Muse counts the first request as attempt 1; T3 counts retries.
+              // Muse counts the first request as attempt 1; Harpia counts retries.
               retry: {
                 attempt: retry.attempt,
                 maxAttempts: Math.max(1, retry.maxAttempts - 1),
@@ -1993,7 +1993,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           const config = mcpSession
             ? {
                 mcpServers: {
-                  // Muse's required default fails runs if T3 tools are unreachable; make them optional.
+                  // Muse's required default fails runs if Harpia tools are unreachable; make them optional.
                   harpia: {
                     transport: "streamableHttp",
                     mode: "optional",
@@ -2072,7 +2072,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                 createdAt,
                 updatedAt: createdAt,
               };
-          hasT3Mcp = mcpSession !== undefined;
+          hasHarpiaMcp = mcpSession !== undefined;
           hasBrowserTools = mcpSession?.capabilities?.has("preview") === true;
           session = {
             ...session,
@@ -2253,14 +2253,14 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                     type: "text",
                     text:
                       buildRuntimeInstructions({
-                        agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
+                        agentFeedback: hasHarpiaMcp ? (turnInput.agentFeedback ?? "off") : "off",
                         harness: "Muse Code",
                         model: session.model ?? undefined,
                         reasoningEffort: effort,
                         runtimePolicy: turnInput.runtimePolicy,
                       }) +
-                      (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
-                      (hasT3Mcp ? `\n${T3_CODE_DEFERRED_PROXY_INSTRUCTIONS}\n` : ""),
+                      (hasBrowserTools ? `\n${HARPIA_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
+                      (hasHarpiaMcp ? `\n${HARPIA_DEFERRED_PROXY_INSTRUCTIONS}\n` : ""),
                   },
                   ...parts,
                 ],

@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "harpiareviewdiff"],
+  "apple": {
+    "moduleName": "HarpiaReviewDiff"
+  },
+  "android": {
+    "namespace": ["app", "harpiareviewdiff"],
+    "cxxLibName": "HarpiaReviewDiff"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

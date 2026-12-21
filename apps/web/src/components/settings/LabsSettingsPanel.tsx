@@ -20,7 +20,7 @@ import {
   useClientSettings,
   useClientSettingsHydrationStatus,
 } from "~/hooks/useSettings";
-import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
+import { useHarpiaConnectAuthPrompt } from "../clerk/useHarpiaConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
@@ -238,7 +238,7 @@ function GuestLinksRowWithSignIn() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const { isSignedIn } = useAuth();
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  const { openAuthPrompt } = useHarpiaConnectAuthPrompt();
   // `isSignedIn` is undefined until Clerk loads.
   if (isSignedIn !== false) return <GuestLinksRow />;
   return (
@@ -308,7 +308,7 @@ function WorkflowsRow() {
       serverScoped
       {...searchableSetting("workflows-beta")}
       settingKeys={["workflowsEnabled"]}
-      description={gt`Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.`}
+      description={gt`Run multi-step workflows from files in the workflows folder of this server's Harpia home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.`}
       control={
         <ScopedSwitch
           settingKeys={["workflowsEnabled"]}
@@ -487,7 +487,7 @@ function FastWorktreeCheckoutRow() {
       serverScoped
       {...searchableSetting("worktree-fast-checkout")}
       settingKeys={["fastWorktreeCheckout"]}
-      description={gt`On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
+      description={gt`On a Mac, clone new worktrees from a checkout cached in the Harpia home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
       control={
         <ScopedSwitch
           settingKeys={["fastWorktreeCheckout"]}
@@ -508,12 +508,12 @@ const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
   auto: msg("Automatic"),
 };
 const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
-  off: msg("Agents send no feedback to the T3 team."),
+  off: msg("Agents send no feedback to the Harpia team."),
   "on-request": msg(
-    "When you ask, agents show you a short report about Harpia and send it to the T3 team if you approve.",
+    "When you ask, agents show you a short report about Harpia and send it to the Harpia team if you approve.",
   ),
   auto: msg(
-    "Agents also report Harpia problems they hit on their own, such as a T3 tool that failed.",
+    "Agents also report Harpia problems they hit on their own, such as a Harpia tool that failed.",
   ),
 };
 

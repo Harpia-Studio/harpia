@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 const decodeThread = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
@@ -45,8 +45,8 @@ const shareThenArchive = Effect.fn("scenario.shareThenArchive")(
 test(
   "Deleting a thread keeps a worktree an archived thread still uses",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ harpia, app, screen }) => {
+    const project = await harpia.project("demo");
     const git = async (...args: string[]) =>
       (await runPromise(run("git", args, { cwd: project }))).stdout.trim();
     const start = (model: string) =>
@@ -93,7 +93,7 @@ test(
       ),
     );
 
-    await t3.open({ threadId: activeThreadId });
+    await harpia.open({ threadId: activeThreadId });
     await screen.getByRole("button", "Thread actions for Active thread").tap();
     await screen.getByRole("menuitem", "Delete", { exact: true }).tap();
     const dialog = screen.getByRole("alertdialog");

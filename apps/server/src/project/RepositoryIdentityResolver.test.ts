@@ -28,7 +28,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-test-",
+        prefix: "harpia-repository-identity-test-",
       });
 
       yield* git(cwd, ["init"]);
@@ -42,7 +42,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       const resolvedCwd = NodeFS.realpathSync.native(cwd);
 
       expect(identity).not.toBeNull();
-      expect(identity?.canonicalKey).toBe("github.com/t3tools/harpia");
+      expect(identity?.canonicalKey).toBe("github.com/harpiastudio/harpia");
       expect(normalizeResolvedPath(resolvedIdentityRoot)).toBe(normalizeResolvedPath(resolvedCwd));
       expect(identity?.displayName).toBe("HarpiaStudio/harpia");
       expect(identity?.provider).toBe("github");
@@ -56,10 +56,10 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const aliasDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-ssh-alias-test-",
+        prefix: "harpia-repository-identity-ssh-alias-test-",
       });
       const plainDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-ssh-plain-test-",
+        prefix: "harpia-repository-identity-ssh-plain-test-",
       });
 
       yield* git(aliasDir, ["init"]);
@@ -102,7 +102,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-credentials-test-",
+        prefix: "harpia-repository-identity-credentials-test-",
       });
 
       yield* git(cwd, ["init"]);
@@ -134,7 +134,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const tempDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-repository-identity-nested-root-test-",
+          prefix: "harpia-repository-identity-nested-root-test-",
         });
         const repoRoot = path.join(tempDir, rootName);
         const nestedWorkspace = path.join(repoRoot, "packages", "web");
@@ -150,7 +150,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         const resolvedRepoRoot = NodeFS.realpathSync.native(repoRoot);
 
         expect(identity).not.toBeNull();
-        expect(identity?.canonicalKey).toBe("github.com/t3tools/harpia");
+        expect(identity?.canonicalKey).toBe("github.com/harpiastudio/harpia");
         expect(normalizeResolvedPath(resolvedIdentityRoot)).toBe(
           normalizeResolvedPath(resolvedRepoRoot),
         );
@@ -164,10 +164,10 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const nonGitDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-repository-identity-non-git-",
+          prefix: "harpia-repository-identity-non-git-",
         });
         const gitDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-repository-identity-no-remote-",
+          prefix: "harpia-repository-identity-no-remote-",
         });
 
         yield* git(gitDir, ["init"]);
@@ -202,7 +202,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const cwd = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-repository-identity-upstream-test-",
+          prefix: "harpia-repository-identity-upstream-test-",
         });
 
         yield* git(cwd, ["init"]);
@@ -219,7 +219,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
         const initialIdentity = yield* resolver.resolve(cwd);
         expect(initialIdentity?.canonicalKey).toBe(
-          change === "add" ? "github.com/julius/harpia" : "github.com/t3tools/previous",
+          change === "add" ? "github.com/julius/harpia" : "github.com/harpiastudio/previous",
         );
 
         yield* git(cwd, [
@@ -233,7 +233,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
 
         expect(identity).not.toBeNull();
         expect(identity?.locator.remoteName).toBe("upstream");
-        expect(identity?.canonicalKey).toBe("github.com/t3tools/harpia");
+        expect(identity?.canonicalKey).toBe("github.com/harpiastudio/harpia");
         expect(identity?.displayName).toBe("HarpiaStudio/harpia");
         expect(yield* resolver.resolve(cwd)).toEqual(identity);
       }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
@@ -243,7 +243,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-fork-test-",
+        prefix: "harpia-repository-identity-fork-test-",
       });
 
       yield* git(cwd, ["init"]);
@@ -253,7 +253,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       const identity = yield* resolver.resolve(cwd);
 
-      expect(identity?.canonicalKey).toBe("github.com/t3tools/harpia");
+      expect(identity?.canonicalKey).toBe("github.com/harpiastudio/harpia");
       expect(identity?.displayName).toBe("HarpiaStudio/harpia");
       expect(identity?.origin).toEqual({
         canonicalKey: "github.com/julius/harpia-fork",
@@ -267,7 +267,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-gh-default-test-",
+        prefix: "harpia-repository-identity-gh-default-test-",
       });
 
       yield* git(cwd, ["init"]);
@@ -287,7 +287,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-nested-group-test-",
+        prefix: "harpia-repository-identity-nested-group-test-",
       });
 
       yield* git(cwd, ["init"]);
@@ -302,7 +302,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       const identity = yield* resolver.resolve(cwd);
 
       expect(identity).not.toBeNull();
-      expect(identity?.canonicalKey).toBe("gitlab.com/t3tools/platform/harpia");
+      expect(identity?.canonicalKey).toBe("gitlab.com/harpiastudio/platform/harpia");
       expect(identity?.displayName).toBe("HarpiaStudio/platform/harpia");
       expect(identity?.owner).toBe("HarpiaStudio");
       expect(identity?.name).toBe("harpia");

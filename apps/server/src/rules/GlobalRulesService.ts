@@ -28,7 +28,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { expandHomePath } from "../os-jank.ts";
 
 const STORE_KEY = "global-rules-sync-v1";
-const BACKUP_SUFFIX = ".t3-backup";
+const BACKUP_SUFFIX = ".harpia-backup";
 const MAX_GLOBAL_RULES_BYTES = 512 * 1024;
 const CURSOR_FRONTMATTER =
   "---\ndescription: Global agent rules synced by Harpia\nalwaysApply: true\n---\n\n";
@@ -228,7 +228,7 @@ const make = Effect.gen(function* () {
     );
 
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
-    const tempPath = `${filePath}.t3-${uuid}.tmp`;
+    const tempPath = `${filePath}.harpia-${uuid}.tmp`;
     yield* Effect.gen(function* () {
       yield* fs.writeFileString(tempPath, contents);
       yield* fs.chmod(tempPath, 0o644).pipe(Effect.ignore);

@@ -33,11 +33,11 @@ describe("mergeLegacyLocalStorage", () => {
     mergeLegacyLocalStorage(storage, {
       "harpia:theme": "dark",
       "harpia:prompt-stash:v2": stash("a"),
-      "t3.backgroundActivity.clientId": "v1-client",
+      "harpia.backgroundActivity.clientId": "v1-client",
     });
     assert.equal(storage.getItem("harpia:theme"), "dark");
     assert.equal(storage.getItem("harpia:prompt-stash:v2"), stash("a"));
-    assert.equal(storage.getItem("t3.backgroundActivity.clientId"), null);
+    assert.equal(storage.getItem("harpia.backgroundActivity.clientId"), null);
   });
 
   it("keeps V2 values for plain keys", () => {

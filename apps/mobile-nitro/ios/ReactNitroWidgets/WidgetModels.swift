@@ -27,12 +27,12 @@ enum WidgetAppGroup {
   static var urlScheme: String {
     (Bundle.main.object(forInfoDictionaryKey: "APP_URL_SCHEME") as? String)?
       .trimmingCharacters(in: .whitespacesAndNewlines)
-      .nilIfEmpty ?? "t3nitro"
+      .nilIfEmpty ?? "harpianitro"
   }
 
   static func readJSON<T: Decodable>(_ type: T.Type, forKind kind: String) -> T? {
     guard let defaults = UserDefaults(suiteName: suiteName),
-      let raw = defaults.string(forKey: "t3.widget.\(kind)"),
+      let raw = defaults.string(forKey: "harpia.widget.\(kind)"),
       let data = raw.data(using: .utf8)
     else { return nil }
     return try? JSONDecoder().decode(type, from: data)
@@ -236,12 +236,12 @@ extension Color {
   }
 }
 
-struct T3MarkLogo: View {
+struct HarpiaMarkLogo: View {
   let height: CGFloat
   let color: Color
 
   var body: some View {
-    Image("T3Mark")
+    Image("HarpiaMark")
       .renderingMode(.template)
       .resizable()
       .aspectRatio(contentMode: .fit)

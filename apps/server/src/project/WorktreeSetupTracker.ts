@@ -28,7 +28,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 export class WorkspaceRetryStopped extends Context.Reference<Effect.Effect<boolean>>(
-  "t3/project/WorktreeSetupTracker/WorkspaceRetryStopped",
+  "harpia/project/WorktreeSetupTracker/WorkspaceRetryStopped",
   { defaultValue: () => Effect.succeed(false) },
 ) {}
 

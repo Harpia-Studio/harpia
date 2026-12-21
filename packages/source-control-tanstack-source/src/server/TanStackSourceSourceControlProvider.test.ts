@@ -13,7 +13,7 @@ import * as TanStackSourceApi from "./TanStackSourceApi.ts";
 import * as TanStackSourceSourceControlProvider from "./TanStackSourceSourceControlProvider.ts";
 
 const REMOTE = "https://source.tanstack.com/@acme/web.git";
-const OWNER_KEY = "branch.pr-42.t3TanstackSourcePull";
+const OWNER_KEY = "branch.pr-42.harpiaTanstackSourcePull";
 
 /** Pull request #42 of acme/web, opened from a fork, so it checks out as `pr-42`. */
 const PULL = {
@@ -136,7 +136,7 @@ function checkout(options: {
 
 describe("TanStackSourceSourceControlProvider.checkoutChangeRequest", () => {
   it.effect(
-    "refuses a pr-<n> branch T3 did not make for this pull request, and leaves it alone",
+    "refuses a pr-<n> branch Harpia did not make for this pull request, and leaves it alone",
     () => {
       // An unrelated branch at the pull request's base is an ancestor of its head.
       const { run, git, config } = checkout({ recordedOwner: null, isAncestor: true });

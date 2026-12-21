@@ -94,6 +94,8 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as AssetSigner from "../src/assets/AssetSigner.ts";
+import * as McpHealthCheck from "../src/mcp/McpHealthCheck.ts";
+import * as PluginsService from "../src/plugins/PluginsService.ts";
 import * as WorkspacePreviewRevisions from "../src/assets/WorkspacePreviewRevisions.ts";
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as PairingGrantStore from "../src/auth/PairingGrantStore.ts";
@@ -843,7 +845,7 @@ const VCS_REMOTE_STATUS: VcsStatusRemoteResult = {
   pr: {
     number: 48500,
     title: "perf(wire): benchmark bidirectional RX+TX transfer across real handlers",
-    url: "https://github.com/pingdotgg/harpia/pull/48500",
+    url: "https://github.com/Harpia-Studio/harpia/pull/48500",
     baseRef: "main",
     headRef: "feat/wire-transfer-benchmarks",
     state: "open",
@@ -1003,7 +1005,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: `t3-wire-bench-${mode}-` });
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: `harpia-wire-bench-${mode}-` });
       const terminalCwd = path.join(tempDir, "workspace");
       const terminalLogsDir = path.join(tempDir, "terminal-logs");
       yield* fs.makeDirectory(terminalCwd, { recursive: true });
@@ -1055,7 +1057,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const layerCoreServices = Layer.mergeAll(
         layerPersistence,
         ProjectStore.layer.pipe(Layer.provide(layerPersistence)),
-        ServerConfigModule.layerTest(terminalCwd, { prefix: `t3-wire-bench-cfg-${mode}-` }),
+        ServerConfigModule.layerTest(terminalCwd, { prefix: `harpia-wire-bench-cfg-${mode}-` }),
         NodeCrypto.layer,
       ).pipe(Layer.provideMerge(NodeServices.layer));
 
@@ -2744,7 +2746,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       // Real PullRequestHttp.layer POST /api/pull-requests/diff.
       const prDiffPayload: PullRequestDiffInput = {
         projectId: BENCH_PROJECT_ID,
-        repository: "pingdotgg/t3code",
+        repository: "Harpia-Studio/harpia",
         number: 48500,
       };
       const prDiffHttp = yield* measureHttpPost({
@@ -2859,5 +2861,13 @@ it.live("enforces bidirectional RX+TX wire transfer benchmarks across real serve
 
     yield* Effect.log(markdown);
     assert.deepEqual(wireTransferBenchmarkViolations(report), []);
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        Layer.mock(McpHealthCheck.McpHealthCheck)({}),
+        Layer.mock(PluginsService.PluginsService)({}),
+      ),
+    ),
+  ),
 );

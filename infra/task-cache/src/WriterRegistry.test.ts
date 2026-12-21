@@ -17,10 +17,13 @@ it.effect("loads the private writer registry as deployment configuration", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped();
-    yield* fs.makeDirectory(`${home}/.config/t3-task-cache`, { recursive: true });
-    yield* fs.writeFileString(`${home}/.config/t3-task-cache/writers.json`, '{"maria":"digest"}');
+    yield* fs.makeDirectory(`${home}/.config/harpia-task-cache`, { recursive: true });
     yield* fs.writeFileString(
-      `${home}/.config/t3-task-cache/readers.json`,
+      `${home}/.config/harpia-task-cache/writers.json`,
+      '{"maria":"digest"}',
+    );
+    yield* fs.writeFileString(
+      `${home}/.config/harpia-task-cache/readers.json`,
       '{"ci-reader":"digest"}',
     );
     const keys = yield* readKeys.pipe(
@@ -46,7 +49,7 @@ it.effect("keeps the committed registry intact if a replacement write fails", ()
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped();
-    const state = `${home}/.config/t3-task-cache`;
+    const state = `${home}/.config/harpia-task-cache`;
     yield* fs.makeDirectory(state, { recursive: true });
     const original = '{"maria":"digest"}';
     yield* fs.writeFileString(`${state}/writers.json`, original);

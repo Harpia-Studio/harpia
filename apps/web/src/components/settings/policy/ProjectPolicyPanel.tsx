@@ -174,22 +174,22 @@ function ProjectGuardHookRow({
       readonly kind: PolicyGuardHookKind;
       readonly entry: {
         readonly installed: boolean;
-        readonly managedByT3: boolean;
+        readonly managedByHarpia: boolean;
         readonly upToDate: boolean;
       };
     }>,
   ) =>
     entries.map(({ kind, entry }) => {
       const variant: "secondary" | "success" | "warning" =
-        entry.managedByT3 && entry.upToDate
+        entry.managedByHarpia && entry.upToDate
           ? "success"
-          : entry.managedByT3 || entry.installed
+          : entry.managedByHarpia || entry.installed
             ? "warning"
             : "secondary";
       const detail =
-        entry.managedByT3 && entry.upToDate
+        entry.managedByHarpia && entry.upToDate
           ? gt`active`
-          : entry.managedByT3
+          : entry.managedByHarpia
             ? gt`update`
             : entry.installed
               ? gt`custom`
@@ -203,13 +203,17 @@ function ProjectGuardHookRow({
 
   if (repositories !== null) {
     const activeCount = repositories.filter((repo) =>
-      GUARD_HOOK_KINDS.every((kind) => repo.hooks[kind].managedByT3 && repo.hooks[kind].upToDate),
+      GUARD_HOOK_KINDS.every(
+        (kind) => repo.hooks[kind].managedByHarpia && repo.hooks[kind].upToDate,
+      ),
     ).length;
     const anyRepoManaged = repositories.some((repo) =>
-      GUARD_HOOK_KINDS.some((kind) => repo.hooks[kind].managedByT3),
+      GUARD_HOOK_KINDS.some((kind) => repo.hooks[kind].managedByHarpia),
     );
     const anyRepoCustom = repositories.some((repo) =>
-      GUARD_HOOK_KINDS.some((kind) => repo.hooks[kind].installed && !repo.hooks[kind].managedByT3),
+      GUARD_HOOK_KINDS.some(
+        (kind) => repo.hooks[kind].installed && !repo.hooks[kind].managedByHarpia,
+      ),
     );
     const allReposUpToDate = activeCount === repositories.length;
 
@@ -298,12 +302,12 @@ function ProjectGuardHookRow({
                 kind,
                 entry: repo.hooks[kind],
               }));
-              const repoHasManaged = repoEntries.some(({ entry }) => entry.managedByT3);
+              const repoHasManaged = repoEntries.some(({ entry }) => entry.managedByHarpia);
               const repoHasCustom = repoEntries.some(
-                ({ entry }) => entry.installed && !entry.managedByT3,
+                ({ entry }) => entry.installed && !entry.managedByHarpia,
               );
               const repoAllUpToDate = repoEntries.every(
-                ({ entry }) => entry.managedByT3 && entry.upToDate,
+                ({ entry }) => entry.managedByHarpia && entry.upToDate,
               );
               return (
                 <div
@@ -359,16 +363,16 @@ function ProjectGuardHookRow({
     : null;
   const hasAnyManaged =
     hookEntries !== null
-      ? hookEntries.some(({ entry }) => entry.managedByT3)
-      : (status?.managedByT3 ?? false);
+      ? hookEntries.some(({ entry }) => entry.managedByHarpia)
+      : (status?.managedByHarpia ?? false);
   const hasAnyCustom =
     hookEntries !== null
-      ? hookEntries.some(({ entry }) => entry.installed && !entry.managedByT3)
-      : Boolean(status?.installed && !status.managedByT3);
+      ? hookEntries.some(({ entry }) => entry.installed && !entry.managedByHarpia)
+      : Boolean(status?.installed && !status.managedByHarpia);
   const allUpToDate =
     hookEntries !== null
-      ? hookEntries.every(({ entry }) => entry.managedByT3 && entry.upToDate)
-      : Boolean(status?.managedByT3 && status.upToDate);
+      ? hookEntries.every(({ entry }) => entry.managedByHarpia && entry.upToDate)
+      : Boolean(status?.managedByHarpia && status.upToDate);
 
   let statusLabel = gt`Checking...`;
   let statusVariant: "secondary" | "success" | "warning" = "secondary";

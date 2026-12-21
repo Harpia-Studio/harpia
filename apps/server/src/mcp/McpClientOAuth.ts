@@ -31,7 +31,7 @@ export class McpClientOAuthError extends Schema.TaggedError<McpClientOAuthError>
   {
     server: Schema.String,
     detail: Schema.String,
-    /** T3 refused where the server sends its sign-in; no other client may sign it in either. */
+    /** Harpia refused where the server sends its sign-in; no other client may sign it in either. */
     untrusted: Schema.optional(Schema.Boolean),
     /** The authorization server refused the grant or client; retrying won't help. */
     rejected: Schema.optional(Schema.Boolean),
@@ -295,7 +295,7 @@ const OAUTH_ERROR_CODES: ReadonlySet<string> = new Set([
   "temporarily_unavailable",
 ]);
 const DISCOVERY_TTL_MS = 10 * 60_000;
-/** Metadata and token responses are small JSON; a larger body is not one T3 will hold. */
+/** Metadata and token responses are small JSON; a larger body is not one Harpia will hold. */
 const MAX_RESPONSE_BYTES = 256 * 1024;
 /**
  * Token errors that mean the grant itself is gone. A refused client (`invalid_client`,
@@ -476,13 +476,13 @@ export class McpClientOAuth extends Context.Service<
     ) => Effect.Effect<
       "signedIn" | "signedOut" | "optionalSignIn" | "noSignIn" | "unreachable" | undefined
     >;
-    /** A fresh access token; undefined when T3 holds no usable sign-in for the server's URL. */
+    /** A fresh access token; undefined when Harpia holds no usable sign-in for the server's URL. */
     readonly accessToken: (
       server: ResolvedMcpServer,
       refused?: string,
     ) => Effect.Effect<string | undefined>;
     readonly holdsToken: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
-    /** Forgets T3's sign-in to the server, and any sign-in still waiting for its address. */
+    /** Forgets Harpia's sign-in to the server, and any sign-in still waiting for its address. */
     readonly signOut: (server: ResolvedMcpServer) => Effect.Effect<void, McpClientOAuthError>;
   }
 >()("harpia/mcp/McpClientOAuth") {}
@@ -1195,7 +1195,7 @@ const make = Effect.gen(function* () {
     return (yield* freshToken(server, refused))?.accessToken;
   });
 
-  /** Whether T3 holds a sign-in for this server at its current URL; reads only the store. */
+  /** Whether Harpia holds a sign-in for this server at its current URL; reads only the store. */
   const holdsToken = Effect.fn("McpClientOAuth.holdsToken")(function* (server: ResolvedMcpServer) {
     const stored = yield* readStored(server);
     if (Option.isNone(stored)) return false;

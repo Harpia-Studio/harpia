@@ -172,7 +172,7 @@ pub fn destination(windows: Vec<Window>, pid: u32, title: &str) -> Result<Option
 }
 
 pub fn activate(pid: u32, title: &str) -> Result<()> {
-    // Subscribe before looking up a newly mapped T3 window, so no map/title event is missed.
+    // Subscribe before looking up a newly mapped Harpia window, so no map/title event is missed.
     let socket = UnixStream::connect(session_directory()?.join(".socket2.sock"))?;
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut events = BufReader::new(socket);
@@ -222,7 +222,7 @@ mod tests {
             address: "0x123456789abcdef".into(),
             pid,
             title: title.into(),
-            class: "t3".into(),
+            class: "harpia".into(),
             at: [-1920, 20],
             size: [1000, 800],
             mapped: true,
@@ -236,18 +236,18 @@ mod tests {
     #[test]
     fn destination_requires_unique_process_and_title() {
         assert!(
-            destination(vec![window(2, "T3")], 1, "T3")
+            destination(vec![window(2, "Harpia")], 1, "Harpia")
                 .unwrap()
                 .is_none()
         );
         assert!(
-            destination(vec![window(1, "other")], 1, "T3")
+            destination(vec![window(1, "other")], 1, "Harpia")
                 .unwrap()
                 .is_none()
         );
-        assert!(destination(vec![window(1, "T3"), window(1, "T3")], 1, "T3").is_err());
+        assert!(destination(vec![window(1, "Harpia"), window(1, "Harpia")], 1, "Harpia").is_err());
         assert!(
-            destination(vec![window(2, "T3"), window(1, "T3")], 1, "T3")
+            destination(vec![window(2, "Harpia"), window(1, "Harpia")], 1, "Harpia")
                 .unwrap()
                 .is_some()
         );
@@ -263,7 +263,7 @@ mod tests {
             next_event(&mut events, deadline).unwrap_err().to_string(),
             "Harpia did not become visible."
         );
-        hyprland.write_all(b"openwindow>>1,1,t3,Harpia\n").unwrap();
+        hyprland.write_all(b"openwindow>>1,1,harpia,Harpia\n").unwrap();
         assert!(next_event(&mut events, deadline).is_ok());
         drop(hyprland);
         assert_eq!(

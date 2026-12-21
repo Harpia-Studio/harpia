@@ -75,11 +75,14 @@ const handlers = {
         );
       }),
   ),
-  // Claude can start a turn by itself before T3 starts its run, so a live-run check would refuse the mark.
-  t3_background_wait: McpToolAccess.readsAsCaller((input) =>
+  // Claude can start a turn by itself before Harpia starts its run, so a live-run check would refuse the mark.
+  harpia_background_wait: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const { scope, threads } = yield* readCaller();
-      const caller = yield* McpInvocationContext.requireThreadScope(scope, "t3_background_wait");
+      const caller = yield* McpInvocationContext.requireThreadScope(
+        scope,
+        "harpia_background_wait",
+      );
       return yield* threads
         .awaitBackgroundTasks({
           threadId: caller.thread.threadId,

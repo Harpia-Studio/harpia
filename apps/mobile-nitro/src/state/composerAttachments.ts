@@ -29,7 +29,7 @@ import {
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
   type ServerConfig,
 } from "@harpia/contracts";
-import { T3UIKit, type PickedAttachment } from "app-t3uikit";
+import { HarpiaUIKit, type PickedAttachment } from "app-harpiauikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -38,7 +38,7 @@ import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
-import { randomUUID, t3Platform } from "../platform/native.ts";
+import { randomUUID, harpiaPlatform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { assetEnvironment } from "./assets.ts";
 import { environmentPresentations } from "./environments.ts";
@@ -151,7 +151,7 @@ async function transfer(
   onTransportFailure: () => void,
 ): Promise<void> {
   const id = randomUUID();
-  const cancel = () => t3Platform().cancelUpload(id);
+  const cancel = () => harpiaPlatform().cancelUpload(id);
   signal.addEventListener("abort", cancel);
   // Native uploads to an origin that stopped accepting connections can hang without rejecting.
   let stallTimer: ReturnType<typeof setTimeout> | undefined;
@@ -165,7 +165,7 @@ async function transfer(
   armStallCheck();
   let status: number;
   try {
-    status = await t3Platform().uploadCacheFile(
+    status = await harpiaPlatform().uploadCacheFile(
       id,
       url,
       attachment.path,
@@ -325,11 +325,11 @@ export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment
 /** Deletes the attachments' cached copies. */
 export function discardAttachmentFiles(attachments: ReadonlyArray<DraftAttachment>): void {
   for (const attachment of attachments) {
-    void t3Platform()
+    void harpiaPlatform()
       .removeCacheFiles(attachment.path)
       .catch(() => undefined);
     if (attachment.thumbnailPath !== "") {
-      void t3Platform()
+      void harpiaPlatform()
         .removeCacheFiles(attachment.thumbnailPath)
         .catch(() => undefined);
     }
@@ -474,9 +474,9 @@ export async function uploadAttachmentsForSend(
   );
 }
 
-let picker: T3UIKit | undefined;
+let picker: HarpiaUIKit | undefined;
 
-// Native T3UIKit treats non-positive maxImageEdge as 0 on iOS and falls back to 2048 on Android;
+// Native HarpiaUIKit treats non-positive maxImageEdge as 0 on iOS and falls back to 2048 on Android;
 // 1,000,000 preserves original dimensions on both without changing the native bridge.
 const UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE = 1_000_000;
 
@@ -507,8 +507,8 @@ export async function addPastedImages(input: {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return;
   }
-  picker ??= new T3UIKit();
-  let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
+  picker ??= new HarpiaUIKit();
+  let result: Awaited<ReturnType<HarpiaUIKit["importAttachmentFiles"]>>;
   try {
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),
@@ -578,7 +578,7 @@ export async function addPastedTextAttachment(input: {
   const id = randomUUID();
   const path = `composer-attachments/${id}-${name}`;
   try {
-    await t3Platform().writeCacheFile(path, input.text);
+    await harpiaPlatform().writeCacheFile(path, input.text);
   } catch {
     void showAlert(title, mNow(msg("Try again.")));
     return true;
@@ -606,7 +606,7 @@ export function previewDraftAttachments(
   attachments: ReadonlyArray<DraftAttachment>,
   id: string,
 ): void {
-  picker ??= new T3UIKit();
+  picker ??= new HarpiaUIKit();
   picker.previewCacheFiles(
     attachments.map((attachment) => attachment.path),
     attachments.map((attachment) => attachment.name),
@@ -642,9 +642,9 @@ export async function pickDraftAttachments(input: {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return;
   }
-  picker ??= new T3UIKit();
+  picker ??= new HarpiaUIKit();
   const options = pickerOptions(remaining, maxUploadBytes !== undefined);
-  let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
+  let result: Awaited<ReturnType<HarpiaUIKit["pickMedia"]>>;
   try {
     result =
       source === "media"
@@ -717,8 +717,8 @@ export async function addSharedAttachmentFiles(input: {
   if (input.fileURLs.length > remaining) {
     warnings.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
   }
-  picker ??= new T3UIKit();
-  let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
+  picker ??= new HarpiaUIKit();
+  let result: Awaited<ReturnType<HarpiaUIKit["importAttachmentFiles"]>>;
   try {
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),

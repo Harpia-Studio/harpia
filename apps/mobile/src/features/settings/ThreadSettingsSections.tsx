@@ -58,7 +58,7 @@ export function SettingsLabsRouteScreen() {
         >
           <View className="items-center gap-5">
             <SymbolView name="flask" size={44} tintColorClassName="accent-warning-foreground" />
-            <Text className="text-center text-2xl font-t3-bold text-foreground">
+            <Text className="text-center text-2xl font-harpia-bold text-foreground">
               {gt`Labs features are not stable`}
             </Text>
           </View>
@@ -134,7 +134,7 @@ export function SettingsLabsRouteScreen() {
           icon="bolt.circle"
           capability="fastWorktreeCheckout"
           setting="fastWorktreeCheckout"
-          description={gt`On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
+          description={gt`On a Mac, clone new worktrees from a checkout cached in the Harpia home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
         />
         <MachineBetaSection
           title={gt`Background compaction`}
@@ -157,7 +157,7 @@ function LabsWarningPoint(props: {
     <View className="flex-row gap-4">
       <SymbolView name={props.icon} size={26} tintColorClassName="accent-primary-text" />
       <View className="flex-1 gap-0.5">
-        <Text className="text-base font-t3-medium text-foreground">{props.title}</Text>
+        <Text className="text-base font-harpia-medium text-foreground">{props.title}</Text>
         <Text className="text-base text-foreground-muted">{props.body}</Text>
       </View>
     </View>
@@ -363,7 +363,11 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly label: string;
   readonly description: string;
 }> = [
-  { mode: "off", label: msg("Off"), description: msg("Agents send no feedback to the T3 team.") },
+  {
+    mode: "off",
+    label: msg("Off"),
+    description: msg("Agents send no feedback to the Harpia team."),
+  },
   {
     mode: "on-request",
     label: msg("When I ask"),
@@ -431,9 +435,9 @@ function AgentFeedbackSection() {
       })}
       <Text className="px-2 text-sm text-foreground-muted">
         <T>
-          Reports go to the T3 team. A report you ask for is shown to you first in a card, with an
-          outline of recent turns. Turn on Include the conversation there to add the messages of the
-          turns the report is about.
+          Reports go to the Harpia team. A report you ask for is shown to you first in a card, with
+          an outline of recent turns. Turn on Include the conversation there to add the messages of
+          the turns the report is about.
         </T>
       </Text>
     </View>

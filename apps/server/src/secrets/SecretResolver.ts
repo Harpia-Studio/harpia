@@ -36,7 +36,7 @@ export const layer = Layer.unwrap(
                 ...settings.secretProviders,
                 [BUILT_IN_LOCAL_VAULT_PROVIDER_ID]: {
                   kind: SecretProviderKind.make("local_vault"),
-                  label: "T3 Local Vault",
+                  label: "Harpia Local Vault",
                   config: {},
                 },
               }

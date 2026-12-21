@@ -34,7 +34,7 @@ const window = {
   clientBounds: { x: -1920, y: 20, width: 800, height: 600 },
 };
 beforeEach(async () => {
-  directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-hypr-test-"));
+  directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "harpia-hypr-test-"));
   paths = {
     bundle: NodePath.join(directory, "bundle"),
     dataHome: NodePath.join(directory, "user data"),
@@ -121,10 +121,10 @@ it("captures exact-window metadata for accessibility and focuses only through th
   const result = await captureHyprlandWindow(paths);
   expect(result.png).toEqual(png);
   expect(result.window).toEqual(window);
-  await result.feedback?.activate("T3 destination");
+  await result.feedback?.activate("Harpia destination");
   expect(execute.mock.calls.find(([, args]) => args[0] === "activate")?.slice(0, 2)).toEqual([
     hyprlandCaptureExecutable(paths),
-    ["activate", String(process.pid), "T3 destination"],
+    ["activate", String(process.pid), "Harpia destination"],
   ]);
   const captureDirectory = execute.mock.calls.find(([, args]) => args[0] === "capture")![1][1];
   await expect(NodeFSP.stat(captureDirectory)).rejects.toMatchObject({ code: "ENOENT" });

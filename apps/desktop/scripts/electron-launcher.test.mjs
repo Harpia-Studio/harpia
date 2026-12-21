@@ -10,8 +10,8 @@ it
   // oxlint-disable-next-line harpia/no-global-process-runtime -- Native pgrep is unavailable on Windows.
   .skipIf(NodeOS.platform() === "win32")
   .each([
-    "/tmp/t3-feature.one/apps/desktop",
-    "/tmp/t3-feature.one [two](three)+?^${four}|back\\slash*/apps/desktop",
+    "/tmp/harpia-feature.one/apps/desktop",
+    "/tmp/harpia-feature.one [two](three)+?^${four}|back\\slash*/apps/desktop",
   ])("dev cleanup matches only the literal root argument: %s", async (desktopDir) => {
   const pattern = devAppPattern(desktopDir);
   const flag = `--harpia-dev-root=${desktopDir}`;

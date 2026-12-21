@@ -216,20 +216,22 @@ export function VaultSsoChallengeCard(props: {
           <View className="h-7 w-7 items-center justify-center rounded-lg border border-border bg-card">
             <SymbolView name={KEY_SYMBOL} size={14} tintColorClassName="accent-foreground" />
           </View>
-          <Text className="shrink font-t3-bold text-sm text-foreground" numberOfLines={1}>
+          <Text className="shrink font-harpia-bold text-sm text-foreground" numberOfLines={1}>
             {challenge.profileName}
           </Text>
           <View className="rounded-full border border-border bg-subtle px-2 py-0.5">
             <Text className="font-mono text-2xs text-foreground-muted">{challenge.provider}</Text>
           </View>
           <View className={cn("rounded-full border px-2 py-0.5", statusStyle.container)}>
-            <Text className={cn("font-t3-medium text-2xs", statusStyle.text)}>{statusLabel}</Text>
+            <Text className={cn("font-harpia-medium text-2xs", statusStyle.text)}>
+              {statusLabel}
+            </Text>
           </View>
         </View>
         {active ? (
           <View className="flex-row items-center gap-1">
             <SymbolView name="clock" size={12} tintColorClassName="accent-icon-muted" />
-            <Text className="font-t3-medium text-xs tabular-nums text-foreground-muted">
+            <Text className="font-harpia-medium text-xs tabular-nums text-foreground-muted">
               {remaining ? gt`Expires in ${{ remaining }}` : gt`Expired`}
             </Text>
           </View>

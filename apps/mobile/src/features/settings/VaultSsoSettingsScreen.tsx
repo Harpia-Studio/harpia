@@ -224,7 +224,7 @@ function EnvironmentVaultSsoSection(props: { readonly environment: SettingsTarge
         <View className="mx-4 mb-3 gap-3 rounded-xl border border-border bg-card p-3.5">
           <View className="flex-row items-center justify-between gap-2">
             <View className="flex-1 gap-0.5">
-              <Text className="font-t3-medium text-sm text-foreground">
+              <Text className="font-harpia-medium text-sm text-foreground">
                 <T>Import local CLIs</T>
               </Text>
               <Text className="text-xs text-foreground-muted">
@@ -255,7 +255,9 @@ function EnvironmentVaultSsoSection(props: { readonly environment: SettingsTarge
                 className="flex-row items-center justify-between gap-2 rounded-lg border border-border p-3"
               >
                 <View className="flex-1 gap-0.5">
-                  <Text className="font-t3-medium text-sm text-foreground">{cli.displayLabel}</Text>
+                  <Text className="font-harpia-medium text-sm text-foreground">
+                    {cli.displayLabel}
+                  </Text>
                   {cli.accountLabel ? (
                     <Text className="text-xs text-foreground-muted">{cli.accountLabel}</Text>
                   ) : null}
@@ -287,7 +289,7 @@ function EnvironmentVaultSsoSection(props: { readonly environment: SettingsTarge
 
       {profiles.length === 0 ? (
         <View className="gap-2 p-4">
-          <Text className="font-t3-medium text-sm text-foreground">
+          <Text className="font-harpia-medium text-sm text-foreground">
             <T>No CLI Vault profiles configured.</T>
           </Text>
           <Text className="text-xs text-foreground-muted">
@@ -393,7 +395,7 @@ function VaultCliProfileCard(props: {
             </View>
             {isSsoEnabled ? (
               <View className="rounded-full border border-primary/30 bg-primary/15 px-2 py-0.5">
-                <Text className="font-t3-medium text-2xs text-primary-text">
+                <Text className="font-harpia-medium text-2xs text-primary-text">
                   <T>SSO Device Flow</T>
                 </Text>
               </View>
@@ -402,14 +404,14 @@ function VaultCliProfileCard(props: {
           <View className="flex-row flex-wrap items-center gap-1.5">
             {webCredential !== undefined || profile.hasWebCredential ? (
               <View className="rounded-full border border-adaptive-emerald-600-400/30 bg-adaptive-emerald-600-400/15 px-2 py-0.5">
-                <Text className="font-t3-medium text-2xs text-adaptive-emerald-600-400">
+                <Text className="font-harpia-medium text-2xs text-adaptive-emerald-600-400">
                   <T>Web credentials</T>
                 </Text>
               </View>
             ) : null}
             {activePasskeyCount > 0 ? (
               <View className="rounded-full border border-adaptive-emerald-600-400/30 bg-adaptive-emerald-600-400/15 px-2 py-0.5">
-                <Text className="font-t3-medium text-2xs text-adaptive-emerald-600-400">
+                <Text className="font-harpia-medium text-2xs text-adaptive-emerald-600-400">
                   <T>
                     <Var>{activePasskeyCount}</Var> passkeys
                   </T>
@@ -573,7 +575,7 @@ function WebCredentialsSection(props: {
   return (
     <View className="gap-3 rounded-2xl border border-border bg-card p-3.5">
       <View className="gap-0.5">
-        <Text className="font-t3-bold text-sm text-foreground">
+        <Text className="font-harpia-bold text-sm text-foreground">
           <T>Sealed Web Credentials</T>
         </Text>
         <Text className="text-xs text-foreground-muted">
@@ -602,7 +604,7 @@ function WebCredentialsSection(props: {
       ) : null}
 
       <View className="gap-2">
-        <Text className="font-t3-medium text-xs text-foreground-muted">
+        <Text className="font-harpia-medium text-xs text-foreground-muted">
           <T>Username or email</T>
         </Text>
         <TextInput
@@ -617,7 +619,7 @@ function WebCredentialsSection(props: {
       </View>
 
       <View className="gap-2">
-        <Text className="font-t3-medium text-xs text-foreground-muted">
+        <Text className="font-harpia-medium text-xs text-foreground-muted">
           {webCredential?.hasPassword ? gt`New password (leave blank to keep)` : gt`Password`}
         </Text>
         <SecretTextInput
@@ -634,7 +636,7 @@ function WebCredentialsSection(props: {
       </View>
 
       <View className="gap-2">
-        <Text className="font-t3-medium text-xs text-foreground-muted">
+        <Text className="font-harpia-medium text-xs text-foreground-muted">
           {webCredential?.hasTotp
             ? gt`New TOTP secret (optional, leave blank to keep)`
             : gt`TOTP secret (optional)`}
@@ -655,7 +657,7 @@ function WebCredentialsSection(props: {
       </View>
 
       <View className="gap-2">
-        <Text className="font-t3-medium text-xs text-foreground-muted">
+        <Text className="font-harpia-medium text-xs text-foreground-muted">
           <T>Allowed HTTPS auth origins (one per line)</T>
         </Text>
         <TextInput
@@ -849,7 +851,7 @@ function PasskeysSection(props: {
   return (
     <View className="gap-3 rounded-2xl border border-border bg-card p-3.5">
       <View className="gap-0.5">
-        <Text className="font-t3-bold text-sm text-foreground">
+        <Text className="font-harpia-bold text-sm text-foreground">
           <T>Software Passkeys</T>
         </Text>
         <Text className="text-xs text-foreground-muted">
@@ -892,7 +894,7 @@ function PasskeysSection(props: {
                   >
                     <Text
                       className={cn(
-                        "font-t3-medium text-2xs",
+                        "font-harpia-medium text-2xs",
                         revoked ? "text-foreground-muted" : "text-adaptive-emerald-600-400",
                       )}
                     >
@@ -934,7 +936,7 @@ function PasskeysSection(props: {
       )}
 
       <View className="gap-2 border-t border-border pt-3">
-        <Text className="font-t3-medium text-xs text-foreground-muted">
+        <Text className="font-harpia-medium text-xs text-foreground-muted">
           <T>IdP passkey registration URL</T>
         </Text>
         <TextInput
@@ -946,7 +948,7 @@ function PasskeysSection(props: {
           autoCorrect={false}
           keyboardType="url"
         />
-        <Text className="font-t3-medium text-xs text-foreground-muted">
+        <Text className="font-harpia-medium text-xs text-foreground-muted">
           <T>Passkey label (optional)</T>
         </Text>
         <TextInput

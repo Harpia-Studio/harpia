@@ -1,6 +1,6 @@
 import {
-  t3ConnectTroubleshootingUrl,
-  type T3ConnectTroubleshootingSection,
+  harpiaConnectTroubleshootingUrl,
+  type HarpiaConnectTroubleshootingSection,
 } from "@harpia/contracts";
 import type { RelayEnvironmentStatusResponse } from "@harpia/contracts/relay";
 import * as DateTime from "effect/DateTime";
@@ -183,7 +183,7 @@ function steps(
   resolve: M,
 ): string[] {
   const checkHost = resolve(
-    msg`On ${{ host }}, check Settings > Sharing & access or run \`t3 connect status\`.`,
+    msg`On ${{ host }}, check Settings > Sharing & access or run \`harpia connect status\`.`,
   );
   switch (located.cause) {
     case "offline":
@@ -205,7 +205,7 @@ function steps(
               msg`On a device already connected to ${{ host }}, open Settings > Sharing & access and approve this device.`,
             ),
         resolve(
-          msg`Or run \`t3 auth connect-device approve ${{ code: code ?? "<code>" }}\` on ${{ host }}.`,
+          msg`Or run \`harpia auth connect-device approve ${{ code: code ?? "<code>" }}\` on ${{ host }}.`,
         ),
       ];
     }
@@ -353,10 +353,10 @@ function steps(
 function helpSection(
   located: Located,
   failure: ConnectionAttemptError | null,
-): T3ConnectTroubleshootingSection {
+): HarpiaConnectTroubleshootingSection {
   switch (located.cause) {
     case "offline":
-      return "this-device-cant-reach-t3-connect";
+      return "this-device-cant-reach-harpia-connect";
     case "outdated":
       return "the-host-runs-an-older-harpia";
     case "clock_skew":
@@ -371,7 +371,7 @@ function helpSection(
     case "tunnel_not_enabled":
       return "sign-in-account-or-link-problems";
     case "relay_error":
-      return "t3-connect-returned-an-error";
+      return "harpia-connect-returned-an-error";
     case "released":
     case "tunnel_down":
     case "tunnel_pending":
@@ -384,7 +384,7 @@ function helpSection(
     case "refused":
     case "timeout":
     case "unknown":
-      return "the-t3-connect-address-does-not-resolve-or-answer";
+      return "the-harpia-connect-address-does-not-resolve-or-answer";
     case null:
       break;
   }
@@ -394,13 +394,13 @@ function helpSection(
     failure?.reason === "timeout";
   switch (located.hop) {
     case "device":
-      return "this-device-cant-reach-t3-connect";
+      return "this-device-cant-reach-harpia-connect";
     case "relay":
       return failure?.reason === "authentication"
         ? "sign-in-account-or-link-problems"
-        : "this-device-cant-reach-t3-connect";
+        : "this-device-cant-reach-harpia-connect";
     case "tunnel":
-      return onThisDevice ? "this-device-cant-reach-t3-connect" : "the-hosts-tunnel-is-offline";
+      return onThisDevice ? "this-device-cant-reach-harpia-connect" : "the-hosts-tunnel-is-offline";
     case "server":
       return failure?.reason === "authentication" || failure?.reason === "permission"
         ? "sign-in-account-or-link-problems"
@@ -408,7 +408,7 @@ function helpSection(
   }
 }
 
-const T3_CONNECT_NAME = "Harpia Connect";
+const HARPIA_CONNECT_NAME = "Harpia Connect";
 
 const HOP_ORDER = {
   relay: ["device", "relay", "tunnel", "server"],
@@ -420,7 +420,7 @@ function hopLabel(hop: ConnectionHop, host: string, resolve: M): string {
     case "device":
       return resolve(msg("This device"));
     case "relay":
-      return T3_CONNECT_NAME;
+      return HARPIA_CONNECT_NAME;
     case "tunnel":
       return resolve(msg`${{ host }} tunnel`);
     case "server":
@@ -495,7 +495,7 @@ export function presentConnectionDiagnosis(
     facts,
     moreInfoUrl:
       relayPath || located.cause === "session_pending"
-        ? t3ConnectTroubleshootingUrl(helpSection(located, failure))
+        ? harpiaConnectTroubleshootingUrl(helpSection(located, failure))
         : null,
   };
 }

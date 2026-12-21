@@ -1,19 +1,19 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./harpia.ts";
 
 test(
   "Going back from Pull Requests reveals the reopened thread in the sidebar",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("first-project");
-    await t3.project("other-project");
-    const thread = await t3.thread({
+  async ({ harpia, app, browser, screen }) => {
+    const project = await harpia.project("first-project");
+    await harpia.project("other-project");
+    const thread = await harpia.thread({
       project,
       title: "First project conversation",
       messages: ["Resume earlier work"],
     });
-    await t3.open(thread);
+    await harpia.open(thread);
 
     const threadRow = browser.locator(`[data-sidebar-row$=":${thread.threadId}"]`);
     await threadRow.waitFor({ timeout: 120_000 });

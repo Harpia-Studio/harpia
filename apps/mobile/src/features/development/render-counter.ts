@@ -18,7 +18,7 @@ interface HookSlot {
 }
 interface DevToolsHook {
   onCommitFiberRoot?: (id: unknown, root: { current: Fiber }, ...rest: unknown[]) => unknown;
-  __t3RenderCounter?: true;
+  __harpiaRenderCounter?: true;
 }
 interface RenderCounterState {
   on: boolean;
@@ -99,8 +99,8 @@ function install(state: RenderCounterState) {
     setTimeout(() => install(state), 50);
     return;
   }
-  if (hook.__t3RenderCounter) return;
-  hook.__t3RenderCounter = true;
+  if (hook.__harpiaRenderCounter) return;
+  hook.__harpiaRenderCounter = true;
   const original = hook.onCommitFiberRoot.bind(hook);
 
   const visit = (fiber: Fiber | null, parentName: string) => {
@@ -136,14 +136,14 @@ const sorted = (map: Map<string, number>) =>
 install(state);
 
 Object.assign(globalThis, {
-  __t3RenderCounterStart() {
+  __harpiaRenderCounterStart() {
     state.commits = 0;
     state.counts = new Map();
     state.causes = new Map();
     state.on = true;
     return true;
   },
-  __t3RenderCounterStop(): RenderCounterReport {
+  __harpiaRenderCounterStop(): RenderCounterReport {
     state.on = false;
     const components = sorted(state.counts);
     return {

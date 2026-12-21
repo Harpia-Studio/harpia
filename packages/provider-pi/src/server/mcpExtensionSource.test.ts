@@ -8,14 +8,14 @@ import { assert, describe, it } from "@effect/vitest";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@harpia/provider-core/server/runtimeInstructions";
 
 import {
-  PI_T3_COMPACTION_EXTENSION_SOURCE,
-  PI_T3_COMPACTION_POINT_COMMAND,
-  PI_T3_COMPACTION_POINT_STATUS,
-  PI_T3_MCP_EXTENSION_SOURCE,
-  PI_T3_PREPARED_COMPACTION_COMMAND,
-  PI_T3_SERVICE_TIER_COMMAND,
-  T3_PI_DISABLED_SKILLS_ENV,
-  T3_PI_SLASH_ONLY_SKILLS_ENV,
+  PI_HARPIA_COMPACTION_EXTENSION_SOURCE,
+  PI_HARPIA_COMPACTION_POINT_COMMAND,
+  PI_HARPIA_COMPACTION_POINT_STATUS,
+  PI_HARPIA_MCP_EXTENSION_SOURCE,
+  PI_HARPIA_PREPARED_COMPACTION_COMMAND,
+  PI_HARPIA_SERVICE_TIER_COMMAND,
+  HARPIA_PI_DISABLED_SKILLS_ENV,
+  HARPIA_PI_SLASH_ONLY_SKILLS_ENV,
 } from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 
@@ -65,15 +65,15 @@ async function loadHooks(
 ) {
   const handlers = new Map<string, unknown>();
   const source = NodeModule.stripTypeScriptTypes(
-    PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+    PI_HARPIA_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
       "export default async function",
       "async function",
     ),
   );
-  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+  await NodeVM.runInNewContext(`${source}\nharpiaMcpExtension(pi)`, {
     process: {
       env: {
-        ...(toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {}),
+        ...(toolPolicy ? { HARPIA_PI_RUNTIME_MODE: toolPolicy.mode } : {}),
         ...extraEnv,
       },
       argv,
@@ -254,10 +254,10 @@ describe("Pi MCP tool exposure", () => {
     assert.equal(bridge.servers.length, 0);
     assert.equal(bridge.tools.length, 8);
     const aliases = [
-      "mcp__t3-code__orchestrator_capabilities",
-      "mcp__t3-code__delegate_task",
-      "mcp__t3-code__task_status",
-      "mcp__t3-code__preview_snapshot",
+      "mcp__harpia-code__orchestrator_capabilities",
+      "mcp__harpia-code__delegate_task",
+      "mcp__harpia-code__task_status",
+      "mcp__harpia-code__preview_snapshot",
     ];
     const publicDirect = [
       "mcp__harpia__orchestrator_capabilities",
@@ -268,7 +268,7 @@ describe("Pi MCP tool exposure", () => {
       "read",
       "tool_search",
       ...publicDirect,
-      "mcp__t3-code__preview_snapshot",
+      "mcp__harpia-code__preview_snapshot",
     ]);
     assert.deepEqual(bridge.declaredTools(), publicDirect);
     assert.deepEqual(
@@ -284,7 +284,7 @@ describe("Pi MCP tool exposure", () => {
     );
     assert.deepEqual(
       bridge.tools
-        .filter((tool) => tool.name.startsWith("mcp__t3-code__"))
+        .filter((tool) => tool.name.startsWith("mcp__harpia-code__"))
         .map((tool) => [tool.name, tool.exposure]),
       aliases.map((name) => [name, "model-only"]),
     );
@@ -331,10 +331,10 @@ describe("Pi MCP tool exposure", () => {
       activatesOnRegistration: true,
     });
     const canonicalNames = [
-      "mcp__t3-code__orchestrator_capabilities",
-      "mcp__t3-code__delegate_task",
-      "mcp__t3-code__task_status",
-      "mcp__t3-code__preview_snapshot",
+      "mcp__harpia-code__orchestrator_capabilities",
+      "mcp__harpia-code__delegate_task",
+      "mcp__harpia-code__task_status",
+      "mcp__harpia-code__preview_snapshot",
     ];
     const unreachableCanonicalNames = async () => {
       const unreachable: string[] = [];
@@ -345,7 +345,7 @@ describe("Pi MCP tool exposure", () => {
       return unreachable;
     };
     const declaredCanonicalNames = () =>
-      bridge.declaredTools().filter((name) => name.startsWith("mcp__t3-code__"));
+      bridge.declaredTools().filter((name) => name.startsWith("mcp__harpia-code__"));
     const event = { systemPrompt: "" };
 
     await bridge.handlers.get("session_start")!(event, discoveryContext);
@@ -371,7 +371,7 @@ describe("Pi MCP tool exposure", () => {
     );
     assert.deepEqual(declaredCanonicalNames(), [], "declared twice after an older tree loadout");
     assert.isFalse(
-      bridge.callableTools().some((name) => name.startsWith("mcp__t3-code__")),
+      bridge.callableTools().some((name) => name.startsWith("mcp__harpia-code__")),
       "aliases duplicate the codemode catalog",
     );
 
@@ -379,7 +379,7 @@ describe("Pi MCP tool exposure", () => {
     bridge.restoreActiveTools(
       bridge.getActiveTools().filter((name) => name !== "mcp__harpia__delegate_task"),
     );
-    const late = await bridge.callModelTool("mcp__t3-code__delegate_task", {});
+    const late = await bridge.callModelTool("mcp__harpia-code__delegate_task", {});
     assert.isTrue(late.isError, "an alias runs after its public tool was switched off");
     assert.equal(bridge.requests.length, requestCount);
 
@@ -387,7 +387,7 @@ describe("Pi MCP tool exposure", () => {
     await bridge.handlers.get("session_tree")!(event, discoveryContext);
     assert.deepEqual(
       await unreachableCanonicalNames(),
-      ["mcp__t3-code__orchestrator_capabilities", "mcp__t3-code__delegate_task"],
+      ["mcp__harpia-code__orchestrator_capabilities", "mcp__harpia-code__delegate_task"],
       "an alias stays callable while its direct public tool is off",
     );
   });
@@ -411,7 +411,7 @@ describe("Pi MCP tool exposure", () => {
       );
       assert.deepEqual(
         bridge.tools
-          .filter((tool) => tool.name.startsWith("mcp__t3-code__"))
+          .filter((tool) => tool.name.startsWith("mcp__harpia-code__"))
           .map((tool) => tool.exposure),
         mode === "legacy Pi" ? [] : ["model-only", "model-only", "model-only", "model-only"],
       );
@@ -447,7 +447,7 @@ describe("Pi MCP tool schemas", () => {
     },
   );
 
-  it("records each T3 schema once on Pi, which keeps hidden alias declarations in the transcript", async () => {
+  it("records each Harpia schema once on Pi, which keeps hidden alias declarations in the transcript", async () => {
     const inputSchema = {
       type: "object",
       properties: { depth: { type: "number", description: "Snapshot depth" } },
@@ -462,16 +462,16 @@ describe("Pi MCP tool schemas", () => {
       { systemPrompt: "" },
       { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
     );
-    const aliases = bridge.tools.filter((tool) => tool.name.startsWith("mcp__t3-code__"));
+    const aliases = bridge.tools.filter((tool) => tool.name.startsWith("mcp__harpia-code__"));
     assert.isAbove(aliases.length, 0);
     for (const alias of aliases) {
-      const label = alias.name.slice("mcp__t3-code__".length);
+      const label = alias.name.slice("mcp__harpia-code__".length);
       const publicTool = bridge.tools.find((tool) => tool.name === "mcp__harpia__" + label)!;
       assert.deepEqual(publicTool.parameters, inputSchema);
       assert.deepEqual(alias.parameters, { type: "object", properties: {} });
       assert.equal(alias.description, "Same as mcp__harpia__" + label + ".");
     }
-    await bridge.callModelTool("mcp__t3-code__preview_snapshot", { depth: 2 });
+    await bridge.callModelTool("mcp__harpia-code__preview_snapshot", { depth: 2 });
     assert.deepEqual(JSON.parse(JSON.stringify(bridge.requests.at(-1))).params, {
       name: "preview_snapshot",
       arguments: { depth: 2 },
@@ -538,7 +538,7 @@ describe("Pi tool discovery permissions", () => {
   });
 
   it.each(["approval-required", "auto-accept-edits"])(
-    "allows annotated T3 reads in %s while gating mutations and replacements",
+    "allows annotated Harpia reads in %s while gating mutations and replacements",
     async (runtimeMode) => {
       const bridge = await loadMcpBridge({ modern: true, runtimeMode });
       const hook = bridge.handlers.get("tool_call") as unknown as (
@@ -598,13 +598,13 @@ describe("Pi tool discovery permissions", () => {
     let toolCall: ToolCallHook | undefined;
     let searchPath = "builtin:tool-search";
     const source = NodeModule.stripTypeScriptTypes(
-      PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+      PI_HARPIA_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
         "export default async function",
         "async function",
       ),
     );
-    await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
-      process: { env: { T3_PI_RUNTIME_MODE: "approval-required" } },
+    await NodeVM.runInNewContext(`${source}\nharpiaMcpExtension(pi)`, {
+      process: { env: { HARPIA_PI_RUNTIME_MODE: "approval-required" } },
       pi: {
         on: (name: string, handler: ToolCallHook) => {
           if (name === "tool_call") toolCall = handler;
@@ -674,12 +674,12 @@ async function loadRequestHook() {
   const handlers = new Map<string, RequestHook>();
   const commands = new Map<string, CommandHandler>();
   const source = NodeModule.stripTypeScriptTypes(
-    PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+    PI_HARPIA_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
       "export default async function",
       "async function",
     ),
   );
-  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+  await NodeVM.runInNewContext(`${source}\nharpiaMcpExtension(pi)`, {
     process: { env: {} },
     pi: {
       on: (name: string, handler: RequestHook) => handlers.set(name, handler),
@@ -688,7 +688,7 @@ async function loadRequestHook() {
     },
   });
   const hook = handlers.get("before_provider_request");
-  const setServiceTier = commands.get(PI_T3_SERVICE_TIER_COMMAND);
+  const setServiceTier = commands.get(PI_HARPIA_SERVICE_TIER_COMMAND);
   assert.isDefined(hook);
   assert.isDefined(setServiceTier);
   return Object.assign(hook!, { setServiceTier: setServiceTier! });
@@ -737,12 +737,12 @@ describe("Pi background compaction", () => {
     const handlers = new Map<string, Handler>();
     const commands = new Map<string, CommandHandler>();
     const source = NodeModule.stripTypeScriptTypes(
-      PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+      PI_HARPIA_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
         "export default async function",
         "async function",
       ),
     );
-    await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+    await NodeVM.runInNewContext(`${source}\nharpiaMcpExtension(pi)`, {
       process: { env: {} },
       Buffer,
       pi: {
@@ -764,18 +764,18 @@ describe("Pi background compaction", () => {
         model: big,
         ui: { setStatus: (key: string, text?: string) => statuses.push([key, text]) },
       };
-      // Silent until T3 asks, so a session with background compaction off sees nothing new.
+      // Silent until Harpia asks, so a session with background compaction off sees nothing new.
       handlers.get("agent_start")!({}, ctx);
       assert.deepEqual(statuses, []);
       await (
-        commands.get(PI_T3_COMPACTION_POINT_COMMAND) as (args: string, ctx: unknown) => unknown
+        commands.get(PI_HARPIA_COMPACTION_POINT_COMMAND) as (args: string, ctx: unknown) => unknown
       )("", ctx);
       // A native /model or an extension switching models mid-session moves the point.
       handlers.get("model_select")!(
         { model: { provider: "openai", id: "small", contextWindow: 32_000 } },
         { ui: { setStatus: (key: string, text?: string) => statuses.push([key, text]) } },
       );
-      assert.isTrue(statuses.every(([key]) => key === PI_T3_COMPACTION_POINT_STATUS));
+      assert.isTrue(statuses.every(([key]) => key === PI_HARPIA_COMPACTION_POINT_STATUS));
       return statuses.map(([, text]) => (text === undefined ? undefined : JSON.parse(text)));
     };
     assert.deepEqual(await reported({}), [
@@ -809,7 +809,7 @@ describe("Pi background compaction", () => {
       model: big,
       ui: { setStatus: (key: string, text?: string) => statuses.push([key, text]) },
     };
-    const command = commands.get(PI_T3_COMPACTION_POINT_COMMAND) as (
+    const command = commands.get(PI_HARPIA_COMPACTION_POINT_COMMAND) as (
       args: string,
       ctx: unknown,
     ) => unknown;
@@ -822,19 +822,19 @@ describe("Pi background compaction", () => {
     assert.equal(preparation.messagesToSummarize[0]!.content[0]!.text, text);
     await command("off", ctx);
     handlers.get("agent_start")!({}, ctx);
-    assert.deepEqual(statuses.at(-1), [PI_T3_COMPACTION_POINT_STATUS, undefined]);
+    assert.deepEqual(statuses.at(-1), [PI_HARPIA_COMPACTION_POINT_STATUS, undefined]);
     assert.equal(statuses.length, 2);
   });
 
   it("waits for a useful cut and shows both ends of long results to the summarizer", () => {
     const source = NodeModule.stripTypeScriptTypes(
-      PI_T3_COMPACTION_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+      PI_HARPIA_COMPACTION_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
         "export default function",
         "function",
       ),
     );
     const handlers = new Map<string, Handler>();
-    NodeVM.runInNewContext(`${source}\nt3Compaction(pi)`, {
+    NodeVM.runInNewContext(`${source}\nharpiaCompaction(pi)`, {
       pi: { on: (name: string, handler: Handler) => handlers.set(name, handler) },
       Pi: {
         estimateTokens: (message: { content: { text: string }[] }) =>
@@ -878,7 +878,7 @@ describe("Pi background compaction", () => {
       details: { readFiles: [] },
     };
     const hand = (value?: unknown) =>
-      commands.get(PI_T3_PREPARED_COMPACTION_COMMAND)!(
+      commands.get(PI_HARPIA_PREPARED_COMPACTION_COMMAND)!(
         value === undefined ? "" : Buffer.from(JSON.stringify(value)).toString("base64"),
       );
     const entry = (id: string, type = "message") => ({ id, type });
@@ -956,10 +956,9 @@ describe("Pi background compaction", () => {
         status = text;
       },
     };
-    await (commands.get(PI_T3_COMPACTION_POINT_COMMAND) as (args: string, ctx: unknown) => unknown)(
-      "",
-      { ui },
-    );
+    await (
+      commands.get(PI_HARPIA_COMPACTION_POINT_COMMAND) as (args: string, ctx: unknown) => unknown
+    )("", { ui });
     await hand(prepared);
     handlers.get("model_select")!(
       { model: { provider: "openai", id: "small", contextWindow: 32_000 } },
@@ -1058,8 +1057,8 @@ describe("Pi skill references", () => {
         [],
         undefined,
         {
-          [T3_PI_DISABLED_SKILLS_ENV]: JSON.stringify(["blocked"]),
-          [T3_PI_SLASH_ONLY_SKILLS_ENV]: JSON.stringify([{ name: "deploy", path: slashOnly }]),
+          [HARPIA_PI_DISABLED_SKILLS_ENV]: JSON.stringify(["blocked"]),
+          [HARPIA_PI_SLASH_ONLY_SKILLS_ENV]: JSON.stringify([{ name: "deploy", path: slashOnly }]),
         },
       );
       const hook = handlers.get("input") as InputHook;
@@ -1097,7 +1096,7 @@ describe("Pi skill references", () => {
         [],
         undefined,
         {
-          [T3_PI_SLASH_ONLY_SKILLS_ENV]: JSON.stringify([
+          [HARPIA_PI_SLASH_ONLY_SKILLS_ENV]: JSON.stringify([
             { name: "native-skill", path: nativePath },
             { name: "hidden-skill", path: hiddenPath },
           ]),

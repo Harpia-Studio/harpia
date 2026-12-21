@@ -10,25 +10,25 @@ const MISMATCH_HINT =
 describe("versionSkew", () => {
   it("updates only the proven install and safely quotes its paths", () => {
     expect(manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/node" })).toBe(
-      "npm install --global --prefix '/opt/node' t3@0.0.45",
+      "npm install --global --prefix '/opt/node' harpia@0.0.45",
     );
     expect(
       manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/maria's node" }),
-    ).toBe("npm install --global --prefix '/opt/maria'\\''s node' t3@0.0.45");
+    ).toBe("npm install --global --prefix '/opt/maria'\\''s node' harpia@0.0.45");
     expect(
       manualServerUpdateCommand("0.0.45", {
-        kind: "t3-launcher",
-        launcher: "t3",
-        baseDir: "/home/u/.t3",
+        kind: "harpia-launcher",
+        launcher: "harpia",
+        baseDir: "/home/u/.harpia",
       }),
-    ).toBe("'t3' update --base-dir '/home/u/.t3' 0.0.45");
+    ).toBe("'harpia' update --base-dir '/home/u/.harpia' 0.0.45");
     expect(
       manualServerUpdateCommand("0.0.45", {
-        kind: "t3-launcher",
-        launcher: "/opt/maria's bin/t3",
-        baseDir: "/data/t3 home",
+        kind: "harpia-launcher",
+        launcher: "/opt/maria's bin/harpia",
+        baseDir: "/data/harpia home",
       }),
-    ).toBe("'/opt/maria'\\''s bin/t3' update --base-dir '/data/t3 home' 0.0.45");
+    ).toBe("'/opt/maria'\\''s bin/harpia' update --base-dir '/data/harpia home' 0.0.45");
   });
   beforeEach(() => {
     branding.APP_VERSION = "0.0.34";

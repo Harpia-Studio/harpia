@@ -5,16 +5,16 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "A right-panel terminal closed while viewing a file stays closed",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", { "notes.txt": "Workspace notes" });
-    const thread = await t3.thread({ project, title: "Shared terminals", messages: ["Start"] });
+  async ({ harpia, app, browser, screen }) => {
+    const project = await harpia.project("demo", { "notes.txt": "Workspace notes" });
+    const thread = await harpia.thread({ project, title: "Shared terminals", messages: ["Start"] });
     const threadId = ThreadId.make(thread.threadId);
-    await t3.open(thread);
+    await harpia.open(thread);
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
     await screen.getByRole("button", "Terminal T", { exact: true }).tap();
     const input = browser

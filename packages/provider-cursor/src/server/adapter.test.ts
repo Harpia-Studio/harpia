@@ -478,7 +478,7 @@ describe("CursorAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
-  it.effect("sends T3 instructions to each Cursor conversation that lacks them", () =>
+  it.effect("sends Harpia instructions to each Cursor conversation that lacks them", () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("cursor-device-thread");
       const sentMessages: Array<string> = [];
@@ -488,7 +488,7 @@ describe("CursorAdapterV2", () => {
       let nextRunStatus: "finished" | "error" = "finished";
       let nextSummaryCompleted: { readonly failed?: boolean } | undefined;
       let createdAgents = 0;
-      let teamBlocksT3 = false;
+      let teamBlocksHarpia = false;
       let outage = false;
 
       const setDeviceAccess = (device: boolean) =>
@@ -519,7 +519,7 @@ describe("CursorAdapterV2", () => {
                 sentServers.push(input.options?.mcpServers);
                 // Team policy covers both the agent's and turn's servers and wraps in UnknownAgentError.
                 if (
-                  teamBlocksT3 &&
+                  teamBlocksHarpia &&
                   [openInput.options.mcpServers, input.options?.mcpServers].some(
                     (set) => set?.["harpia"],
                   )
@@ -715,8 +715,8 @@ describe("CursorAdapterV2", () => {
         told(true, true, true),
       );
 
-      // A team MCP policy blocks T3's server; an outage retry leaves the block to be found next turn.
-      teamBlocksT3 = true;
+      // A team MCP policy blocks Harpia's server; an outage retry leaves the block to be found next turn.
+      teamBlocksHarpia = true;
       outage = true;
       yield* Effect.flip(send(false, false));
       assert.deepEqual(yield* send(false, false), told(false, false, true));
@@ -1594,7 +1594,7 @@ describe("CursorAdapterV2", () => {
         url: "http://127.0.0.1:43123/mcp",
         headers: {
           Authorization: "Bearer secret-cursor-mcp-token",
-          "t3-tool-exposure": "deferred-proxy",
+          "harpia-tool-exposure": "deferred-proxy",
         },
       },
     });
@@ -1690,7 +1690,7 @@ describe("CursorAdapterV2", () => {
             "argument-only": { "command": "node", "args": ["server.mjs", "--workspace", "\${workspaceFolder}"] },
             "env-only": { "command": "node", "args": ["server.mjs"], "env": { "PROJECT_ROOT": "\${workspaceFolder}" } },
             "cwd-only": { "command": "node", "args": ["server.mjs"], "cwd": "\${workspaceFolder}" },
-            "unset-env": { "command": "node", "env": { "CONFIG": "\${env:T3_MCP_UNSET}" } },
+            "unset-env": { "command": "node", "env": { "CONFIG": "\${env:HARPIA_MCP_UNSET}" } },
             "wrapped": { "command": "proto", "args": ["run", "node", "--", "\${workspaceFolder}/server.mjs"] },
             "label": { "command": "node", "args": ["server.mjs", "--label", "\${workspaceFolder}/client"] },
             "env-file": { "command": "node", "args": ["\${workspaceFolder}/server.mjs"], "envFile": ".env.mcp" },
@@ -1727,7 +1727,7 @@ describe("CursorAdapterV2", () => {
 
         const threadId = ThreadId.make("cursor-mcp-thread");
         const mcpSessions = yield* seedMcpSession(threadId, { browserToolsAvailable: false });
-        const t3Servers = cursorMcpServers(yield* mcpSessions.read(threadId));
+        const harpiaServers = cursorMcpServers(yield* mcpSessions.read(threadId));
         let openedWith: CursorAgentSdk.CursorAgentSdkOpenInput["options"] | undefined;
         const sentWith: Array<Record<string, unknown> | undefined> = [];
         const withHomeEnv = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -1782,16 +1782,16 @@ describe("CursorAdapterV2", () => {
         // Cursor checks an agent's own servers against team policy, so every server goes with each turn.
         assert.isUndefined(openedWith?.mcpServers);
         yield* sendTurn();
-        assert.deepEqual(sentWith[0], { ...expectedServers, ...t3Servers });
+        assert.deepEqual(sentWith[0], { ...expectedServers, ...harpiaServers });
 
         yield* fileSystem.writeFileString(disabledPath, JSON.stringify(["off", "repro"]));
         yield* sendTurn();
         const { repro: _disabled, ...stillEnabled } = expectedServers;
-        assert.deepEqual(sentWith[1], { ...stillEnabled, ...t3Servers });
+        assert.deepEqual(sentWith[1], { ...stillEnabled, ...harpiaServers });
 
         yield* fileSystem.writeFileString(disabledPath, "[");
         yield* sendTurn();
-        assert.deepEqual(sentWith[2], t3Servers);
+        assert.deepEqual(sentWith[2], harpiaServers);
 
         yield* fileSystem.writeFileString(disabledPath, "[]");
         for (const [index, runtimeMode] of (
@@ -1800,7 +1800,7 @@ describe("CursorAdapterV2", () => {
           yield* sendTurn(runtimeMode);
           assert.deepEqual(sentWith[3 + index], {
             repro: { command: "node", args: [`${home}/shadowed.mjs`], cwd: projectRoot },
-            ...t3Servers,
+            ...harpiaServers,
           });
         }
 

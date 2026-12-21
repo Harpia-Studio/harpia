@@ -6,7 +6,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 const ACP = `
 import { createInterface } from "node:readline";
@@ -50,8 +50,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "Load more stays available when an ACP session page has an empty cursor",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo", { "session-agent.mjs": ACP });
+  async ({ harpia, app, screen }) => {
+    const project = await harpia.project("demo", { "session-agent.mjs": ACP });
     const instanceId = ProviderInstanceId.make("scenario-empty-session-cursor");
     await runPromise(
       Effect.gen(function* () {
@@ -76,7 +76,7 @@ test(
       }).pipe(Effect.scoped),
     );
 
-    await t3.open(`/settings/providers?instanceId=${instanceId}`);
+    await harpia.open(`/settings/providers?instanceId=${instanceId}`);
     await screen.getByRole("button", "List sessions", { exact: true }).tap({ timeout: 60_000 });
     await screen.getByText("Native conversation 1", { exact: true }).waitFor();
     const more = screen.getByRole("button", "Load more", { exact: true });

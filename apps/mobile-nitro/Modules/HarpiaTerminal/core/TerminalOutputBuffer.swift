@@ -1,0 +1,1 @@
+../../../../mobile/modules/harpia-terminal/ios/TerminalOutputBuffer.swift

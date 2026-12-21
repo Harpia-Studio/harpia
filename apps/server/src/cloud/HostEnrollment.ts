@@ -27,12 +27,12 @@ import { EnvironmentSigningKey } from "./environmentKeys.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 
 /**
- * `t3 connect --for`: the CLI files a request and exits. The background server polls it with
+ * `harpia connect --for`: the CLI files a request and exits. The background server polls it with
  * proofs signed by the environment key and, once a signed-in device approves, links through the
- * normal link flow exactly once. See docs/internals/06_t3-connect.md.
+ * normal link flow exactly once. See docs/internals/06_harpia-connect.md.
  */
 
-const RETRY_HINT = "Run `t3 connect --for <email>` to ask again.";
+const RETRY_HINT = "Run `harpia connect --for <email>` to ask again.";
 
 /** `failed` is local only: the approval was spent but this machine did not finish linking. */
 export const LocalHostRequestStatus = Schema.Union([
@@ -213,7 +213,7 @@ const signHostProof = Effect.fn("cloud.host_enrollment.sign_proof")(function* (
     .sign({
       typ: RELAY_HOST_REQUEST_TYP,
       payload: {
-        iss: `t3-env:${environmentId}`,
+        iss: `harpia-env:${environmentId}`,
         aud: normalizeRelayIssuer(relayUrl),
         sub: environmentId,
         jti: yield* random.uuidV4(),

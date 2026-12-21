@@ -39,7 +39,7 @@ describe("hasCloudPublicConfig", () => {
 
   it("rejects an insecure relay URL", () => {
     vi.stubEnv("VITE_CLERK_PUBLISHABLE_KEY", "pk_test_example");
-    vi.stubEnv("VITE_CLERK_JWT_TEMPLATE", "t3-relay");
+    vi.stubEnv("VITE_CLERK_JWT_TEMPLATE", "harpia-relay");
     vi.stubEnv("VITE_HARPIA_RELAY_URL", "http://relay.example.test");
 
     expect(hasCloudPublicConfig()).toBe(false);
@@ -48,7 +48,7 @@ describe("hasCloudPublicConfig", () => {
   describe("browser origins", () => {
     beforeEach(() => {
       vi.stubEnv("VITE_CLERK_PUBLISHABLE_KEY", `pk_live_${btoa("clerk.example.com$")}`);
-      vi.stubEnv("VITE_CLERK_JWT_TEMPLATE", "t3-relay");
+      vi.stubEnv("VITE_CLERK_JWT_TEMPLATE", "harpia-relay");
       vi.stubEnv("VITE_HARPIA_RELAY_URL", "https://relay.example.test");
     });
 

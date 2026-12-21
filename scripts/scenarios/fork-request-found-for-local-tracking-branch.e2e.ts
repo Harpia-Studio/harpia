@@ -4,13 +4,13 @@ import * as Effect from "effect/Effect";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "A branch tracking a local branch finds its fork merge request",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo", {
+  async ({ harpia, app, screen }) => {
+    const project = await harpia.project("demo", {
       "harpia.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     const git = (...args: string[]) => runPromise(run("git", args, { cwd: project }));
@@ -75,8 +75,8 @@ test(
       `,
     });
 
-    const thread = await t3.thread({ project, title: "Fork feature", messages: ["Start"] });
-    await t3.open(thread);
+    const thread = await harpia.thread({ project, title: "Fork feature", messages: ["Start"] });
+    await harpia.open(thread);
     const status = await runPromise(
       Effect.flatMap(rpcClient(HARPIA_HOME, app.baseUrl ?? ""), (client) =>
         client["vcs.refreshStatus"]({ cwd: project }),

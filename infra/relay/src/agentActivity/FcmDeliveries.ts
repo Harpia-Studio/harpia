@@ -289,7 +289,7 @@ const make = Effect.gen(function* () {
       const active = (displayedAggregate?.activeCount ?? 0) > 0;
       if (!displayedAggregate && !alert && !previousAggregate && job.state !== null) return;
       const data: Record<string, string> = {
-        t3_kind: "agent_activity",
+        harpia_kind: "agent_activity",
         ...androidRecipientData(job.userId, job.deviceId, target.app_version),
         updated_at: String(now.epochMilliseconds),
         ...androidActivityData(displayedAggregate),

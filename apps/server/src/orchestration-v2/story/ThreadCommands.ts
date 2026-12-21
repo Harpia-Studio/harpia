@@ -581,10 +581,10 @@ export const Thread = {
         commandId: ctx.nextCommandId("watch-pr"),
         threadId: tid,
         host: "github.com",
-        repository: "pingdotgg/t3code",
+        repository: "Harpia-Studio/harpia",
         number,
         watching: true,
-        link: { url: `https://github.com/pingdotgg/harpia/pull/${number}`, source: "agent" },
+        link: { url: `https://github.com/Harpia-Studio/harpia/pull/${number}`, source: "agent" },
       }),
   }),
 

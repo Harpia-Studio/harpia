@@ -1,30 +1,33 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./harpia.ts";
 
 test(
   "Widening the side panel reveals all tabs that fit",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ harpia, app, browser, screen }) => {
     const names = ["architecture", "configuration", "implementation", "troubleshooting"].map(
       (section) => `workspace-${section}-notes.txt`,
     );
-    const project = await t3.project("demo", Object.fromEntries(names.map((name) => [name, name])));
+    const project = await harpia.project(
+      "demo",
+      Object.fromEntries(names.map((name) => [name, name])),
+    );
     const input = {
       project,
       title: "Workspace notes",
       messages: ["Start"],
     };
     // Replay advertises only its default until discovery publishes the named recordings.
-    const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
+    const thread = await harpia.thread({ ...input, model: "default" }).catch((error: unknown) => {
       if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
         throw error;
       }
-      return t3.thread(input);
+      return harpia.thread(input);
     });
     await browser.setViewport({ width: 1440, height: 900 });
-    await t3.open(thread);
+    await harpia.open(thread);
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
     await screen.getByRole("button", "Files F", { exact: true }).tap();
     for (const name of names) {

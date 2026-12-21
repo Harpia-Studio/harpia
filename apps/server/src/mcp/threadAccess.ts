@@ -101,7 +101,7 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   if ((threadId as string) === (scope.environmentId as string)) {
     return yield* new OrchestratorMcpFailure({
       code: "thread_not_found",
-      message: `\`${threadId}\` is this environment's id, not a thread id. In \`t3-thread://v2/<environmentId>/<threadId>\`, pass the final segment as \`threadId\`.`,
+      message: `\`${threadId}\` is this environment's id, not a thread id. In \`harpia-thread://v2/<environmentId>/<threadId>\`, pass the final segment as \`threadId\`.`,
     });
   }
   const peerLinks = yield* Effect.serviceOption(PeerLinks.PeerLinks);
@@ -112,7 +112,7 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
     if (Option.isSome(linked)) {
       return yield* new OrchestratorMcpFailure({
         code: "thread_not_found",
-        message: `\`${threadId}\` is a linked environment's id, not a thread id. Pass it as \`environmentId\`, and pass the final segment of \`t3-thread://v2/<environmentId>/<threadId>\` as \`threadId\`.`,
+        message: `\`${threadId}\` is a linked environment's id, not a thread id. Pass it as \`environmentId\`, and pass the final segment of \`harpia-thread://v2/<environmentId>/<threadId>\` as \`threadId\`.`,
       });
     }
   }
@@ -331,7 +331,7 @@ export const resolveProjectId = (context: Caller, projectId: ProjectId | undefin
       : Effect.fail(
           new OrchestratorMcpFailure({
             code: "target_required",
-            message: "Pass projectId: this MCP client is not running inside a T3 thread.",
+            message: "Pass projectId: this MCP client is not running inside a Harpia thread.",
           }),
         );
 
@@ -343,7 +343,7 @@ const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
       : Effect.fail(
           new OrchestratorMcpFailure({
             code: "target_required",
-            message: "Pass threadId: this MCP client is not running inside a T3 thread.",
+            message: "Pass threadId: this MCP client is not running inside a Harpia thread.",
           }),
         );
 

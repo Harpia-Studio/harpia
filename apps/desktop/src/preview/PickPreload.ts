@@ -55,8 +55,8 @@ import {
 const OVERLAY_ATTRIBUTE = "data-harpia-annotation-ui";
 const INPUT_LAYER_ATTRIBUTE = "data-harpia-annotation-input";
 const Z_INDEX_OVERLAY = 2147483646;
-const PRIMARY = "var(--t3-primary)";
-const PRIMARY_FILL = "color-mix(in srgb, var(--t3-primary) 10%, transparent)";
+const PRIMARY = "var(--harpia-primary)";
+const PRIMARY_FILL = "color-mix(in srgb, var(--harpia-primary) 10%, transparent)";
 const MAX_MARQUEE_ELEMENTS = 20;
 const ELEMENT_CONTEXT_TIMEOUT_MS = 5_000;
 const CONTENT_LAYER_Z_INDEX = 1;
@@ -177,22 +177,22 @@ const applyAnnotationTheme = (
   if (!theme) return;
   host.style.colorScheme = theme.colorScheme;
   const variables = {
-    "--t3-radius": theme.radius,
-    "--t3-background": theme.background,
-    "--t3-foreground": theme.foreground,
-    "--t3-popover": theme.popover,
-    "--t3-popover-foreground": theme.popoverForeground,
-    "--t3-primary": theme.primary,
-    "--t3-primary-foreground": theme.primaryForeground,
-    "--t3-muted": theme.muted,
-    "--t3-muted-foreground": theme.mutedForeground,
-    "--t3-accent": theme.accent,
-    "--t3-accent-foreground": theme.accentForeground,
-    "--t3-border": theme.border,
-    "--t3-input": theme.input,
-    "--t3-ring": theme.ring,
-    "--t3-font-sans": theme.fontSans,
-    "--t3-font-mono": theme.fontMono,
+    "--harpia-radius": theme.radius,
+    "--harpia-background": theme.background,
+    "--harpia-foreground": theme.foreground,
+    "--harpia-popover": theme.popover,
+    "--harpia-popover-foreground": theme.popoverForeground,
+    "--harpia-primary": theme.primary,
+    "--harpia-primary-foreground": theme.primaryForeground,
+    "--harpia-muted": theme.muted,
+    "--harpia-muted-foreground": theme.mutedForeground,
+    "--harpia-accent": theme.accent,
+    "--harpia-accent-foreground": theme.accentForeground,
+    "--harpia-border": theme.border,
+    "--harpia-input": theme.input,
+    "--harpia-ring": theme.ring,
+    "--harpia-font-sans": theme.fontSans,
+    "--harpia-font-mono": theme.fontMono,
   };
   for (const [name, value] of Object.entries(variables)) {
     host.style.setProperty(name, value);
@@ -732,7 +732,7 @@ function startAnnotation(
   voiceRow.hidden = true;
   const voiceStatusText = document.createElement("span");
   voiceStatusText.className = "min-w-0 flex-1 truncate text-right text-sm";
-  voiceStatusText.style.color = "var(--t3-destructive)";
+  voiceStatusText.style.color = "var(--harpia-destructive)";
   voiceStatusText.setAttribute("role", "status");
   const voiceCancel = createButton("", "Dismiss voice input error");
   voiceCancel.setAttribute("aria-label", "Dismiss voice input error");
@@ -907,7 +907,7 @@ function startAnnotation(
                       width: "8",
                       height: "8",
                       rx: "1.5",
-                      fill: "var(--t3-destructive)",
+                      fill: "var(--harpia-destructive)",
                     },
                   ],
                 ],
@@ -1726,7 +1726,7 @@ function startAnnotation(
           regions.push(region);
           const regionBox = createBox(
             PRIMARY,
-            "color-mix(in srgb, var(--t3-primary) 6%, transparent)",
+            "color-mix(in srgb, var(--harpia-primary) 6%, transparent)",
           );
           regionBox.setAttribute("data-region-id", region.id);
           positionBox(regionBox, rect);

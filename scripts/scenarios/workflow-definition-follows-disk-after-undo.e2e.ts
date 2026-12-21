@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 const FILE = `${HARPIA_HOME}/workflows/notes.ts`;
 let workflowsEnabled: boolean | undefined;
@@ -20,15 +20,15 @@ afterEach(({ app }) =>
   ),
 );
 const definition = (comment: string) => `// ${comment}
-export default T3.workflow("notes", { version: 1, payload: Schema.Struct({}) },
+export default Harpia.workflow("notes", { version: 1, payload: Schema.Struct({}) },
   Effect.fn(function* () { return "Done"; }));
 `;
 
 test(
   "Undoing all edits shows the current workflow definition from disk",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("demo");
+  async ({ harpia, app, browser, screen }) => {
+    await harpia.project("demo");
     const write = (comment: string) =>
       runPromise(
         Effect.flatMap(FileSystem.FileSystem, (fs) =>
@@ -48,7 +48,7 @@ test(
         yield* client["server.updateSettings"]({ patch: { workflowsEnabled: true } });
       }).pipe(Effect.scoped),
     );
-    await t3.open("/workflows?definitions=true&file=notes.ts");
+    await harpia.open("/workflows?definitions=true&file=notes.ts");
     await screen.getByRole("button", "Save", { exact: true }).waitFor();
     const focusEditor = () =>
       browser.evaluate(() => {

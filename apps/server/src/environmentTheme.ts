@@ -111,7 +111,7 @@ export const acquireThemePublishLock = Effect.fn("EnvironmentTheme.acquirePublis
     Effect.tryPromise({
       try: () =>
         lock(themesDir, {
-          lockfilePath: NodePath.join(themesDir, ".t3-theme-publish.lock"),
+          lockfilePath: NodePath.join(themesDir, ".harpia-theme-publish.lock"),
           stale: 60_000,
           onCompromised: () => {
             compromised = true;

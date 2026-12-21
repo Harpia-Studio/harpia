@@ -11,8 +11,8 @@ import type { McpProviderSessionTools, SlashOnlySkillDescriptor } from "./mcpSes
 export const SLASH_ONLY_SKILL_MAX_BYTES = 64 * 1024;
 
 const FRONTMATTER_PATTERN = /^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)??---[ \t]*(?:\r?\n|$)/;
-const CONTEXT_ENVELOPE_START = '\n\n<t3_context version="1">\n';
-const CONTEXT_ENVELOPE_END = "\n</t3_context>";
+const CONTEXT_ENVELOPE_START = '\n\n<harpia_context version="1">\n';
+const CONTEXT_ENVELOPE_END = "\n</harpia_context>";
 const SLASH_INVOCATION_PATTERN = new RegExp(
   `((?:^|\\s|${SCRIPT_PUNCTUATION.source}))\\/(?:skill:)?([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)${SKILL_TRAILING_BOUNDARY}`,
   "gu",

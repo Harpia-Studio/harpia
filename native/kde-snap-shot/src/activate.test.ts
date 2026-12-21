@@ -1,3 +1,4 @@
+/// <reference types="node" />
 // oxlint-disable effecttsgo/node-builtin-import -- Exercise the bundled KWin script in an isolated JS context.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeVM from "node:vm";
@@ -51,7 +52,7 @@ function fixture() {
   };
 }
 
-it("waits for a remapped T3 window and its title before activating", () => {
+it("waits for a remapped Harpia window and its title before activating", () => {
   const f = fixture();
   f.run();
   const other = { pid: 999, caption: "Draft", minimized: false, captionChanged: signal() };

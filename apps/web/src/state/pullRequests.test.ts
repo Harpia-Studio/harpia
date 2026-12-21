@@ -188,10 +188,10 @@ describe("pull request list answers across a reload", () => {
       host: "github.com",
       projectId: ProjectId.make("project-1"),
       projectTitle: "harpia",
-      repository: "pingdotgg/t3code",
+      repository: "Harpia-Studio/harpia",
       number,
       title: `Pull request ${number}`,
-      url: `https://github.com/pingdotgg/harpia/pull/${number}`,
+      url: `https://github.com/Harpia-Studio/harpia/pull/${number}`,
       author: { login: "octocat", name: null, avatarUrl: null },
       headBranch: `feat/branch-${number}`,
       baseBranch: "main",
@@ -221,7 +221,7 @@ describe("pull request list answers across a reload", () => {
       ],
       errors: [{ projectId: ProjectId.make("project-1"), projectTitle: "harpia", message: "boom" }],
       truncated: true,
-      nextCursors: { "pingdotgg/t3code": "cursor-1" },
+      nextCursors: { "Harpia-Studio/harpia": "cursor-1" },
     }) as PullRequestListResult;
   const local = EnvironmentId.make("env-local");
   const remote = EnvironmentId.make("env-remote");
@@ -232,7 +232,7 @@ describe("pull request list answers across a reload", () => {
     ...listEntry(7),
     provider: SourceControlProviderKind.make("gitlab"),
     host: "gitlab.com",
-    url: "https://gitlab.com/pingdotgg/harpia/-/merge_requests/7",
+    url: "https://gitlab.com/Harpia-Studio/harpia/-/merge_requests/7",
     workspaceRoot: "/repo",
     body: "",
     changedFiles: 1,
@@ -278,11 +278,11 @@ describe("pull request list answers across a reload", () => {
     title: "harpia",
     workspaceRoot: "/repo",
     repositoryIdentity: {
-      canonicalKey: "gitlab.com/pingdotgg/t3code",
+      canonicalKey: "gitlab.com/Harpia-Studio/harpia",
       locator: {
         source: "git-remote",
         remoteName: "origin",
-        remoteUrl: "https://gitlab.com/pingdotgg/t3code.git",
+        remoteUrl: "https://gitlab.com/Harpia-Studio/harpia.git",
       },
       provider: openMergeRequest.provider,
     },

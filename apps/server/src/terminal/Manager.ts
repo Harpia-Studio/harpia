@@ -193,7 +193,7 @@ class TerminalProcessSignalError extends Schema.TaggedError<TerminalProcessSigna
 
 export class TerminalCwdRecovery extends Context.Reference<
   (error: TerminalCwdNotFoundError) => Effect.Effect<void, TerminalCwdNotFoundError>
->("t3/terminal/TerminalCwdRecovery", { defaultValue: () => (error) => Effect.fail(error) }) {}
+>("harpia/terminal/TerminalCwdRecovery", { defaultValue: () => (error) => Effect.fail(error) }) {}
 
 export class TerminalManager extends Context.Service<
   TerminalManager,
@@ -1922,7 +1922,7 @@ function shouldExcludeTerminalEnvKey(key: string): boolean {
   if (normalizedKey.startsWith("HARPIA_")) {
     return true;
   }
-  if (normalizedKey.startsWith("T3_ACP_MCP_")) {
+  if (normalizedKey.startsWith("HARPIA_ACP_MCP_")) {
     return true;
   }
   if (normalizedKey.startsWith("VITE_")) {

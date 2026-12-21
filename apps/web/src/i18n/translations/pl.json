@@ -3556,7 +3556,7 @@
   "a5d0450a81e31cfa": "Wklej sekret",
   "5b9acf8a434c232e": "Zapisane bezpiecznie i zachowane w prywatności",
   "383ec0d25615ca90": ["Użyj odwołania 1Password, na przykład ", ["example"], "."],
-  "13a7535846656262": ["Use a T3 Local Vault reference like ", ["example"], "."],
+  "61427d273c112b14": ["Use a Harpia Local Vault reference like ", ["example"], "."],
   "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
   "a033a865a7861bfe": ["Uwierzytelniono jako ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Uwierzytelniono jako ", ["account"]],
@@ -3682,10 +3682,10 @@
   "99764ff16fb386f2": ["To urządzenie nie ma uprawnień do dostępu do ", ["host"]],
   "995871ff74237430": ["Harpia on ", ["host"], " did not accept this device"],
   "875080db94a7cb76": ["Harpia on ", ["host"], " did not answer"],
-  "bb54c41bcdcd711b": [
-    "Na ",
+  "40bb4dabe5e45e2b": [
+    "On ",
     ["host"],
-    " sprawdź Ustawienia > Udostępnianie i dostęp albo uruchom `t3 connect status`."
+    ", check Settings > Sharing & access or run `harpia connect status`."
   ],
   "e30e2c61e4201d31": "Connect this device to the internet. Harpia reconnects on its own.",
   "8b01d29c4e679fe9": "Wait a moment. Harpia retries on its own.",
@@ -3702,10 +3702,10 @@
     ["host"],
     " otwórz Ustawienia > Udostępnianie i dostęp i zatwierdź to urządzenie."
   ],
-  "f3e316ff9ac84c8f": [
-    "Albo uruchom `t3 auth connect-device approve ",
+  "adec9e4228e3c2f2": [
+    "Or run `harpia auth connect-device approve ",
     ["code"],
-    "` na ",
+    "` on ",
     ["host"],
     "."
   ],
@@ -4000,15 +4000,6 @@
     ["reason"],
     ")."
   ],
-  "0d0fd8d741a8cd4f": [
-    "Relay refused the link: this account already has its maximum of ",
-    ["maxTunnels"],
-    " managed tunnels. Unlink an environment, or link a paid T3 Chat account in your Harpia Connect account settings on web or desktop. Pro raises the default limit to ",
-    ["pro"],
-    " and Premier to ",
-    ["premier"],
-    "."
-  ],
   "393dd3ea657c1ffd": [
     "Relay odmówiło powiązania: to konto ma już maksimum ",
     ["maxTunnels"],
@@ -4039,9 +4030,6 @@
   "fb761922741fe1c4": "Wyrejestrowanie urządzenia mobilnego z relay przekroczyło limit czasu.",
   "3f2f592f75954336": "Rejestracja Live Activity w relay przekroczyła limit czasu.",
   "0cf612f686bb2491": "Pobieranie migawki aktywności agenta z relay przekroczyło limit czasu.",
-  "aac81e62cf8cd19b": "Wyszukiwanie powiązania T3 Chat w relay przekroczyło limit czasu.",
-  "fd16edb8e14be650": "Żądanie powiązania T3 Chat w relay przekroczyło limit czasu.",
-  "3757a7e7e6614061": "Usuwanie powiązania T3 Chat z relay przekroczyło limit czasu.",
   "ee5ae0984a30bebf": "Przekroczono czas wczytywania żądań komputerów.",
   "d9496b9763a7f3b3": "Przekroczono czas dodawania komputera.",
   "54466884913fc9fd": "Przekroczono czas odrzucania komputera.",
@@ -4070,12 +4058,6 @@
   "ec24a20f52d9a3a9": "Nie udało się zarejestrować Live Activity w relay:",
   "3b970dd08cd01ad7": "Nie udało się odczytać migawki aktywności agenta z relay.",
   "07e22f29bc10acdc": "Nie udało się odczytać migawki aktywności agenta z relay:",
-  "63e5559bcec057a3": "Nie udało się odczytać powiązanego konta T3 Chat.",
-  "023665709a4a8cce": "Nie udało się odczytać powiązanego konta T3 Chat:",
-  "95d4efeeb910db27": "Nie udało się rozpocząć powiązania T3 Chat.",
-  "2a84feba2a5a0f50": "Nie udało się rozpocząć powiązania T3 Chat:",
-  "2574c185a04794cc": "Nie udało się usunąć powiązania konta T3 Chat.",
-  "9aede2e3f482a399": "Nie udało się usunąć powiązania konta T3 Chat:",
   "3fee85a44fb6e14e": "Nie udało się wczytać żądań komputerów.",
   "56aab9a5adf8bd92": "Nie udało się wczytać żądań komputerów:",
   "64d07c90396d11ae": "Nie udało się dodać komputera.",
@@ -4089,8 +4071,6 @@
   "a93b964c5e6b0d16": "Timed out obtaining the Harpia Connect session token.",
   "5bd398463b531a83": "The Harpia Connect session token is unavailable.",
   "5f6edbc067cda85c": "Sign in to Harpia Connect before deregistering an environment.",
-  "4bbf22d1a2446592": "Sign in to Harpia Connect before linking T3 Chat.",
-  "5de37c6f895d7e48": "Sign in to Harpia Connect before unlinking T3 Chat.",
   "025fff937e1fcc34": "Sign in to Harpia Connect before adding or rejecting a machine.",
   "c824795427a9618b": "Sign in to Harpia Connect before loading relay data.",
   "ff3234e4ab42df74": "Could not load Harpia Connect data.",
@@ -4176,7 +4156,7 @@
   "805d4132c9755233": "Wersje nie zostały sprawdzone. Połącz hosta ponownie i sprawdź wersje.",
   "ee8f10f9673d9aa2": "Aktualizacja oczekuje. Wymagane narzędzia zainstalują się automatycznie przy następnym użyciu. Host musi mieć dostęp do sieci; starsza instalacja nie jest używana jako rozwiązanie zastępcze.",
   "97ecf466ac79272d": "Wymagane narzędzia instalują się automatycznie w razie potrzeby. Sprawdzanie wersji niczego nie instaluje ani nie uruchamia.",
-  "6f99299bcc321604": "Serwer T3 tego środowiska sam wybiera wersje narzędzi urządzenia dla siebie i swoich hostów SSH. Zaktualizuj ten serwer, aby otrzymać nowsze wersje narzędzi; aktualizacja samej przeglądarki lub aplikacji mobilnej nie aktualizuje zdalnego serwera.",
+  "7f26d494ee8d118c": "This environment's Harpia server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "Brak podpisującego DPoP do autoryzacji żądania środowiska.",
   "1cc3606699b32265": "Nie udało się utworzyć dowodu autoryzacji żądania środowiska.",
   "80f2e896f90df81a": "Środowisko nie jest połączone.",
@@ -4458,20 +4438,20 @@
   "bc5b3e98befaf0e5": ["Środowisko ", ["environmentId"], " jest offline."],
   "a73d2c3ed489108b": ["Środowisko ", ["environmentId"], " jest zablokowane."],
   "c1600e511e771dce": ["Środowisko ", ["environmentId"], " nie jest połączone."],
-  "90164b8a5bf68c9f": [
-    "Nie udało się potwierdzić, że serwer wznowił działanie na t3@",
+  "f9442073f9f4d251": [
+    "Could not confirm that the server resumed on harpia@",
     ["version"],
-    ". Połącz się ponownie, aby sprawdzić wynik aktualizacji."
+    ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": [
-    "Aktualizacja t3@",
+  "aaa295ccb31c003b": [
+    "The harpia@",
     ["version"],
-    " zakończyła się, zanim serwer przyjął restart."
+    " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "Aplikacja desktopowa wznowiła działanie bez instalowania przygotowanej aktualizacji.",
-  "a39fc2719a7760d6": ["Aktualizacja t3@", ["version"], " została zcommitowana."],
-  "94a4108f41bb9fa7": ["Aktualizacja t3@", ["version"], " została wycofana."],
-  "b0e78051d0f50f7d": ["Aktualizacja t3@", ["version"], " nie powiodła się."],
+  "3c6833939712a440": ["The harpia@", ["version"], " update committed."],
+  "69e5b99596067692": ["The harpia@", ["version"], " update rolled-back."],
+  "ea9e358be7b4407d": ["The harpia@", ["version"], " update failed."],
   "271334d88b8554f9": "Aktualizacja serwera nie powiodła się.",
   "65a0c52354e19a48": [
     "To wydanie (",
@@ -5414,87 +5394,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "e0ba75730d77734e": [
     [
       "status",
       "select",
       {
-        "completed": "Utworzono wątki T3",
-        "declined": "Odrzucono tworzenie wątków T3",
-        "failed": "Nie udało się utworzyć wątków T3",
-        "inProgress": "Tworzenie wątków T3",
-        "other": "Tworzenie wątków T3",
-        "stopped": "Zatrzymano tworzenie wątków T3"
+        "completed": "Created Harpia threads",
+        "declined": "Declined to create Harpia threads",
+        "failed": "Failed to create Harpia threads",
+        "inProgress": "Creating Harpia threads",
+        "other": "Creating Harpia threads",
+        "stopped": "Stopped creating Harpia threads"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "4415474432a54f8f": [
     [
       "status",
       "select",
       {
-        "completed": "Uruchomiono wątek T3",
-        "declined": "Odrzucono uruchomienie wątku T3",
-        "failed": "Nie udało się uruchomić wątku T3",
-        "inProgress": "Uruchamianie wątku T3",
-        "other": "Uruchamianie wątku T3",
-        "stopped": "Zatrzymano uruchamianie wątku T3"
+        "completed": "Started a Harpia thread",
+        "declined": "Declined to start a Harpia thread",
+        "failed": "Failed to start a Harpia thread",
+        "inProgress": "Starting a Harpia thread",
+        "other": "Starting a Harpia thread",
+        "stopped": "Stopped starting a Harpia thread"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "f7934093a8f2a5bd": [
     [
       "status",
       "select",
       {
-        "completed": "Wyświetlono listę wątków T3",
-        "declined": "Odrzucono wyświetlanie listy wątków T3",
-        "failed": "Nie udało się wyświetlić listy wątków T3",
-        "inProgress": "Wyświetlanie listy wątków T3",
-        "other": "Wyświetlanie listy wątków T3",
-        "stopped": "Zatrzymano wyświetlanie listy wątków T3"
+        "completed": "Listed Harpia threads",
+        "declined": "Declined to list Harpia threads",
+        "failed": "Failed to list Harpia threads",
+        "inProgress": "Listing Harpia threads",
+        "other": "Listing Harpia threads",
+        "stopped": "Stopped listing Harpia threads"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "79918dff4866fb5d": [
     [
       "status",
       "select",
       {
-        "completed": "Przeczytano wątek T3",
-        "declined": "Odrzucono czytanie wątku T3",
-        "failed": "Nie udało się przeczytać wątku T3",
-        "inProgress": "Czytanie wątku T3",
-        "other": "Czytanie wątku T3",
-        "stopped": "Zatrzymano czytanie wątku T3"
+        "completed": "Read a Harpia thread",
+        "declined": "Declined to read a Harpia thread",
+        "failed": "Failed to read a Harpia thread",
+        "inProgress": "Reading a Harpia thread",
+        "other": "Reading a Harpia thread",
+        "stopped": "Stopped reading a Harpia thread"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "fe0eec9b1d3f6895": [
     [
       "status",
       "select",
       {
-        "completed": "Wysłano do wątku T3",
-        "declined": "Odrzucono wysyłanie do wątku T3",
-        "failed": "Nie udało się wysłać do wątku T3",
-        "inProgress": "Wysyłanie do wątku T3",
-        "other": "Wysyłanie do wątku T3",
-        "stopped": "Zatrzymano wysyłanie do wątku T3"
+        "completed": "Sent to a Harpia thread",
+        "declined": "Declined to send to a Harpia thread",
+        "failed": "Failed to send to a Harpia thread",
+        "inProgress": "Sending to a Harpia thread",
+        "other": "Sending to a Harpia thread",
+        "stopped": "Stopped sending to a Harpia thread"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "1944885a25e468f5": [
     [
       "status",
       "select",
       {
-        "completed": "Oczekiwano na wątek T3",
-        "declined": "Odrzucono oczekiwanie na wątek T3",
-        "failed": "Nie udało się doczekać na wątek T3",
-        "inProgress": "Oczekiwanie na wątek T3",
-        "other": "Oczekiwanie na wątek T3",
-        "stopped": "Zatrzymano oczekiwanie na wątek T3"
+        "completed": "Waited for a Harpia thread",
+        "declined": "Declined to wait for a Harpia thread",
+        "failed": "Failed to wait for a Harpia thread",
+        "inProgress": "Waiting for a Harpia thread",
+        "other": "Waiting for a Harpia thread",
+        "stopped": "Stopped waiting for a Harpia thread"
       }
     ]
   ],
@@ -5526,17 +5506,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "d3e857afac820ed8": [
     [
       "status",
       "select",
       {
-        "completed": "Zażądano przerwania wątku T3",
-        "declined": "Odrzucono przerywanie wątku T3",
-        "failed": "Nie udało się przerwać wątku T3",
-        "inProgress": "Przerywanie wątku T3",
-        "other": "Przerywanie wątku T3",
-        "stopped": "Zatrzymano przerywanie wątku T3"
+        "completed": "Requested an interrupt of a Harpia thread",
+        "declined": "Declined to interrupt a Harpia thread",
+        "failed": "Failed to interrupt a Harpia thread",
+        "inProgress": "Interrupting a Harpia thread",
+        "other": "Interrupting a Harpia thread",
+        "stopped": "Stopped interrupting a Harpia thread"
       }
     ]
   ],
@@ -6226,17 +6206,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "6b5dcb6bbe50f7c3": [
     [
       "status",
       "select",
       {
-        "completed": "Zaktualizowano metadane wątku T3",
-        "declined": "Odrzucono aktualizowanie metadanych wątku T3",
-        "failed": "Nie udało się zaktualizować metadanych wątku T3",
-        "inProgress": "Aktualizowanie metadanych wątku T3",
-        "other": "Aktualizowanie metadanych wątku T3",
-        "stopped": "Zatrzymano aktualizowanie metadanych wątku T3"
+        "completed": "Updated Harpia thread metadata",
+        "declined": "Declined to update Harpia thread metadata",
+        "failed": "Failed to update Harpia thread metadata",
+        "inProgress": "Updating Harpia thread metadata",
+        "other": "Updating Harpia thread metadata",
+        "stopped": "Stopped updating Harpia thread metadata"
       }
     ]
   ],
@@ -6755,7 +6735,7 @@
   "dd4c9171aa1932db": "Kontekst przekazany",
   "93518930036bf744": "Wątek sforkowany",
   "680804065f42e3a9": "Utworzono wątek",
-  "40a7e6fe2f6fce24": "Opinia dla zespołu T3",
+  "d13e82fbbc4c3897": "Feedback for the Harpia team",
   "fd895c390f33d87d": "Przenieś ten wątek",
   "804788512db53b4b": ["Podłącz ", ["target"]],
   "3731506899160dae": "Wywołanie narzędzia",
@@ -6889,15 +6869,15 @@
   "40c8e225eed10ca7": "Zaktualizuj zaplanowane zadanie",
   "0e50139ae52e8574": "Usuń zaplanowane zadanie",
   "426e688beafeafb5": "Poproś o sekret",
-  "65c6ae1b8c479bd9": "Utwórz wątki T3",
-  "0bf893cf81f4d690": "Uruchom wątek T3",
-  "991645bf3b64de7e": "Wyświetl listę wątków T3",
-  "fd3ad10da61be23e": "Przeczytaj wątek T3",
-  "a4ec28193a956093": "Wyślij do wątku T3",
-  "aff5dac41c1f2c66": "Zaczekaj na wątek T3",
+  "8b27fa2701e8dc2c": "Create Harpia threads",
+  "be711b255512540e": "Start a Harpia thread",
+  "d0e651ce760da93d": "List Harpia threads",
+  "b5e4238f880f279e": "Read a Harpia thread",
+  "87f02c08893cfc1e": "Send to a Harpia thread",
+  "37ed04959be6dcab": "Wait for a Harpia thread",
   "6c0f36e93d8e8707": "Zatrzymaj przepływ pracy",
   "ad9eee7524568002": "Zaktualizuj oczekiwania w tle",
-  "19b48fcc52328f1a": "Przerwij wątek T3",
+  "91730fb95d4f6f1d": "Interrupt a Harpia thread",
   "c2df5bdda884d8bc": "Przekaż wątek do worktree git",
   "d27ed5407327d529": "Pobierz stan worktree wątku",
   "fc504215ae399b8d": "Pobierz stan przeglądarki podglądu",
@@ -6944,7 +6924,7 @@
   "b8f026420851a65e": "Przeszukaj treść wątku",
   "5f92fd5ae0997594": "Przeczytaj transfery wątków",
   "51dba0dc3fafe4af": "Zorganizuj wątek",
-  "aabc7679b1936396": "Zaktualizuj metadane wątku T3",
+  "51d600289eb86bd0": "Update Harpia thread metadata",
   "bfe15d7f26aa7012": "Wyświetl listę gałęzi workspace",
   "509b376752a0aaac": "Wyświetl listę kart podglądu",
   "289a225a6b746ff3": "Zamknij kartę podglądu",
@@ -6996,10 +6976,10 @@
   "a980ba7a083f3068": "This link names a pull request Harpia cannot read.",
   "7e2a2a42f64ae9aa": "Ten link nie ma promptu.",
   "b1ff7c4bf0fade76": "This link names a repository Harpia cannot read.",
-  "f6dd82054d2c8b75": [
-    "Po zatrzymaniu ",
+  "290e3f45aca45b16": [
+    "After you stop, ",
     ["environment"],
-    " wysyła nagranie do OpenRouter. OpenRouter wybiera, kto uruchamia Twój model. T3 żąda zerowego przechowywania danych; Twoje konto OpenRouter może zezwalać na przechowywanie ze względów bezpieczeństwa."
+    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. Harpia requests zero data retention; your OpenRouter account may allow safety retention."
   ],
   "3dddfb8a85fbfab9": [
     "Po zatrzymaniu ",
@@ -9035,7 +9015,7 @@
   "ec8df24926ead85a": ["Aktualizacja ", ["serverLabel"], " nie powiodła się"],
   "29a18fcd5f9d57b0": [["serverLabel"], " zaktualizowany"],
   "4b827101f8a6eebf": ["Aplikacja desktopowa ponownie uruchomiona na ", ["version"], "."],
-  "a3bb3a0a88263cca": ["Połączono ponownie z t3@", ["version"], "."],
+  "249cde28e0cffe86": ["Reconnected on harpia@", ["version"], "."],
   "90d7f42565532a9d": "Clipboard API jest niedostępne podczas kopiowania polecenia aktualizacji.",
   "a44c52a5872e5f6a": "Nie udało się skopiować polecenia aktualizacji do schowka.",
   "d301890d58e8e79d": "Clipboard API jest niedostępne podczas kopiowania polecenia ponownego uruchomienia.",
@@ -9048,19 +9028,19 @@
   "4b615738deb70c94": "Zaktualizuj wszystkie",
   "fcd997c4fbc229c5": "Polecenie aktualizacji skopiowane",
   "8b21f11b7c0996f8": "Polecenie ponownego uruchomienia skopiowane",
-  "9aebed060b7e8b35": [
-    "Uruchom `",
+  "c4f820693d2d1af1": [
+    "Run `",
     ["command"],
-    "` na ",
+    "` on ",
     ["serverLabel"],
-    ", a następnie uruchom ponownie t3 z Twoimi zwykłymi opcjami."
+    ", then restart harpia with your usual options."
   ],
-  "966bdcf0e0beaf09": [
-    "Zatrzymaj t3 na ",
+  "2086381f05ee26c4": [
+    "Stop harpia on ",
     ["serverLabel"],
-    ", a następnie uruchom ponownie z `",
+    ", then relaunch with `",
     ["command"],
-    "` używając tego samego podpolecenia i opcji. To nie aktualizuje zainstalowanego polecenia t3."
+    "` using the same subcommand and options. This does not update an installed harpia command."
   ],
   "bb3c0629dd10fa7b": "Nie udało się skopiować polecenia aktualizacji",
   "e8eb5014596a2de3": [
@@ -10118,13 +10098,13 @@
     ["label"],
     ", innego komputera. Dodaj go zamiast tego jako osobne środowisko."
   ],
-  "ac3594309555eac1": [
+  "be2eaa07b1620c08": [
     ["label"],
     " runs Harpia ",
     ["serverVersion"],
     ", but this desktop is ",
     ["appVersion"],
-    ", and that server could not accept its pairing. Restart the T3 server on ",
+    ", and that server could not accept its pairing. Restart the Harpia server on ",
     ["label"],
     " so it runs ",
     ["appVersion"],
@@ -10748,8 +10728,8 @@
   "1b97c33e42a717f1": "Środowisko szkicu jest niedostępne do czyszczenia transkrypcji.",
   "1db011556ef33d67": "Oryginalna transkrypcja została dodana.",
   "6efe47ed9a984825": "Czyszczenie transkrypcji nie powiodło się",
-  "148bdf408bc16284": "Polecenie t3 jest niedostępne.",
-  "1fd1fd941607f813": "Nie udało się wczytać stanu polecenia t3.",
+  "0b199a611a78ed3c": "The harpia command is unavailable.",
+  "dc1183db66acd45b": "Failed to load the harpia command state.",
   "9b0bc9933df21dd0": "Dostęp sieciowy desktopa jest niedostępny.",
   "cd762e21e23327b2": "Nie udało się wczytać stanu eksponowania serwera desktopa.",
   "fdc822182cb2f080": "Nie udało się wczytać rozgłaszanych punktów końcowych desktopa.",
@@ -10890,13 +10870,13 @@
   ],
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
   "e9f4b93c4ec30453": "Kod logowania",
-  "3043bbe3ce2a3758": [
+  "7686f88a54c26648": [
     "Get one from Use Harpia in another app (MCP), Settings → Sharing & access, or",
     " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": "harpia auth pairing create"
     },
     " on this machine."
   ],
@@ -11577,7 +11557,7 @@
   "2b36dc7c5be8ad4e": "Następne multimedia",
   "49e543f73bb88d18": "Połącz ponownie z tym środowiskiem i otwórz multimedia ponownie.",
   "d6b607cda6d4b09c": "Środowisko zwróciło nieprawidłowy adres URL multimediów.",
-  "4e0710d19dfc2e7e": "Wysłać ten raport zespołowi T3?",
+  "70dfee1cc7490f31": "Send this report to the Harpia team?",
   "87d0ae0723ba75d1": "To wszystko, co opuszcza Twój komputer. Nic nie zostanie wysłane, dopóki nie naciśniesz Wyślij.",
   "bf19826f81484328": "Dołącz rozmowę",
   "ddb7e6f8ce99e657": "Tylko ktoś, kto może uruchamiać agentów na tym komputerze, może go wysłać lub odrzucić.",
@@ -13769,6 +13749,36 @@
   "fdf333d770d205eb": "Nie udało się sforkować tej odpowiedzi.",
   "9c6f5ea8d239c0b5": "Fork został utworzony, ale jego dane wątku nie dotarły do tego klienta. Połącz się ponownie i spróbuj otworzyć go z paska bocznego.",
   "073385b60f0e5c2c": "Limity użycia są niedostępne dla tego dostawcy",
+  "5f22769ea6e0ca23": "Klienci mobilni",
+  "076b7d50b278130a": "Retry Harpia Connect",
+  "7f2ff29dc3a44e4a": "Sign in to Harpia Connect",
+  "e6c774f715d65012": "Data powiązania niedostępna",
+  "94faa9bf76c95da8": ["Powiązano ", ["date"]],
+  "d72c13c30407b66f": "Zarządzany tunel",
+  "e05efae41456075d": "Tylko publikowanie aktywności",
+  "0f5ad7a7eada5770": ["Potwierdź wyrejestrowanie ", ["environment"]],
+  "531e92cd18322177": "Wyrejestrowywanie…",
+  "69ab232e17f6e4b2": "Wyrejestruj",
+  "5edb5dd2581f34f0": "Serwer wyrejestrowany",
+  "085364ada06a2e70": "Harpia Connect access was revoked and a host space is now available.",
+  "899d14ca4313cbfc": "Nie udało się wyrejestrować serwera.",
+  "c99e8d1021a90ea8": "Nie udało się wyrejestrować serwera",
+  "e8205a3b0f0edb04": "Środowiska zarejestrowane na Twoim koncie. Połączenia na tym urządzeniu zarządzane są w Ustawieniach.",
+  "1ff145de35f3d3d2": "Wyrejestruj",
+  "f46ef5a6005bb954": "Wyrejestruj serwer",
+  "1e7a0f55656d5f9e": [
+    "“",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "” zostanie usunięte z tego konta."
+  ],
+  "b9321975731a5ebc": "Harpia Connect access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.",
+  "378c5c7d785024a6": "Could not load Harpia Connect environments",
+  "6e9c36110fff2893": "Wczytywanie środowisk…",
+  "83f1b90bb96d67d5": "No Harpia Connect environments",
+  "c849103d48e3f8c3": "Link an environment from its local Settings to make it available through Harpia Connect.",
   "4640f697bfdc6447": "zatwierdzenia",
   "cba84391fe8c5d31": "prośby o odpowiedź",
   "ff97ee611373f57a": "uzupełnienia",
@@ -13783,7 +13793,6 @@
   "d00ce5f6ca7e5cb0": "Powiadomienia push",
   "6c0a71b163b635a6": "Live Activities",
   "acde508d4b005bc8": "Wczytywanie klientów mobilnych",
-  "5f22769ea6e0ca23": "Klienci mobilni",
   "e3fdf96d0915cc82": "Urządzenia mobilne, które otrzymują powiadomienia z Twoich środowisk.",
   "fe4e834cd36123fe": "Brak klientów mobilnych",
   "d531e68a022ff404": "Install Harpia on your phone and sign in to Harpia Connect to get push notifications and Live Activities.",
@@ -13819,101 +13828,6 @@
     "."
   ],
   "3bd17825c03a079e": "Usuń z tego urządzenia",
-  "bf7fd484d79ecea8": [
-    "Link a paid T3 Chat account for more Harpia Connect tunnels: up to ",
-    ["pro"],
-    " with Pro, ",
-    ["premier"],
-    " with Premier."
-  ],
-  "b585750ca136f35d": "Niepowiązane",
-  "9a17753b519411c1": "Powiązanie potwierdzisz na t3.chat.",
-  "1cfb37b6d2f91c9e": "Odwiązywanie…",
-  "924e0352121dc0b3": "Odwiąż",
-  "e544353b2d8a5979": "Otwieranie…",
-  "7a4db055ee56bc24": "Powiąż T3 Chat",
-  "047c980f665d118c": [
-    "Premier · do ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " tuneli"
-  ],
-  "4b8588ed7561704f": [
-    "Pro · do ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " tuneli.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "Ulepsz w T3 Chat"
-    },
-    " ",
-    "do Premier za ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    "."
-  ],
-  "b50f44cd6c5c9bfa": [
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Ulepsz w T3 Chat"
-    },
-    " ",
-    "po więcej tuneli"
-  ],
-  "c62b030942233a2e": "Nie udało się wczytać powiązania T3 Chat",
-  "7326c7dd6f20ae87": "This Harpia Connect server does not support T3 Chat linking.",
-  "ac298836b1483a1a": [
-    "Potwierdź na",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "t3.chat"
-    },
-    ", a potem wybierz Odśwież."
-  ],
-  "076b7d50b278130a": "Retry Harpia Connect",
-  "7f2ff29dc3a44e4a": "Sign in to Harpia Connect",
-  "e6c774f715d65012": "Data powiązania niedostępna",
-  "94faa9bf76c95da8": ["Powiązano ", ["date"]],
-  "d72c13c30407b66f": "Zarządzany tunel",
-  "e05efae41456075d": "Tylko publikowanie aktywności",
-  "0f5ad7a7eada5770": ["Potwierdź wyrejestrowanie ", ["environment"]],
-  "531e92cd18322177": "Wyrejestrowywanie…",
-  "69ab232e17f6e4b2": "Wyrejestruj",
-  "5edb5dd2581f34f0": "Serwer wyrejestrowany",
-  "085364ada06a2e70": "Harpia Connect access was revoked and a host space is now available.",
-  "899d14ca4313cbfc": "Nie udało się wyrejestrować serwera.",
-  "c99e8d1021a90ea8": "Nie udało się wyrejestrować serwera",
-  "e8205a3b0f0edb04": "Środowiska zarejestrowane na Twoim koncie. Połączenia na tym urządzeniu zarządzane są w Ustawieniach.",
-  "1ff145de35f3d3d2": "Wyrejestruj",
-  "f46ef5a6005bb954": "Wyrejestruj serwer",
-  "1e7a0f55656d5f9e": [
-    "“",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "” zostanie usunięte z tego konta."
-  ],
-  "b9321975731a5ebc": "Harpia Connect access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.",
-  "7364ee75aca1673d": "Ulepsz w T3 Chat",
-  "378c5c7d785024a6": "Could not load Harpia Connect environments",
-  "6e9c36110fff2893": "Wczytywanie środowisk…",
-  "83f1b90bb96d67d5": "No Harpia Connect environments",
-  "c849103d48e3f8c3": "Link an environment from its local Settings to make it available through Harpia Connect.",
-  "48beca36dbecf6fa": "Nie udało się rozpocząć powiązania",
-  "242daa80a976a113": "Nie udało się odwiązać T3 Chat",
   "5a24189d676a7d8d": "Harpia Connect route added",
   "3012aa4f77a3c1cb": "Środowisko dodane",
   "569c059001e8f763": [
@@ -13939,7 +13853,7 @@
   "c246e33dafd359cc": "Dodaj",
   "6e9c8c936d00accd": "Prośba o autoryzację",
   "574d77de110f6229": "Ten link połączenia jest niekompletny",
-  "44a4ac4b96c80f53": "W tym linku brakuje prośby o autoryzację. Uruchom ponownie \\`t3 connect\\` w terminalu i otwórz świeżo wypisany adres URL.",
+  "4b1e7570d2d3bc5c": "The link is missing its authorization request. Re-run `harpia connect` in your terminal and open the freshly printed URL.",
   "07f8d431b51259fc": "Autoryzacja w przeglądarce",
   "4875506ed308b0d1": "Łączenie Twojego terminala",
   "0fddee56d13c029b": "Redirecting to authorize Harpia Connect for your CLI…",
@@ -14024,27 +13938,9 @@
     " locally."
   ],
   "f042fc0f38af7e57": "Pobierz i zainstaluj",
-  "07aba5247a9f1d38": [
-    "Powiąż T3 Chat Pro, aby mieć do ",
-    ["pro"],
-    " tuneli, albo Premier, aby mieć do ",
-    ["premier"],
-    "."
-  ],
-  "7904c3b668421c07": [
-    "Ulepsz do T3 Chat Pro, aby mieć do ",
-    ["pro"],
-    " tuneli, albo do Premier, aby mieć do ",
-    ["premier"],
-    "."
-  ],
-  "7fec460e56c58317": ["Ulepsz do T3 Chat Premier, aby mieć do ", ["premier"], " tuneli."],
   "72ed38b42795f9db": [["used"], " z ", ["limit"], " tuneli w użyciu"],
   "71d5030ee876dc19": "Harpia Connect tunnels in use",
-  "be7772d0ebb06b2d": "Przejdź na Tailscale albo zdobądź więcej tuneli, powiązując swoją subskrypcję T3 Chat (przepraszamy!)",
-  "a774184c3c531c9b": "Przejdź na Tailscale albo zdobądź więcej tuneli, ulepszając swoją subskrypcję T3 Chat (przepraszamy!)",
   "a9a310f1ecb28055": "Przejdź na Tailscale albo wyrejestruj środowisko, z którego już nie korzystasz (przepraszamy!)",
-  "2e8204f5adb9ab51": "Powiąż T3 Chat",
   "15d0b952ce2b6cf7": "Zarządzaj tunelami",
   "2851d4a61427a90d": "Skończyły Ci się tunele (kosztują nas pieniądze).",
   "923433741e1c10a2": "Połączono",
@@ -15649,29 +15545,29 @@
     "w tym terminalu."
   ],
   "9d9b9624c7bd95df": "Inne foldery",
-  "cf0f6af764c149e2": [
-    "Dodano do ",
+  "95581c361be61ed2": [
+    "Added to ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Otwórz nowy terminal, aby użyć",
+    ". Open a new terminal to use",
     " ",
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "harpia"
     },
     "."
   ],
-  "aa11fcec9c893353": [
-    "Używaj ",
+  "23fbd221f11eeb27": [
+    "Use ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "harpia"
     },
-    " z dowolnego terminala. Dodaje jedną linię do",
+    " from any terminal. Adds one line to",
     " ",
     {
       "i": 2,
@@ -18192,7 +18088,7 @@
   "20f3cb39c1f669d7": "Nie udało się wyłączyć dostawcy ACP",
   "47d6ece51d3ebbb2": "Nie udało się wylogować z agenta ACP",
   "d625821545e3ae43": "Sesje natywne",
-  "d92270ccb20ba9fd": "Wznawiaj rozmowy agenta jako wątki T3.",
+  "8a9496341912ed98": "Resume agent-owned conversations as Harpia threads.",
   "e516960215bf709e": "Dodaj projekt przed importowaniem sesji.",
   "8b3cdd5bc557db66": "Wylogowywanie",
   "5271f62a8c9e39ef": "Wyloguj się",
@@ -18247,10 +18143,10 @@
   "5cfe84c84ebab779": ["Połącz z ", ["environment"]],
   "92d06a062c5b5236": "Dodaj środowisko",
   "57523972fdd8efe5": "Sparuj ten komputer ponownie przez inny adres, na przykład jego nazwę Tailscale. Dołączy do istniejących tras zamiast dodawać drugi komputer.",
-  "063bcb497a48e505": [
-    "Utwórz kod parowania na ",
+  "f00509bb15a0c2b8": [
+    "Create a pairing code on ",
     ["environment"],
-    ", w jego Ustawienia → Udostępnianie i dostęp albo poleceniem `t3 auth pairing create`, i wprowadź go tutaj."
+    ", in its Settings → Sharing & access or with `harpia auth pairing create`, and enter it here."
   ],
   "b8202934a70c3f04": "Sparuj inne środowisko z tym klientem.",
   "6376c778fad07067": "Wprowadź host backendu i kod parowania.",
@@ -18582,7 +18478,7 @@
   "5247ed94e26abd56": "Przywróć domyślne nazywanie gałęzi",
   "9a835a956650e76e": "Nazywanie gałęzi worktreea",
   "74676ac4a7cd9524": "Prefiks gałęzi",
-  "19d337d9daa26d6c": "Na przykład t3 albo t3/ daje t3/add-search. Zostaw puste, aby nie używać prefiksu.",
+  "1a08f02bbcc620d6": "For example, harpia or harpia/ produces harpia/add-search. Leave empty for no prefix.",
   "d6f4fc131b68cf58": "Przywróć domyślny prefiks gałęzi",
   "b61b6fd318d4cd4c": "Bez prefiksu",
   "ea59a37d51ad7dd7": "Instrukcje nazywania gałęzi",
@@ -18835,15 +18731,15 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "Nie udało się zainstalować t3",
-  "53d25c6a8148e181": "Nie udało się usunąć t3",
-  "c5e4d388ae5d901d": "Nie udało się dodać t3 do PATH",
-  "8d46eaabbafe16d9": [
-    "Another t3 at ",
+  "bacc71bff6111149": "Could not install harpia",
+  "765ec88f90bbb51f": "Could not remove harpia",
+  "c1a44144f67f1416": "Could not add harpia to PATH",
+  "85b0146dae3f42ff": [
+    "Another harpia at ",
     ["path"],
     " runs first in a new terminal. Remove it to use Harpia's."
   ],
-  "b5e45bc3f61d849b": "Run Harpia's CLI as `t3` from any terminal.",
+  "298894fffef86344": "Run Harpia's CLI as `harpia` from any terminal.",
   "497204e7b2dfae2d": [
     "Zainstalowano w ",
     ["path"],
@@ -18861,13 +18757,13 @@
     ["path"],
     ", ale ten katalog nie jest jeszcze w Twoim PATH."
   ],
-  "06d1d1d6663b2bf2": [
-    "Zainstalowano w ",
+  "cdfe1c9910642639": [
+    "Installed at ",
     ["path"],
-    ", ale ten katalog nie jest jeszcze w Twoim PATH. Dodaj jego folder do PATH, aby uruchamiać `t3`."
+    ", which is not on your PATH yet. Add its folder to your PATH to run `harpia`."
   ],
-  "9fcba6ab75be131d": "Usuń",
-  "5a7141d30e272792": "Zainstaluj",
+  "bbe4141ff533c3b9": "Remove",
+  "c23f239e742a4b34": "Install",
   "73076e4b1abe7154": "Model OpenRouter",
   "3dd684fce2f7fd48": "Wyszukaj modele transkrypcji",
   "d6a83a50104ff552": "Nie udało się zapisać tej zmiany. Sprawdź połączenie i spróbuj ponownie.",
@@ -19008,7 +18904,7 @@
   "8dcc2d97cd3ae159": "If sign-in doesn't return to Harpia, paste the URL from the final localhost page.",
   "2c2103f711ffceb5": "Wypróbuj logowanie w przeglądarce",
   "f2400365e53495c3": "Inne sposoby połączenia",
-  "90ad13e5c4703e22": "Użyj T3 na komputerze do automatycznego powrotu",
+  "cade8466dfa1daf0": "Use Harpia desktop for automatic return",
   "ee07cdc25d1562d0": "Zaktualizuj Codex",
   "c4e68ca143d1cb28": "Zmień konto",
   "d356add77d113720": "Rozłącz",
@@ -19419,7 +19315,7 @@
   "d489f6ab9a0ef0cd": "Historia zasobów",
   "2f19f17367b3ab23": "Odśwież historię zasobów",
   "cb4cf9fd738f6d4d": "Czas CPU",
-  "4721d7f4ca1f7953": "Przybliżony aktywny czas CPU głównego procesu serwera T3 i jego procesów potomnych w wybranym oknie. Rośnie tylko wtedy, gdy próbkowane procesy używają CPU, a starsze próbki wychodzą wraz z przesuwaniem okna.",
+  "1525ac6adfc15720": "Approximate active CPU time for the Harpia server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.",
   "683c45c1912cd9de": "Próbki",
   "c3b9d0afcb711282": "Próbki procesów trzymane w pamięci przez serwer. Serwer zbiera próbki tylko podczas otwartej diagnostyki, a dane resetują się po ponownym uruchomieniu serwera.",
   "6fc1033f8bf7f4ed": "Interwał",
@@ -20318,9 +20214,9 @@
   "30744965b7824336": "Wyłączone",
   "67b629d0f2dcabdb": "Kiedy o to poproszę",
   "7649181bd2173f19": "Automatyczne",
-  "a0027242afc82925": "Agenci nie wysyłają zespołowi T3 żadnych informacji zwrotnych.",
-  "b5cbd5a615f1b8dc": "When you ask, agents show you a short report about Harpia and send it to the T3 team if you approve.",
-  "9051484b1a228d8f": "Agents also report Harpia problems they hit on their own, such as a T3 tool that failed.",
+  "cbe29670d6b95c78": "Agents send no feedback to the Harpia team.",
+  "bafde207b827dcf8": "When you ask, agents show you a short report about Harpia and send it to the Harpia team if you approve.",
+  "b3bfd226cd3c622d": "Agents also report Harpia problems they hit on their own, such as a Harpia tool that failed.",
   "7fb7ec3e37bcad13": "Nie udało się zapisać. Spróbuj ponownie.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
@@ -20333,7 +20229,7 @@
   "d5955ff43dc976f4": "Osobne okna wątków",
   "a46b5a2e70c50249": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to Harpia Connect to use guest links.",
   "8d64869059ad6f90": "Linki dla gości",
-  "612cd1682e2c6ea7": "Uruchamiaj wieloetapowe przepływy pracy z plików w folderze workflows w katalogu domowym T3 tego serwera. Otwieraj je z palety poleceń. Gdy wyłączone, nic w tym folderze się nie uruchamia; uruchomienia czekają, aż zostanie włączone ponownie.",
+  "965d1d16c5c7d4be": "Run multi-step workflows from files in the workflows folder of this server's Harpia home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
   "b43641ed4dc3539a": "Przepływy pracy",
   "1740c3938dd7faa9": "Ile pominiętych uruchomień każdy workflow przechowuje w swojej historii. Starsze pominięte uruchomienia są usuwane, a uruchomienia, które coś zrobiły, są zawsze przechowywane.",
   "a8db80235fa5f820": "Przywróć domyślną liczbę przechowywanych pominiętych uruchomień",
@@ -20343,7 +20239,7 @@
   "8b1967edea021d9e": "Agents reach HTTP MCP servers through Harpia, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
   "889c35cc22f62748": "Brama MCP",
   "a9a30551ce8c448f": "Hosty urządzeń Simlock",
-  "852caba091be79ab": "Na Macu nowe worktree są klonowane z checkoutu przechowywanego w folderze katalogu domowego T3, zamiast zapisywać każdy plik po kolei. Gdy nie jest to możliwe, używany jest zwykły checkout gita. Wyłączenie usuwa ten cache.",
+  "5431b94c9dc1c88a": "On a Mac, clone new worktrees from a checkout cached in the Harpia home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "eaa192350a5a77de": "Szybki checkout worktree",
   "c883c4e2a030429c": "Wybrane komputery używają różnych trybów informacji zwrotnej agentów.",
   "81db114dcfa23e26": "Informacje zwrotne agentów",
@@ -20491,7 +20387,7 @@
     ["target"],
     " z pełnym dostępem, więc to on dostaje kod parowania. Brak kodu do wklejenia."
   ],
-  "d7417ba9f3a49bf5": "Tam w sekcji Udostępnianie i dostęp, albo t3 pair",
+  "743c63b17c38ff93": "From Sharing & access there, or harpia pair",
   "6cb06b0b48367329": ["Powiąż także ", ["target"], " z powrotem z ", ["source"]],
   "0af6c0790a164197": [
     "Agenci na ",
@@ -21723,7 +21619,7 @@
   "400a0f9306c4cf67": "Renderer",
   "c087e1da0dc9378b": "Electron utility",
   "3cbac41eddac50a5": "Monitor",
-  "82d18b1120d49c38": "Proces T3",
+  "a928a7204b95a628": "Harpia process",
   "addc78bb457301d6": "Bajty pamięci masowej",
   "dbcb24b060cb8669": "Bajty logiczne",
   "002cdca641ce0cb6": "Wszystkie bajty we/wy",
@@ -21865,7 +21761,7 @@
   "cd6fd6913adfa373": "Liczba",
   "4d05417a58dd4fc2": "Nie zarejestrowano jeszcze żadnego instrumentowanego we/wy aplikacji.",
   "ca04162de1fbce83": "Odśwież migawkę telemetrii",
-  "2b067fba95e3312b": "Ślad systemu T3",
+  "8e32941b65199b00": "Harpia system footprint",
   "68adbf70a881158a": "Dynamiczne natywne liczniki dla serwera, dostawców, terminali, procesów aplikacji komputerowej i samego monitora.",
   "d8aa38c63052c605": "Ponów monitor",
   "1486685f8451aff4": "Stan hosta",
@@ -21882,7 +21778,7 @@
     }
   ],
   "e3f32bcf2e8f7f4e": "Bajty logiczne według operacji",
-  "1f9cf5bf4b81c465": "Natywne liczniki wskazują, który proces odczytuje lub zapisuje. Te liczniki na poziomie aplikacji wskazują znane operacje T3, dzięki czemu skoki procesów można powiązać z konkretnymi ścieżkami trwałości i logowania.",
+  "635fa90cce54bbdd": "Native counters identify which process is reading or writing. These application-level counters identify known Harpia operations so process spikes can be correlated with specific persistence and logging paths.",
   "f805aa002d4ddce3": "Approval for new devices is off, so a revoked device signed in to your Harpia Connect account can connect again on its own.",
   "080160002915c666": "Wymagaj zatwierdzenia nowych urządzeń",
   "73dd0f86f5363431": "Urządzenie musi zostać tu zatwierdzone, zanim będzie mogło połączyć się ponownie.",
@@ -21891,7 +21787,7 @@
   "217b8df0fc8e3f8c": "Schowek jest niedostępny podczas kopiowania adresu URL MCP.",
   "1cd9f4b9279781b9": "Nie udało się skopiować adresu URL MCP do schowka.",
   "874677ba5dd6e121": "Skopiowano adres URL MCP",
-  "1c2db511899e1153": ["Dodaj go do agenta, np. claude mcp add --transport http t3 ", ["url"]],
+  "ad2661e246fe7b6b": ["Add it to an agent, e.g. claude mcp add --transport http harpia ", ["url"]],
   "2fb402f2177b704f": "Nie udało się skopiować adresu URL MCP",
   "98bf1d8f67015315": "Nie udało się skopiować Trace ID",
   "5e7f506d8ccf54bb": "Ponowne uruchamianie",
@@ -21910,7 +21806,7 @@
       }
     ]
   ],
-  "356a351409aa54b5": ["Serwer ", ["label"]],
+  "84a753c618fc4667": [["label"], " server"],
   "7c16da895b8f6c2a": "Zaktualizuj",
   "36fe056f9e13d36f": ["Odepnij ", ["label"]],
   "b71568956ab7ff02": ["Przypnij ", ["label"]],
@@ -21952,8 +21848,8 @@
   "7157b41e99939fcd": "Harpia Connect is on, but other devices cannot reach this environment.",
   "9809d6452a39095f": "Harpia Connect is on. Reachability has not been checked yet.",
   "07d14560b657e4b2": "Harpia Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn Harpia Connect on to repair it.",
-  "db12d193e2a50ccd": "This environment was removed from Harpia Connect. Run `t3 connect link` on the host to link it again.",
-  "804afd0253d2282a": "Run `t3 connect link` on the host, then restart Harpia there.",
+  "3c89cb11f4a28129": "This environment was removed from Harpia Connect. Run `harpia connect link` on the host to link it again.",
+  "5fc512818b05f0bc": "Run `harpia connect link` on the host, then restart Harpia there.",
   "6e2e0ba1e1976ebf": "Zaloguj się, aby wysyłać aktywność do powiadomień mobilnych i Live Activities.",
   "4cabb3d66e953121": "Send activity to mobile notifications and Live Activities without Harpia Connect.",
   "d7034d415686736e": "Publikuj aktywność agenta do klientów mobilnych",
@@ -21968,7 +21864,6 @@
   "579a261154e2db62": "Skopiuj adres URL MCP",
   "4a1e6124e121d54f": "Skopiuj Trace ID",
   "ffd3cdd328e21c9d": "Kopiuj",
-  "8693499e957364d1": "Uzyskaj więcej tuneli",
   "903d91cbbe864b52": "Brak zapisanych zdalnych środowisk",
   "b7ea7dfbb8ca647c": "Nd",
   "eaa3e59bdbab5a0c": "Pn",
@@ -23549,7 +23444,7 @@
   "4d6851557ad60082": "Niezatwierdzone zmiany",
   "768b9a26068535b1": "Edytowane pliki śledzone",
   "80efb3b748eec039": [["counts"], " na każdym komputerze"],
-  "a075d846d0c9faef": "Folder, w którym tworzone są nowe worktree, na dowolnym dysku, np. D:\\worktrees lub ~/worktrees. Istniejące worktree zostają tam, gdzie są. Zostaw puste, aby użyć katalogu domowego T3.",
+  "a4a42fd5caa61d0d": "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the Harpia home folder.",
   "d8db23c37e3b4683": "Zresetuj lokalizację worktree do domyślnej",
   "06488e13efb35ebc": "Lokalizacja worktree",
   "95e2dbc011342486": ["Zmniejsz ", ["label"]],
@@ -24695,7 +24590,7 @@
   "87826b0c9c56666e": "ukryj wywołania narzędzi komendy edycje wyszukiwania dziennik pracy aktywność cichy czat zen tylko ostateczne odpowiedzi",
   "c5fe746ec731243f": "dostępność a11y czytnik ekranu nvda jaws voiceover orca narrator mowa ogłaszaj czytaj na głos wiadomości aktywność kroki",
   "6a6e92b79568d715": "dostępność a11y czytnik ekranu nvda jaws voiceover orca narrator tytuł okna tytuł karty alt tab pasek zadań status wątku kolejność praca zatwierdzenie",
-  "88a0f175a2ee5030": "beta udostępnianie gość zaproszenie link współpracownik oglądaj t3 connect tunel",
+  "448769ecb314cf74": "beta share guest invite link teammate watch harpia connect tunnel",
   "250a9fc4b7e8bbda": "beta przepływ pracy trwałe uruchomienia automatyzacja kroki harmonogram webhook folder",
   "ad9c3407cab83d7a": "workflow przepływ pracy historia retencja usuwanie stare pominięte uruchomienia webhook",
   "ab8f35e31aabf233": "beta kompaktuj kompaktowanie kontekst okno kontekstu podsumowanie przerwa codex claude pi opencode",
@@ -24778,7 +24673,7 @@
   "d503b7b5c884e329": "generowane tytuły wątków prompt własny styl nazewnictwo zmień nazwę wygeneruj ponownie",
   "4a586e2689f2d497": "o programie sprawdź aktualizacje pobierz zainstaluj uaktualnij wydanie",
   "44d8a71d6a8af6ff": "kanał wydań stable najnowszy nightly przedpremierowy",
-  "57e546f4a6e5972e": "komenda t3",
+  "dd4f771ce8e07291": "harpia command",
   "53950e7deed2d40e": "cli terminal shell ścieżka instalacja wiersz poleceń",
   "91b2507cf21becbe": "Aplikacja mobilna",
   "9fd00997254ee3c0": "telefon tablet iPhone iPad iOS Android App Store Google Play QR",
@@ -24788,7 +24683,7 @@
   "0c46d104588a93ed": "telemetria analityka dane użycia śledzenie kwestie prawne rezygnacja",
   "4a235d1b7925d25e": "OTel OTLP telemetria eksport punkty końcowe logi trace'y metryki Grafana",
   "ed563ada609c0b4a": "logi trace'y procesy historia zasobów awarie spany cpu pamięć",
-  "6d39b0ef101b8992": "zgłoś błąd problem zespół t3 wyślij opinię agenci narzędzia automatycznie kiedy poproszę",
+  "882cf4d96f05c7cd": "report bug problem harpia team send feedback agents tools automatic when i ask",
   "5201b8c26ff58c79": "skróty klawiszowe skróty komendy powiązania json",
   "fd99201d73f2bd1d": "okno przechwytywanie zrzut ekranu",
   "e3a45cb8f4591ace": "Dołącz tekst aplikacji",
@@ -24858,12 +24753,12 @@
   "9664d6196205ab00": "eksponuj backend zdalne parowanie lokalna maszyna interfejsy host restart",
   "e40a92cba662a890": "serve magicdns punkt końcowy zdalny bezpieczna sieć",
   "da569a02e37e8e7a": "windows subsystem linux dystrybucja drugi serwer projekty stop windows backend restart tylko wsl",
-  "8e35418e7d8df684": "zarządzany tunel chmura inne urządzenia zdalne tunele limit t3 chat",
+  "628773c50a2ff770": "managed tunnel cloud other devices remote tunnels limit harpia chat",
   "cbd886a9eb4918dc": "URL MCP",
   "7d0153532b939385": "zewnętrzni agenci chatgpt claude codex hostowany bot oauth serwer adres kopiuj",
-  "837fdf5088c8882a": "t3 connect urządzenia zatwierdź odrzuć zaufanie cofnij kod parowania bezpieczeństwo konto",
+  "0aaf3ade1bcb7ad7": "harpia connect devices approve deny trust revoke pairing code security account",
   "8ff171e5aaff7018": "Przechowuj webhooki w trybie offline",
-  "60669bf712200346": "webhook automatyzacje offline kolejka skrzynka t3 connect",
+  "e75d00c48e9998fb": "webhook automations offline queue mailbox harpia connect",
   "2871d7ead7da3488": "mobilne powiadomienia push aktywności na żywo chmura tunel",
   "918229b38ab2c831": "Tunel podglądu",
   "f3ad6fb1c4a347e5": "localhost loopback przekazywanie portów otwórz na tym urządzeniu karty przeglądarki strumień bezpieczeństwo",
@@ -24879,7 +24774,7 @@
   "45c5651bdd191202": "pre-push pre-commit post-merge multi-root git hook protected branch force push guard",
   "1c1929d5704758d3": "Powiązane środowiska",
   "7a08bf5ecf7df3eb": "link peer inna maszyna vps agenci praca tam przekazanie kod parowania",
-  "e20f0878193be8ee": "dodaj sparuj backend host kod ssh konfiguracja agent tunel zapisany t3 connect",
+  "44e39f7c772b5237": "add pair backend host code ssh config agent tunnel saved harpia connect",
   "4bfcc5874edbfbc4": "Równoważenie obciążenia",
   "71d313d6073a3f20": "automatyczne maszyna środowisko zasoby cpu pamięć pojemność preferencja waga współdzielone projekty",
   "27c0cd860622936f": "Udostępnianie pull requestów",
@@ -27118,7 +27013,7 @@
   "fb83ed509c248888": "Base URL of your Akita HTTP bridge (http:// or https://).",
   "d13d104c8e9355c0": "https://memory.example.com",
   "4a6c121d3a36edaf": "Vault secret reference (optional)",
-  "c7a4fd4146919d4e": "Reference a bearer token stored in T3 Secrets Vault (for example vault://AKITA_TOKEN).",
+  "47d0f5416ba39432": "Reference a bearer token stored in Harpia Secrets Vault (for example vault://AKITA_TOKEN).",
   "255c6e41361f01cd": "vault://AKITA_TOKEN",
   "449a8142957f8a42": "Inline bearer token",
   "eac1adc3c23bb016": "A token is already stored securely on the server. Enter a new value to replace it.",
@@ -27272,7 +27167,7 @@
   "41bcc33efba97e02": "Write your global Markdown instructions for coding agents...",
   "0d5e97e33bcf7967": "Auto-sync on save",
   "4b89425284e65a43": "Automatically update enabled provider files when saving ~/.agents/AGENTS.md. Externally edited files are never overwritten without confirmation.",
-  "a2b10529667c7b04": "Symlinks pointing to ~/.agents/AGENTS.md are preserved automatically. Force syncing a conflicting file always creates a .t3-backup first.",
+  "7156347a4ea39352": "Symlinks pointing to ~/.agents/AGENTS.md are preserved automatically. Force syncing a conflicting file always creates a .harpia-backup first.",
   "cc7aa34dc5cd67b7": "Unsaved draft",
   "a6b1fe46d362fd3b": "Save & sync enabled",
   "301c07986ed31a7b": "Sync enabled",

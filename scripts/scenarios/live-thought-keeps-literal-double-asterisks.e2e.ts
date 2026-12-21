@@ -7,7 +7,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 const recording = [
   { type: "expect_outbound", frame: { kind: "request", method: "session/prompt" } },
@@ -59,12 +59,12 @@ const recording = [
 test(
   "A live thought keeps the double asterisks of globs and exponents, and code in angle brackets",
   WEB,
-  async ({ t3, app, screen }) => {
+  async ({ harpia, app, screen }) => {
     const replayAgent = await NodeFSP.readFile(
       new URL("../../apps/server/scripts/dev-replay-agent.ts", import.meta.url),
       "utf8",
     );
-    const project = await t3.project("stars", {
+    const project = await harpia.project("stars", {
       "replay/dev-replay-agent.ts": replayAgent,
       "replay/dev-replay/showcase_transcript.ndjson": recording,
     });
@@ -112,7 +112,7 @@ test(
       ),
     );
     const { threadId } = JSON.parse(started.stdout) as { threadId: string };
-    await t3.open({ threadId });
+    await harpia.open({ threadId });
 
     await screen.getByText("Which glob should I use?").waitFor();
     await app.screenshot("live-thought");

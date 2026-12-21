@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "harpiahighlights"],
+  "apple": {
+    "moduleName": "HarpiaHighlights"
+  },
+  "android": {
+    "namespace": ["app", "harpiahighlights"],
+    "cxxLibName": "HarpiaHighlights"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/lexer"]
+}

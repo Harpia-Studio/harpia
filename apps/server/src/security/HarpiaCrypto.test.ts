@@ -22,7 +22,7 @@ describe("HarpiaCrypto (PQC Hybrid Engine)", () => {
     const bundle = generateHybridKeyBundle("2026-12-14T13:00:00.000Z");
     expect(bundleSupportsHybridKem(bundle)).toBe(true);
 
-    const aad = "t3-vault:v1:secret:test-secret";
+    const aad = "harpia-vault:v1:secret:test-secret";
     const plaintext = "sk_live_super_secret_quantum_safe_token_12345";
     const envelope = encryptHybridV2(bundle, plaintext, aad);
 
@@ -32,7 +32,7 @@ describe("HarpiaCrypto (PQC Hybrid Engine)", () => {
     expect(decryptHybridV2(bundle, envelope, aad)).toBe(plaintext);
 
     // Wrong AAD must fail authentication
-    expect(() => decryptHybridV2(bundle, envelope, "t3-vault:v1:secret:wrong")).toThrow();
+    expect(() => decryptHybridV2(bundle, envelope, "harpia-vault:v1:secret:wrong")).toThrow();
 
     // Tampered ML-KEM ciphertext must fail authentication
     const tamperedKem = {

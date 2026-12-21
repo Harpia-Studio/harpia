@@ -163,7 +163,7 @@ export function categorizeTool(name: string): ToolCategory {
     return "projects";
   }
   if (name.startsWith("harpia_worktree_")) return "worktrees";
-  if (name.startsWith("preview_") || name.startsWith("t3_preview_")) return "browser";
+  if (name.startsWith("preview_") || name.startsWith("harpia_preview_")) return "browser";
   if (name.startsWith("device_")) return "device";
   if (name.startsWith("studio_") || name === "html_preview" || name === "html_render") {
     return "studio";
@@ -182,8 +182,8 @@ export function categorizeTool(name: string): ToolCategory {
     name === "run_scheduled_task_now" ||
     name === "harpia_workflow" ||
     name === "harpia_workflow_stop" ||
-    name === "t3_background_wait" ||
-    name === "t3_submit_output" ||
+    name === "harpia_background_wait" ||
+    name === "harpia_submit_output" ||
     name === "send_to_user"
   ) {
     return "orchestrator";
@@ -194,7 +194,7 @@ export function categorizeTool(name: string): ToolCategory {
     name.startsWith("harpia_policy_") ||
     name.startsWith("harpia_hooks_") ||
     name.startsWith("harpia_agent_workflows_") ||
-    name === "t3_feedback"
+    name === "harpia_feedback"
   ) {
     return "environment";
   }

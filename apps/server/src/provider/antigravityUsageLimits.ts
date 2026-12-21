@@ -340,7 +340,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
       if (hasToken || !limits.windows.length) return limits;
 
-      // A shared Keychain login can change outside T3 during the quota read. Only merge
+      // A shared Keychain login can change outside Harpia during the quota read. Only merge
       // windows when both checks agree, and never let the last check time out the quota.
       const elapsed = DateTime.toEpochMillis(yield* DateTime.now) - DateTime.toEpochMillis(started);
       cliEmail =

@@ -191,7 +191,7 @@ export const LinearPageInfo = Schema.Struct({
 export interface LinearPageInfo extends Schema.Struct.Type<typeof LinearPageInfo.fields> {}
 
 /** A team is the primary organizational unit in Linear. Issues belong to teams, and each team has its own workflow states, cycles, labels, and settings. Teams can be public (visible to all workspace members), private (visible only to team members), or restricted (visible only within an enclosing private-team boundary). Teams can also have sub-teams that inherit settings from their parent. */
-export const T3ViewerTeamsNodesTeam = Schema.Struct({
+export const HarpiaViewerTeamsNodesTeam = Schema.Struct({
   /** The unique identifier of the entity. */
   id: Shared.ID,
   /** The team's unique key, used as a prefix in issue identifiers (e.g., 'ENG' in 'ENG-123') and in URLs. */
@@ -199,12 +199,12 @@ export const T3ViewerTeamsNodesTeam = Schema.Struct({
   /** The team's name. */
   name: Schema.String
 })
-export interface T3ViewerTeamsNodesTeam extends Schema.Struct.Type<typeof T3ViewerTeamsNodesTeam.fields> {}
+export interface HarpiaViewerTeamsNodesTeam extends Schema.Struct.Type<typeof HarpiaViewerTeamsNodesTeam.fields> {}
 
-export const T3ViewerTeamsTeamConnection = Schema.Struct({
-  nodes: Schema.Array(T3ViewerTeamsNodesTeam)
+export const HarpiaViewerTeamsTeamConnection = Schema.Struct({
+  nodes: Schema.Array(HarpiaViewerTeamsNodesTeam)
 })
-export interface T3ViewerTeamsTeamConnection extends Schema.Struct.Type<typeof T3ViewerTeamsTeamConnection.fields> {}
+export interface HarpiaViewerTeamsTeamConnection extends Schema.Struct.Type<typeof HarpiaViewerTeamsTeamConnection.fields> {}
 
 /**
  * `fragment LinearProjectSummary on Project`
@@ -235,7 +235,7 @@ export const LinearProjectSummary = Schema.Struct({
   /** The user who leads the project. The project lead is typically responsible for posting status updates and driving the project to completion. Null if no lead is assigned. */
   lead: Schema.NullOr(LinearUser),
   /** Teams associated with this project. */
-  teams: T3ViewerTeamsTeamConnection
+  teams: HarpiaViewerTeamsTeamConnection
 })
 export interface LinearProjectSummary extends Schema.Struct.Type<typeof LinearProjectSummary.fields> {}
 
@@ -258,7 +258,7 @@ export const LinearCycleSummary = Schema.Struct({
   /** The overall progress of the cycle as a number between 0 and 1. Calculated as (completed estimate points + 0.25 * in-progress estimate points) / total estimate points. Returns 0 if no estimate points exist. */
   progress: Shared.Float,
   /** The team that the cycle belongs to. Each cycle is scoped to exactly one team. */
-  team: T3ViewerTeamsNodesTeam
+  team: HarpiaViewerTeamsNodesTeam
 })
 export interface LinearCycleSummary extends Schema.Struct.Type<typeof LinearCycleSummary.fields> {}
 
@@ -382,8 +382,8 @@ export const Organization = Schema.Struct({
 })
 export interface Organization extends Schema.Struct.Type<typeof Organization.fields> {}
 
-/** `query T3Viewer` */
-export const T3Viewer = GraphQL.query("T3Viewer", {
+/** `query HarpiaViewer` */
+export const HarpiaViewer = GraphQL.query("HarpiaViewer", {
   document: {
     variables: [],
     selections: [
@@ -401,22 +401,22 @@ export const T3Viewer = GraphQL.query("T3Viewer", {
     /** The authenticated user's workspace. */
     organization: Organization,
     /** All teams whose issues the user can access. This includes public teams and private teams the user is a member of. This may differ from `administrableTeams`, which returns teams whose settings the user can change but whose issues they don't necessarily have access to. */
-    teams: T3ViewerTeamsTeamConnection
+    teams: HarpiaViewerTeamsTeamConnection
   })
 })
-export declare namespace T3Viewer {
-  export type Variables = typeof T3Viewer.variables.Type
-  export type Result = typeof T3Viewer.result.Type
+export declare namespace HarpiaViewer {
+  export type Variables = typeof HarpiaViewer.variables.Type
+  export type Result = typeof HarpiaViewer.result.Type
 }
 
-export const T3IssuesIssuesIssueConnection = Schema.Struct({
+export const HarpiaIssuesIssuesIssueConnection = Schema.Struct({
   nodes: Schema.Array(LinearIssue),
   pageInfo: LinearPageInfo
 })
-export interface T3IssuesIssuesIssueConnection extends Schema.Struct.Type<typeof T3IssuesIssuesIssueConnection.fields> {}
+export interface HarpiaIssuesIssuesIssueConnection extends Schema.Struct.Type<typeof HarpiaIssuesIssuesIssueConnection.fields> {}
 
-/** `query T3Issues` */
-export const T3Issues = GraphQL.query("T3Issues", {
+/** `query HarpiaIssues` */
+export const HarpiaIssues = GraphQL.query("HarpiaIssues", {
   document: {
     variables: [
       { name: "first", body: "Int!" },
@@ -446,12 +446,12 @@ export const T3Issues = GraphQL.query("T3Issues", {
   },
   result: Schema.Struct({
     /** All issues. Returns a paginated list of issues visible to the authenticated user. Can be filtered by various criteria including team, assignee, state, labels, project, and cycle. */
-    issues: T3IssuesIssuesIssueConnection
+    issues: HarpiaIssuesIssuesIssueConnection
   })
 })
-export declare namespace T3Issues {
-  export type Variables = typeof T3Issues.variables.Type
-  export type Result = typeof T3Issues.result.Type
+export declare namespace HarpiaIssues {
+  export type Variables = typeof HarpiaIssues.variables.Type
+  export type Result = typeof HarpiaIssues.result.Type
 }
 
 export const TeamStatesWorkflowStateConnection = Schema.Struct({
@@ -460,22 +460,22 @@ export const TeamStatesWorkflowStateConnection = Schema.Struct({
 export interface TeamStatesWorkflowStateConnection extends Schema.Struct.Type<typeof TeamStatesWorkflowStateConnection.fields> {}
 
 /** A team is the primary organizational unit in Linear. Issues belong to teams, and each team has its own workflow states, cycles, labels, and settings. Teams can be public (visible to all workspace members), private (visible only to team members), or restricted (visible only within an enclosing private-team boundary). Teams can also have sub-teams that inherit settings from their parent. */
-export const T3IssueIssueTeamTeam = Schema.Struct({
+export const HarpiaIssueIssueTeamTeam = Schema.Struct({
   /** The team's unique key, used as a prefix in issue identifiers (e.g., 'ENG' in 'ENG-123') and in URLs. */
   key: Schema.String,
   /** The states that define the workflow associated with the team. */
   states: TeamStatesWorkflowStateConnection
 })
-export interface T3IssueIssueTeamTeam extends Schema.Struct.Type<typeof T3IssueIssueTeamTeam.fields> {}
+export interface HarpiaIssueIssueTeamTeam extends Schema.Struct.Type<typeof HarpiaIssueIssueTeamTeam.fields> {}
 
-export const T3IssueIssueCommentsCommentConnection = Schema.Struct({
+export const HarpiaIssueIssueCommentsCommentConnection = Schema.Struct({
   nodes: Schema.Array(LinearComment),
   pageInfo: LinearPageInfo
 })
-export interface T3IssueIssueCommentsCommentConnection extends Schema.Struct.Type<typeof T3IssueIssueCommentsCommentConnection.fields> {}
+export interface HarpiaIssueIssueCommentsCommentConnection extends Schema.Struct.Type<typeof HarpiaIssueIssueCommentsCommentConnection.fields> {}
 
 /** An attachment linking external content to an issue. Attachments represent connections to external resources such as GitHub pull requests, Slack messages, Zendesk tickets, Figma files, Sentry issues, Intercom conversations, and plain URLs. Each attachment has a title and subtitle displayed in the Linear UI, a URL serving as both the link destination and unique identifier per issue, and optional metadata specific to the source integration. */
-export const T3IssueIssueAttachmentsNodesAttachment = Schema.Struct({
+export const HarpiaIssueIssueAttachmentsNodesAttachment = Schema.Struct({
   /** The URL of the external resource this attachment links to. Also serves as a unique identifier for the attachment within an issue; no two attachments on the same issue can share the same URL. */
   url: Schema.String,
   /** Content for the title line in the Linear attachment widget. */
@@ -485,12 +485,12 @@ export const T3IssueIssueAttachmentsNodesAttachment = Schema.Struct({
   /** Integration-specific metadata for this attachment. The schema varies by source type and may include fields such as pull request status, review counts, commit information, ticket status, or other data from the external system. */
   metadata: Shared.JSONObject
 })
-export interface T3IssueIssueAttachmentsNodesAttachment extends Schema.Struct.Type<typeof T3IssueIssueAttachmentsNodesAttachment.fields> {}
+export interface HarpiaIssueIssueAttachmentsNodesAttachment extends Schema.Struct.Type<typeof HarpiaIssueIssueAttachmentsNodesAttachment.fields> {}
 
-export const T3IssueIssueAttachmentsAttachmentConnection = Schema.Struct({
-  nodes: Schema.Array(T3IssueIssueAttachmentsNodesAttachment)
+export const HarpiaIssueIssueAttachmentsAttachmentConnection = Schema.Struct({
+  nodes: Schema.Array(HarpiaIssueIssueAttachmentsNodesAttachment)
 })
-export interface T3IssueIssueAttachmentsAttachmentConnection extends Schema.Struct.Type<typeof T3IssueIssueAttachmentsAttachmentConnection.fields> {}
+export interface HarpiaIssueIssueAttachmentsAttachmentConnection extends Schema.Struct.Type<typeof HarpiaIssueIssueAttachmentsAttachmentConnection.fields> {}
 
 /** A record of changes to an issue. Each history entry captures one or more property changes made to an issue within a short grouping window by the same actor. History entries track changes to fields such as title, assignee, status, priority, project, cycle, labels, due date, estimate, parent issue, and more. They also record metadata about what triggered the change (e.g., a user action, workflow automation, triage rule, or integration). */
 export const IssueHistory = Schema.Struct({
@@ -527,7 +527,7 @@ export const IssueHistoryConnection = Schema.Struct({
 export interface IssueHistoryConnection extends Schema.Struct.Type<typeof IssueHistoryConnection.fields> {}
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
-export const T3IssueIssueIssue = Schema.Struct({
+export const HarpiaIssueIssueIssue = Schema.Struct({
   /** The unique identifier of the entity. */
   id: Shared.ID,
   /** Issue's human readable identifier (e.g. ENG-123). */
@@ -558,7 +558,7 @@ export const T3IssueIssueIssue = Schema.Struct({
   /** The workflow state (issue status) that the issue is currently in. Workflow states represent the issue's progress through the team's workflow, such as Triage, Todo, In Progress, Done, or Canceled. */
   state: LinearWorkflowState,
   /** The team that the issue belongs to. Every issue must belong to exactly one team, which determines the available workflow states, labels, and other team-specific configuration. */
-  team: T3IssueIssueTeamTeam,
+  team: HarpiaIssueIssueTeamTeam,
   /** The user who created the issue. Null if the creator's account has been deleted or if the issue was created by an integration or system process. */
   creator: Schema.NullOr(LinearUser),
   /** The bot that created the issue, if applicable. */
@@ -572,18 +572,18 @@ export const T3IssueIssueIssue = Schema.Struct({
   /** The issue's description in markdown format. */
   description: Schema.NullOr(Schema.String),
   /** Comments associated with the issue, including inline comments on the issue's description. */
-  comments: T3IssueIssueCommentsCommentConnection,
+  comments: HarpiaIssueIssueCommentsCommentConnection,
   /** Reactions associated with the issue. */
   reactions: Schema.Array(LinearReaction),
   /** Attachments associated with the issue. */
-  attachments: T3IssueIssueAttachmentsAttachmentConnection,
+  attachments: HarpiaIssueIssueAttachmentsAttachmentConnection,
   /** History entries associated with the issue. */
   history: IssueHistoryConnection
 })
-export interface T3IssueIssueIssue extends Schema.Struct.Type<typeof T3IssueIssueIssue.fields> {}
+export interface HarpiaIssueIssueIssue extends Schema.Struct.Type<typeof HarpiaIssueIssueIssue.fields> {}
 
-/** `query T3Issue` */
-export const T3Issue = GraphQL.query("T3Issue", {
+/** `query HarpiaIssue` */
+export const HarpiaIssue = GraphQL.query("HarpiaIssue", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -609,23 +609,23 @@ export const T3Issue = GraphQL.query("T3Issue", {
   },
   result: Schema.Struct({
     /** One specific issue, looked up by its unique identifier. */
-    issue: T3IssueIssueIssue
+    issue: HarpiaIssueIssueIssue
   })
 })
-export declare namespace T3Issue {
-  export type Variables = typeof T3Issue.variables.Type
-  export type Result = typeof T3Issue.result.Type
+export declare namespace HarpiaIssue {
+  export type Variables = typeof HarpiaIssue.variables.Type
+  export type Result = typeof HarpiaIssue.result.Type
 }
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
-export const T3CommentsIssueIssue = Schema.Struct({
+export const HarpiaCommentsIssueIssue = Schema.Struct({
   /** Comments associated with the issue, including inline comments on the issue's description. */
-  comments: T3IssueIssueCommentsCommentConnection
+  comments: HarpiaIssueIssueCommentsCommentConnection
 })
-export interface T3CommentsIssueIssue extends Schema.Struct.Type<typeof T3CommentsIssueIssue.fields> {}
+export interface HarpiaCommentsIssueIssue extends Schema.Struct.Type<typeof HarpiaCommentsIssueIssue.fields> {}
 
-/** `query T3Comments` */
-export const T3Comments = GraphQL.query("T3Comments", {
+/** `query HarpiaComments` */
+export const HarpiaComments = GraphQL.query("HarpiaComments", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -650,12 +650,12 @@ export const T3Comments = GraphQL.query("T3Comments", {
   },
   result: Schema.Struct({
     /** One specific issue, looked up by its unique identifier. */
-    issue: T3CommentsIssueIssue
+    issue: HarpiaCommentsIssueIssue
   })
 })
-export declare namespace T3Comments {
-  export type Variables = typeof T3Comments.variables.Type
-  export type Result = typeof T3Comments.result.Type
+export declare namespace HarpiaComments {
+  export type Variables = typeof HarpiaComments.variables.Type
+  export type Result = typeof HarpiaComments.result.Type
 }
 
 export const NodesStatesWorkflowStateConnection = Schema.Struct({
@@ -701,7 +701,7 @@ export const TemplateConnection = Schema.Struct({
 export interface TemplateConnection extends Schema.Struct.Type<typeof TemplateConnection.fields> {}
 
 /** A team is the primary organizational unit in Linear. Issues belong to teams, and each team has its own workflow states, cycles, labels, and settings. Teams can be public (visible to all workspace members), private (visible only to team members), or restricted (visible only within an enclosing private-team boundary). Teams can also have sub-teams that inherit settings from their parent. */
-export const T3TeamTeamsNodesTeam = Schema.Struct({
+export const HarpiaTeamTeamsNodesTeam = Schema.Struct({
   /** The unique identifier of the entity. */
   id: Shared.ID,
   /** The team's unique key, used as a prefix in issue identifiers (e.g., 'ENG' in 'ENG-123') and in URLs. */
@@ -717,15 +717,15 @@ export const T3TeamTeamsNodesTeam = Schema.Struct({
   /** Templates associated with the team. */
   templates: TemplateConnection
 })
-export interface T3TeamTeamsNodesTeam extends Schema.Struct.Type<typeof T3TeamTeamsNodesTeam.fields> {}
+export interface HarpiaTeamTeamsNodesTeam extends Schema.Struct.Type<typeof HarpiaTeamTeamsNodesTeam.fields> {}
 
-export const T3TeamTeamsTeamConnection = Schema.Struct({
-  nodes: Schema.Array(T3TeamTeamsNodesTeam)
+export const HarpiaTeamTeamsTeamConnection = Schema.Struct({
+  nodes: Schema.Array(HarpiaTeamTeamsNodesTeam)
 })
-export interface T3TeamTeamsTeamConnection extends Schema.Struct.Type<typeof T3TeamTeamsTeamConnection.fields> {}
+export interface HarpiaTeamTeamsTeamConnection extends Schema.Struct.Type<typeof HarpiaTeamTeamsTeamConnection.fields> {}
 
-/** `query T3Team` */
-export const T3Team = GraphQL.query("T3Team", {
+/** `query HarpiaTeam` */
+export const HarpiaTeam = GraphQL.query("HarpiaTeam", {
   document: {
     variables: [
       { name: "key", body: "String!" }
@@ -747,14 +747,14 @@ export const T3Team = GraphQL.query("T3Team", {
   },
   result: Schema.Struct({
     /** All teams whose issues the user can access. This includes public teams and private teams the user is a member of. This may differ from `administrableTeams`, which returns teams whose settings the user can change but whose issues they don't necessarily have access to. */
-    teams: T3TeamTeamsTeamConnection,
+    teams: HarpiaTeamTeamsTeamConnection,
     /** All issue labels. Returns a paginated list of labels visible to the authenticated user, including both workspace-level and team-scoped labels. */
     issueLabels: NodesLabelsIssueLabelConnection
   })
 })
-export declare namespace T3Team {
-  export type Variables = typeof T3Team.variables.Type
-  export type Result = typeof T3Team.result.Type
+export declare namespace HarpiaTeam {
+  export type Variables = typeof HarpiaTeam.variables.Type
+  export type Result = typeof HarpiaTeam.result.Type
 }
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
@@ -775,8 +775,8 @@ export const IssueCreateIssuePayload = Schema.Struct({
 })
 export interface IssueCreateIssuePayload extends Schema.Struct.Type<typeof IssueCreateIssuePayload.fields> {}
 
-/** `mutation T3IssueCreate` */
-export const T3IssueCreate = GraphQL.mutation("T3IssueCreate", {
+/** `mutation HarpiaIssueCreate` */
+export const HarpiaIssueCreate = GraphQL.mutation("HarpiaIssueCreate", {
   document: {
     variables: [
       { name: "input", body: "IssueCreateInput!" }
@@ -794,9 +794,9 @@ export const T3IssueCreate = GraphQL.mutation("T3IssueCreate", {
     issueCreate: IssueCreateIssuePayload
   })
 })
-export declare namespace T3IssueCreate {
-  export type Variables = typeof T3IssueCreate.variables.Type
-  export type Result = typeof T3IssueCreate.result.Type
+export declare namespace HarpiaIssueCreate {
+  export type Variables = typeof HarpiaIssueCreate.variables.Type
+  export type Result = typeof HarpiaIssueCreate.result.Type
 }
 
 /** The result of an issue mutation, containing the created or updated issue and a success indicator. */
@@ -806,8 +806,8 @@ export const IssueUpdateIssuePayload = Schema.Struct({
 })
 export interface IssueUpdateIssuePayload extends Schema.Struct.Type<typeof IssueUpdateIssuePayload.fields> {}
 
-/** `mutation T3IssueUpdate` */
-export const T3IssueUpdate = GraphQL.mutation("T3IssueUpdate", {
+/** `mutation HarpiaIssueUpdate` */
+export const HarpiaIssueUpdate = GraphQL.mutation("HarpiaIssueUpdate", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -827,20 +827,20 @@ export const T3IssueUpdate = GraphQL.mutation("T3IssueUpdate", {
     issueUpdate: IssueUpdateIssuePayload
   })
 })
-export declare namespace T3IssueUpdate {
-  export type Variables = typeof T3IssueUpdate.variables.Type
-  export type Result = typeof T3IssueUpdate.result.Type
+export declare namespace HarpiaIssueUpdate {
+  export type Variables = typeof HarpiaIssueUpdate.variables.Type
+  export type Result = typeof HarpiaIssueUpdate.result.Type
 }
 
 /** The result of a comment mutation. */
-export const T3CommentCreateCommentCreateCommentPayload = Schema.Struct({
+export const HarpiaCommentCreateCommentCreateCommentPayload = Schema.Struct({
   /** Whether the operation was successful. */
   success: Schema.Boolean
 })
-export interface T3CommentCreateCommentCreateCommentPayload extends Schema.Struct.Type<typeof T3CommentCreateCommentCreateCommentPayload.fields> {}
+export interface HarpiaCommentCreateCommentCreateCommentPayload extends Schema.Struct.Type<typeof HarpiaCommentCreateCommentCreateCommentPayload.fields> {}
 
-/** `mutation T3CommentCreate` */
-export const T3CommentCreate = GraphQL.mutation("T3CommentCreate", {
+/** `mutation HarpiaCommentCreate` */
+export const HarpiaCommentCreate = GraphQL.mutation("HarpiaCommentCreate", {
   document: {
     variables: [
       { name: "input", body: "CommentCreateInput!" }
@@ -855,12 +855,12 @@ export const T3CommentCreate = GraphQL.mutation("T3CommentCreate", {
   },
   result: Schema.Struct({
     /** Creates a new comment. */
-    commentCreate: T3CommentCreateCommentCreateCommentPayload
+    commentCreate: HarpiaCommentCreateCommentCreateCommentPayload
   })
 })
-export declare namespace T3CommentCreate {
-  export type Variables = typeof T3CommentCreate.variables.Type
-  export type Result = typeof T3CommentCreate.result.Type
+export declare namespace HarpiaCommentCreate {
+  export type Variables = typeof HarpiaCommentCreate.variables.Type
+  export type Result = typeof HarpiaCommentCreate.result.Type
 }
 
 /** The result of a reaction mutation. */
@@ -870,8 +870,8 @@ export const ReactionPayload = Schema.Struct({
 })
 export interface ReactionPayload extends Schema.Struct.Type<typeof ReactionPayload.fields> {}
 
-/** `mutation T3ReactionCreate` */
-export const T3ReactionCreate = GraphQL.mutation("T3ReactionCreate", {
+/** `mutation HarpiaReactionCreate` */
+export const HarpiaReactionCreate = GraphQL.mutation("HarpiaReactionCreate", {
   document: {
     variables: [
       { name: "input", body: "ReactionCreateInput!" }
@@ -889,9 +889,9 @@ export const T3ReactionCreate = GraphQL.mutation("T3ReactionCreate", {
     reactionCreate: ReactionPayload
   })
 })
-export declare namespace T3ReactionCreate {
-  export type Variables = typeof T3ReactionCreate.variables.Type
-  export type Result = typeof T3ReactionCreate.result.Type
+export declare namespace HarpiaReactionCreate {
+  export type Variables = typeof HarpiaReactionCreate.variables.Type
+  export type Result = typeof HarpiaReactionCreate.result.Type
 }
 
 /** A generic payload return from entity deletion mutations. */
@@ -901,8 +901,8 @@ export const DeletePayload = Schema.Struct({
 })
 export interface DeletePayload extends Schema.Struct.Type<typeof DeletePayload.fields> {}
 
-/** `mutation T3ReactionDelete` */
-export const T3ReactionDelete = GraphQL.mutation("T3ReactionDelete", {
+/** `mutation HarpiaReactionDelete` */
+export const HarpiaReactionDelete = GraphQL.mutation("HarpiaReactionDelete", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -920,20 +920,20 @@ export const T3ReactionDelete = GraphQL.mutation("T3ReactionDelete", {
     reactionDelete: DeletePayload
   })
 })
-export declare namespace T3ReactionDelete {
-  export type Variables = typeof T3ReactionDelete.variables.Type
-  export type Result = typeof T3ReactionDelete.result.Type
+export declare namespace HarpiaReactionDelete {
+  export type Variables = typeof HarpiaReactionDelete.variables.Type
+  export type Result = typeof HarpiaReactionDelete.result.Type
 }
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
-export const T3IssueReactionsIssueIssue = Schema.Struct({
+export const HarpiaIssueReactionsIssueIssue = Schema.Struct({
   /** Reactions associated with the issue. */
   reactions: Schema.Array(LinearReaction)
 })
-export interface T3IssueReactionsIssueIssue extends Schema.Struct.Type<typeof T3IssueReactionsIssueIssue.fields> {}
+export interface HarpiaIssueReactionsIssueIssue extends Schema.Struct.Type<typeof HarpiaIssueReactionsIssueIssue.fields> {}
 
-/** `query T3IssueReactions` */
-export const T3IssueReactions = GraphQL.query("T3IssueReactions", {
+/** `query HarpiaIssueReactions` */
+export const HarpiaIssueReactions = GraphQL.query("HarpiaIssueReactions", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -951,12 +951,12 @@ export const T3IssueReactions = GraphQL.query("T3IssueReactions", {
   },
   result: Schema.Struct({
     /** One specific issue, looked up by its unique identifier. */
-    issue: T3IssueReactionsIssueIssue
+    issue: HarpiaIssueReactionsIssueIssue
   })
 })
-export declare namespace T3IssueReactions {
-  export type Variables = typeof T3IssueReactions.variables.Type
-  export type Result = typeof T3IssueReactions.result.Type
+export declare namespace HarpiaIssueReactions {
+  export type Variables = typeof HarpiaIssueReactions.variables.Type
+  export type Result = typeof HarpiaIssueReactions.result.Type
 }
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
@@ -967,16 +967,16 @@ export const CommentIssueIssue = Schema.Struct({
 export interface CommentIssueIssue extends Schema.Struct.Type<typeof CommentIssueIssue.fields> {}
 
 /** A comment associated with an issue, project update, initiative update, document content, post, project, or initiative. Comments support rich text (ProseMirror), emoji reactions, and threaded replies via parentId. Comments can be created by workspace users or by external users through integrations (e.g., Slack, Intercom). Each comment belongs to exactly one parent entity. */
-export const T3CommentReactionsCommentComment = Schema.Struct({
+export const HarpiaCommentReactionsCommentComment = Schema.Struct({
   /** The issue that the comment is associated with. Null if the comment belongs to a different parent entity type. */
   issue: Schema.NullOr(CommentIssueIssue),
   /** Reactions associated with the comment. */
   reactions: Schema.Array(LinearReaction)
 })
-export interface T3CommentReactionsCommentComment extends Schema.Struct.Type<typeof T3CommentReactionsCommentComment.fields> {}
+export interface HarpiaCommentReactionsCommentComment extends Schema.Struct.Type<typeof HarpiaCommentReactionsCommentComment.fields> {}
 
-/** `query T3CommentReactions` */
-export const T3CommentReactions = GraphQL.query("T3CommentReactions", {
+/** `query HarpiaCommentReactions` */
+export const HarpiaCommentReactions = GraphQL.query("HarpiaCommentReactions", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -994,16 +994,16 @@ export const T3CommentReactions = GraphQL.query("T3CommentReactions", {
   },
   result: Schema.Struct({
     /** A specific comment. */
-    comment: T3CommentReactionsCommentComment
+    comment: HarpiaCommentReactionsCommentComment
   })
 })
-export declare namespace T3CommentReactions {
-  export type Variables = typeof T3CommentReactions.variables.Type
-  export type Result = typeof T3CommentReactions.result.Type
+export declare namespace HarpiaCommentReactions {
+  export type Variables = typeof HarpiaCommentReactions.variables.Type
+  export type Result = typeof HarpiaCommentReactions.result.Type
 }
 
 /** A team is the primary organizational unit in Linear. Issues belong to teams, and each team has its own workflow states, cycles, labels, and settings. Teams can be public (visible to all workspace members), private (visible only to team members), or restricted (visible only within an enclosing private-team boundary). Teams can also have sub-teams that inherit settings from their parent. */
-export const T3IssueRichIssueTeamTeam = Schema.Struct({
+export const HarpiaIssueRichIssueTeamTeam = Schema.Struct({
   /** The team's unique key, used as a prefix in issue identifiers (e.g., 'ENG' in 'ENG-123') and in URLs. */
   key: Schema.String,
   /** The unique identifier of the entity. */
@@ -1013,7 +1013,7 @@ export const T3IssueRichIssueTeamTeam = Schema.Struct({
   /** The states that define the workflow associated with the team. */
   states: TeamStatesWorkflowStateConnection
 })
-export interface T3IssueRichIssueTeamTeam extends Schema.Struct.Type<typeof T3IssueRichIssueTeamTeam.fields> {}
+export interface HarpiaIssueRichIssueTeamTeam extends Schema.Struct.Type<typeof HarpiaIssueRichIssueTeamTeam.fields> {}
 
 /** A project is a collection of issues working toward a shared goal. Projects have start and target dates, milestones, status tracking, and progress metrics. They can span multiple teams and be grouped under initiatives. */
 export const IssueProjectProject = Schema.Struct({
@@ -1159,14 +1159,14 @@ export const NodesComment = Schema.Struct({
 })
 export interface NodesComment extends Schema.Struct.Type<typeof NodesComment.fields> {}
 
-export const T3IssueRichIssueCommentsCommentConnection = Schema.Struct({
+export const HarpiaIssueRichIssueCommentsCommentConnection = Schema.Struct({
   nodes: Schema.Array(NodesComment),
   pageInfo: LinearPageInfo
 })
-export interface T3IssueRichIssueCommentsCommentConnection extends Schema.Struct.Type<typeof T3IssueRichIssueCommentsCommentConnection.fields> {}
+export interface HarpiaIssueRichIssueCommentsCommentConnection extends Schema.Struct.Type<typeof HarpiaIssueRichIssueCommentsCommentConnection.fields> {}
 
 /** An attachment linking external content to an issue. Attachments represent connections to external resources such as GitHub pull requests, Slack messages, Zendesk tickets, Figma files, Sentry issues, Intercom conversations, and plain URLs. Each attachment has a title and subtitle displayed in the Linear UI, a URL serving as both the link destination and unique identifier per issue, and optional metadata specific to the source integration. */
-export const T3IssueRichIssueAttachmentsNodesAttachment = Schema.Struct({
+export const HarpiaIssueRichIssueAttachmentsNodesAttachment = Schema.Struct({
   /** The unique identifier of the entity. */
   id: Shared.ID,
   /** The URL of the external resource this attachment links to. Also serves as a unique identifier for the attachment within an issue; no two attachments on the same issue can share the same URL. */
@@ -1178,15 +1178,15 @@ export const T3IssueRichIssueAttachmentsNodesAttachment = Schema.Struct({
   /** The source type of the attachment, derived from the source metadata. Returns the integration type (e.g., 'github', 'slack', 'zendesk') or 'unknown' if no source is set. */
   sourceType: Schema.NullOr(Schema.String)
 })
-export interface T3IssueRichIssueAttachmentsNodesAttachment extends Schema.Struct.Type<typeof T3IssueRichIssueAttachmentsNodesAttachment.fields> {}
+export interface HarpiaIssueRichIssueAttachmentsNodesAttachment extends Schema.Struct.Type<typeof HarpiaIssueRichIssueAttachmentsNodesAttachment.fields> {}
 
-export const T3IssueRichIssueAttachmentsAttachmentConnection = Schema.Struct({
-  nodes: Schema.Array(T3IssueRichIssueAttachmentsNodesAttachment)
+export const HarpiaIssueRichIssueAttachmentsAttachmentConnection = Schema.Struct({
+  nodes: Schema.Array(HarpiaIssueRichIssueAttachmentsNodesAttachment)
 })
-export interface T3IssueRichIssueAttachmentsAttachmentConnection extends Schema.Struct.Type<typeof T3IssueRichIssueAttachmentsAttachmentConnection.fields> {}
+export interface HarpiaIssueRichIssueAttachmentsAttachmentConnection extends Schema.Struct.Type<typeof HarpiaIssueRichIssueAttachmentsAttachmentConnection.fields> {}
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
-export const T3IssueRichIssueIssue = Schema.Struct({
+export const HarpiaIssueRichIssueIssue = Schema.Struct({
   /** The unique identifier of the entity. */
   id: Shared.ID,
   /** Issue's human readable identifier (e.g. ENG-123). */
@@ -1217,7 +1217,7 @@ export const T3IssueRichIssueIssue = Schema.Struct({
   /** The workflow state (issue status) that the issue is currently in. Workflow states represent the issue's progress through the team's workflow, such as Triage, Todo, In Progress, Done, or Canceled. */
   state: LinearWorkflowState,
   /** The team that the issue belongs to. Every issue must belong to exactly one team, which determines the available workflow states, labels, and other team-specific configuration. */
-  team: T3IssueRichIssueTeamTeam,
+  team: HarpiaIssueRichIssueTeamTeam,
   /** The user who created the issue. Null if the creator's account has been deleted or if the issue was created by an integration or system process. */
   creator: Schema.NullOr(LinearUser),
   /** The bot that created the issue, if applicable. */
@@ -1249,14 +1249,14 @@ export const T3IssueRichIssueIssue = Schema.Struct({
   /** Reactions associated with the issue. */
   reactions: Schema.Array(LinearReaction),
   /** Comments associated with the issue, including inline comments on the issue's description. */
-  comments: T3IssueRichIssueCommentsCommentConnection,
+  comments: HarpiaIssueRichIssueCommentsCommentConnection,
   /** Attachments associated with the issue. */
-  attachments: T3IssueRichIssueAttachmentsAttachmentConnection
+  attachments: HarpiaIssueRichIssueAttachmentsAttachmentConnection
 })
-export interface T3IssueRichIssueIssue extends Schema.Struct.Type<typeof T3IssueRichIssueIssue.fields> {}
+export interface HarpiaIssueRichIssueIssue extends Schema.Struct.Type<typeof HarpiaIssueRichIssueIssue.fields> {}
 
-/** `query T3IssueRich` */
-export const T3IssueRich = GraphQL.query("T3IssueRich", {
+/** `query HarpiaIssueRich` */
+export const HarpiaIssueRich = GraphQL.query("HarpiaIssueRich", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -1282,12 +1282,12 @@ export const T3IssueRich = GraphQL.query("T3IssueRich", {
   },
   result: Schema.Struct({
     /** One specific issue, looked up by its unique identifier. */
-    issue: T3IssueRichIssueIssue
+    issue: HarpiaIssueRichIssueIssue
   })
 })
-export declare namespace T3IssueRich {
-  export type Variables = typeof T3IssueRich.variables.Type
-  export type Result = typeof T3IssueRich.result.Type
+export declare namespace HarpiaIssueRich {
+  export type Variables = typeof HarpiaIssueRich.variables.Type
+  export type Result = typeof HarpiaIssueRich.result.Type
 }
 
 /** A generic payload return from entity archive mutations. */
@@ -1297,8 +1297,8 @@ export const IssueArchivePayload = Schema.Struct({
 })
 export interface IssueArchivePayload extends Schema.Struct.Type<typeof IssueArchivePayload.fields> {}
 
-/** `mutation T3IssueArchive` */
-export const T3IssueArchive = GraphQL.mutation("T3IssueArchive", {
+/** `mutation HarpiaIssueArchive` */
+export const HarpiaIssueArchive = GraphQL.mutation("HarpiaIssueArchive", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -1316,13 +1316,13 @@ export const T3IssueArchive = GraphQL.mutation("T3IssueArchive", {
     issueArchive: IssueArchivePayload
   })
 })
-export declare namespace T3IssueArchive {
-  export type Variables = typeof T3IssueArchive.variables.Type
-  export type Result = typeof T3IssueArchive.result.Type
+export declare namespace HarpiaIssueArchive {
+  export type Variables = typeof HarpiaIssueArchive.variables.Type
+  export type Result = typeof HarpiaIssueArchive.result.Type
 }
 
-/** `mutation T3IssueDelete` */
-export const T3IssueDelete = GraphQL.mutation("T3IssueDelete", {
+/** `mutation HarpiaIssueDelete` */
+export const HarpiaIssueDelete = GraphQL.mutation("HarpiaIssueDelete", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -1340,9 +1340,9 @@ export const T3IssueDelete = GraphQL.mutation("T3IssueDelete", {
     issueDelete: IssueArchivePayload
   })
 })
-export declare namespace T3IssueDelete {
-  export type Variables = typeof T3IssueDelete.variables.Type
-  export type Result = typeof T3IssueDelete.result.Type
+export declare namespace HarpiaIssueDelete {
+  export type Variables = typeof HarpiaIssueDelete.variables.Type
+  export type Result = typeof HarpiaIssueDelete.result.Type
 }
 
 /** The result of a comment mutation. */
@@ -1354,8 +1354,8 @@ export const CommentUpdateCommentPayload = Schema.Struct({
 })
 export interface CommentUpdateCommentPayload extends Schema.Struct.Type<typeof CommentUpdateCommentPayload.fields> {}
 
-/** `mutation T3CommentUpdate` */
-export const T3CommentUpdate = GraphQL.mutation("T3CommentUpdate", {
+/** `mutation HarpiaCommentUpdate` */
+export const HarpiaCommentUpdate = GraphQL.mutation("HarpiaCommentUpdate", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -1380,13 +1380,13 @@ export const T3CommentUpdate = GraphQL.mutation("T3CommentUpdate", {
     commentUpdate: CommentUpdateCommentPayload
   })
 })
-export declare namespace T3CommentUpdate {
-  export type Variables = typeof T3CommentUpdate.variables.Type
-  export type Result = typeof T3CommentUpdate.result.Type
+export declare namespace HarpiaCommentUpdate {
+  export type Variables = typeof HarpiaCommentUpdate.variables.Type
+  export type Result = typeof HarpiaCommentUpdate.result.Type
 }
 
-/** `mutation T3CommentDelete` */
-export const T3CommentDelete = GraphQL.mutation("T3CommentDelete", {
+/** `mutation HarpiaCommentDelete` */
+export const HarpiaCommentDelete = GraphQL.mutation("HarpiaCommentDelete", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -1404,9 +1404,9 @@ export const T3CommentDelete = GraphQL.mutation("T3CommentDelete", {
     commentDelete: DeletePayload
   })
 })
-export declare namespace T3CommentDelete {
-  export type Variables = typeof T3CommentDelete.variables.Type
-  export type Result = typeof T3CommentDelete.result.Type
+export declare namespace HarpiaCommentDelete {
+  export type Variables = typeof HarpiaCommentDelete.variables.Type
+  export type Result = typeof HarpiaCommentDelete.result.Type
 }
 
 /** A relation between two issues. Issue relations represent directional relationships such as blocking, being blocked by, relating to, or duplicating another issue. Each relation connects a source issue to a related issue with a specific type describing the nature of the relationship. */
@@ -1427,8 +1427,8 @@ export const IssueRelationPayload = Schema.Struct({
 })
 export interface IssueRelationPayload extends Schema.Struct.Type<typeof IssueRelationPayload.fields> {}
 
-/** `mutation T3IssueRelationCreate` */
-export const T3IssueRelationCreate = GraphQL.mutation("T3IssueRelationCreate", {
+/** `mutation HarpiaIssueRelationCreate` */
+export const HarpiaIssueRelationCreate = GraphQL.mutation("HarpiaIssueRelationCreate", {
   document: {
     variables: [
       { name: "input", body: "IssueRelationCreateInput!" }
@@ -1446,13 +1446,13 @@ export const T3IssueRelationCreate = GraphQL.mutation("T3IssueRelationCreate", {
     issueRelationCreate: IssueRelationPayload
   })
 })
-export declare namespace T3IssueRelationCreate {
-  export type Variables = typeof T3IssueRelationCreate.variables.Type
-  export type Result = typeof T3IssueRelationCreate.result.Type
+export declare namespace HarpiaIssueRelationCreate {
+  export type Variables = typeof HarpiaIssueRelationCreate.variables.Type
+  export type Result = typeof HarpiaIssueRelationCreate.result.Type
 }
 
-/** `mutation T3IssueRelationDelete` */
-export const T3IssueRelationDelete = GraphQL.mutation("T3IssueRelationDelete", {
+/** `mutation HarpiaIssueRelationDelete` */
+export const HarpiaIssueRelationDelete = GraphQL.mutation("HarpiaIssueRelationDelete", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -1470,9 +1470,9 @@ export const T3IssueRelationDelete = GraphQL.mutation("T3IssueRelationDelete", {
     issueRelationDelete: DeletePayload
   })
 })
-export declare namespace T3IssueRelationDelete {
-  export type Variables = typeof T3IssueRelationDelete.variables.Type
-  export type Result = typeof T3IssueRelationDelete.result.Type
+export declare namespace HarpiaIssueRelationDelete {
+  export type Variables = typeof HarpiaIssueRelationDelete.variables.Type
+  export type Result = typeof HarpiaIssueRelationDelete.result.Type
 }
 
 /** An attachment linking external content to an issue. Attachments represent connections to external resources such as GitHub pull requests, Slack messages, Zendesk tickets, Figma files, Sentry issues, Intercom conversations, and plain URLs. Each attachment has a title and subtitle displayed in the Linear UI, a URL serving as both the link destination and unique identifier per issue, and optional metadata specific to the source integration. */
@@ -1495,8 +1495,8 @@ export const AttachmentCreateAttachmentPayload = Schema.Struct({
 })
 export interface AttachmentCreateAttachmentPayload extends Schema.Struct.Type<typeof AttachmentCreateAttachmentPayload.fields> {}
 
-/** `mutation T3AttachmentCreate` */
-export const T3AttachmentCreate = GraphQL.mutation("T3AttachmentCreate", {
+/** `mutation HarpiaAttachmentCreate` */
+export const HarpiaAttachmentCreate = GraphQL.mutation("HarpiaAttachmentCreate", {
   document: {
     variables: [
       { name: "input", body: "AttachmentCreateInput!" }
@@ -1514,13 +1514,13 @@ export const T3AttachmentCreate = GraphQL.mutation("T3AttachmentCreate", {
     attachmentCreate: AttachmentCreateAttachmentPayload
   })
 })
-export declare namespace T3AttachmentCreate {
-  export type Variables = typeof T3AttachmentCreate.variables.Type
-  export type Result = typeof T3AttachmentCreate.result.Type
+export declare namespace HarpiaAttachmentCreate {
+  export type Variables = typeof HarpiaAttachmentCreate.variables.Type
+  export type Result = typeof HarpiaAttachmentCreate.result.Type
 }
 
-/** `mutation T3AttachmentDelete` */
-export const T3AttachmentDelete = GraphQL.mutation("T3AttachmentDelete", {
+/** `mutation HarpiaAttachmentDelete` */
+export const HarpiaAttachmentDelete = GraphQL.mutation("HarpiaAttachmentDelete", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -1538,9 +1538,9 @@ export const T3AttachmentDelete = GraphQL.mutation("T3AttachmentDelete", {
     attachmentDelete: DeletePayload
   })
 })
-export declare namespace T3AttachmentDelete {
-  export type Variables = typeof T3AttachmentDelete.variables.Type
-  export type Result = typeof T3AttachmentDelete.result.Type
+export declare namespace HarpiaAttachmentDelete {
+  export type Variables = typeof HarpiaAttachmentDelete.variables.Type
+  export type Result = typeof HarpiaAttachmentDelete.result.Type
 }
 
 /** The result of a label mutation, containing the created or updated label and a success indicator. */
@@ -1552,8 +1552,8 @@ export const IssueLabelPayload = Schema.Struct({
 })
 export interface IssueLabelPayload extends Schema.Struct.Type<typeof IssueLabelPayload.fields> {}
 
-/** `mutation T3LabelCreate` */
-export const T3LabelCreate = GraphQL.mutation("T3LabelCreate", {
+/** `mutation HarpiaLabelCreate` */
+export const HarpiaLabelCreate = GraphQL.mutation("HarpiaLabelCreate", {
   document: {
     variables: [
       { name: "input", body: "IssueLabelCreateInput!" }
@@ -1574,19 +1574,19 @@ export const T3LabelCreate = GraphQL.mutation("T3LabelCreate", {
     issueLabelCreate: IssueLabelPayload
   })
 })
-export declare namespace T3LabelCreate {
-  export type Variables = typeof T3LabelCreate.variables.Type
-  export type Result = typeof T3LabelCreate.result.Type
+export declare namespace HarpiaLabelCreate {
+  export type Variables = typeof HarpiaLabelCreate.variables.Type
+  export type Result = typeof HarpiaLabelCreate.result.Type
 }
 
-export const T3ProjectsProjectsProjectConnection = Schema.Struct({
+export const HarpiaProjectsProjectsProjectConnection = Schema.Struct({
   nodes: Schema.Array(LinearProjectSummary),
   pageInfo: LinearPageInfo
 })
-export interface T3ProjectsProjectsProjectConnection extends Schema.Struct.Type<typeof T3ProjectsProjectsProjectConnection.fields> {}
+export interface HarpiaProjectsProjectsProjectConnection extends Schema.Struct.Type<typeof HarpiaProjectsProjectsProjectConnection.fields> {}
 
-/** `query T3Projects` */
-export const T3Projects = GraphQL.query("T3Projects", {
+/** `query HarpiaProjects` */
+export const HarpiaProjects = GraphQL.query("HarpiaProjects", {
   document: {
     variables: [
       { name: "first", body: "Int!" },
@@ -1609,12 +1609,12 @@ export const T3Projects = GraphQL.query("T3Projects", {
   },
   result: Schema.Struct({
     /** Returns all projects in the workspace, with optional filtering and sorting. */
-    projects: T3ProjectsProjectsProjectConnection
+    projects: HarpiaProjectsProjectsProjectConnection
   })
 })
-export declare namespace T3Projects {
-  export type Variables = typeof T3Projects.variables.Type
-  export type Result = typeof T3Projects.result.Type
+export declare namespace HarpiaProjects {
+  export type Variables = typeof HarpiaProjects.variables.Type
+  export type Result = typeof HarpiaProjects.result.Type
 }
 
 export const ProjectIssuesIssueConnection = Schema.Struct({
@@ -1623,17 +1623,17 @@ export const ProjectIssuesIssueConnection = Schema.Struct({
 export interface ProjectIssuesIssueConnection extends Schema.Struct.Type<typeof ProjectIssuesIssueConnection.fields> {}
 
 /** A project is a collection of issues working toward a shared goal. Projects have start and target dates, milestones, status tracking, and progress metrics. They can span multiple teams and be grouped under initiatives. */
-export const T3ProjectProjectProject = Schema.Struct({
+export const HarpiaProjectProjectProject = Schema.Struct({
   ...LinearProjectSummary.fields,
   /** The project's content in markdown format. */
   content: Schema.NullOr(Schema.String),
   /** Issues associated with the project. */
   issues: ProjectIssuesIssueConnection
 })
-export interface T3ProjectProjectProject extends Schema.Struct.Type<typeof T3ProjectProjectProject.fields> {}
+export interface HarpiaProjectProjectProject extends Schema.Struct.Type<typeof HarpiaProjectProjectProject.fields> {}
 
-/** `query T3Project` */
-export const T3Project = GraphQL.query("T3Project", {
+/** `query HarpiaProject` */
+export const HarpiaProject = GraphQL.query("HarpiaProject", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -1655,12 +1655,12 @@ export const T3Project = GraphQL.query("T3Project", {
   },
   result: Schema.Struct({
     /** Returns a single project by its identifier or URL slug. */
-    project: T3ProjectProjectProject
+    project: HarpiaProjectProjectProject
   })
 })
-export declare namespace T3Project {
-  export type Variables = typeof T3Project.variables.Type
-  export type Result = typeof T3Project.result.Type
+export declare namespace HarpiaProject {
+  export type Variables = typeof HarpiaProject.variables.Type
+  export type Result = typeof HarpiaProject.result.Type
 }
 
 /** The result of a project mutation. */
@@ -1672,8 +1672,8 @@ export const ProjectPayload = Schema.Struct({
 })
 export interface ProjectPayload extends Schema.Struct.Type<typeof ProjectPayload.fields> {}
 
-/** `mutation T3ProjectCreate` */
-export const T3ProjectCreate = GraphQL.mutation("T3ProjectCreate", {
+/** `mutation HarpiaProjectCreate` */
+export const HarpiaProjectCreate = GraphQL.mutation("HarpiaProjectCreate", {
   document: {
     variables: [
       { name: "input", body: "ProjectCreateInput!" }
@@ -1694,13 +1694,13 @@ export const T3ProjectCreate = GraphQL.mutation("T3ProjectCreate", {
     projectCreate: ProjectPayload
   })
 })
-export declare namespace T3ProjectCreate {
-  export type Variables = typeof T3ProjectCreate.variables.Type
-  export type Result = typeof T3ProjectCreate.result.Type
+export declare namespace HarpiaProjectCreate {
+  export type Variables = typeof HarpiaProjectCreate.variables.Type
+  export type Result = typeof HarpiaProjectCreate.result.Type
 }
 
-/** `mutation T3ProjectUpdate` */
-export const T3ProjectUpdate = GraphQL.mutation("T3ProjectUpdate", {
+/** `mutation HarpiaProjectUpdate` */
+export const HarpiaProjectUpdate = GraphQL.mutation("HarpiaProjectUpdate", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -1723,9 +1723,9 @@ export const T3ProjectUpdate = GraphQL.mutation("T3ProjectUpdate", {
     projectUpdate: ProjectPayload
   })
 })
-export declare namespace T3ProjectUpdate {
-  export type Variables = typeof T3ProjectUpdate.variables.Type
-  export type Result = typeof T3ProjectUpdate.result.Type
+export declare namespace HarpiaProjectUpdate {
+  export type Variables = typeof HarpiaProjectUpdate.variables.Type
+  export type Result = typeof HarpiaProjectUpdate.result.Type
 }
 
 export const CycleConnection = Schema.Struct({
@@ -1734,8 +1734,8 @@ export const CycleConnection = Schema.Struct({
 })
 export interface CycleConnection extends Schema.Struct.Type<typeof CycleConnection.fields> {}
 
-/** `query T3Cycles` */
-export const T3Cycles = GraphQL.query("T3Cycles", {
+/** `query HarpiaCycles` */
+export const HarpiaCycles = GraphQL.query("HarpiaCycles", {
   document: {
     variables: [
       { name: "first", body: "Int!" },
@@ -1760,9 +1760,9 @@ export const T3Cycles = GraphQL.query("T3Cycles", {
     cycles: CycleConnection
   })
 })
-export declare namespace T3Cycles {
-  export type Variables = typeof T3Cycles.variables.Type
-  export type Result = typeof T3Cycles.result.Type
+export declare namespace HarpiaCycles {
+  export type Variables = typeof HarpiaCycles.variables.Type
+  export type Result = typeof HarpiaCycles.result.Type
 }
 
 /** A user that belongs to a workspace. Users can have different roles (admin, member, guest, or app) that determine their level of access. Users can be members of multiple teams, and can be active or deactivated. Guest users have limited access scoped to specific teams they are invited to. */
@@ -1781,8 +1781,8 @@ export const UsersUserConnection = Schema.Struct({
 })
 export interface UsersUserConnection extends Schema.Struct.Type<typeof UsersUserConnection.fields> {}
 
-/** `query T3Users` */
-export const T3Users = GraphQL.query("T3Users", {
+/** `query HarpiaUsers` */
+export const HarpiaUsers = GraphQL.query("HarpiaUsers", {
   document: {
     variables: [
       { name: "first", body: "Int!" },
@@ -1807,9 +1807,9 @@ export const T3Users = GraphQL.query("T3Users", {
     users: UsersUserConnection
   })
 })
-export declare namespace T3Users {
-  export type Variables = typeof T3Users.variables.Type
-  export type Result = typeof T3Users.result.Type
+export declare namespace HarpiaUsers {
+  export type Variables = typeof HarpiaUsers.variables.Type
+  export type Result = typeof HarpiaUsers.result.Type
 }
 
 export const DocumentConnection = Schema.Struct({
@@ -1818,8 +1818,8 @@ export const DocumentConnection = Schema.Struct({
 })
 export interface DocumentConnection extends Schema.Struct.Type<typeof DocumentConnection.fields> {}
 
-/** `query T3Documents` */
-export const T3Documents = GraphQL.query("T3Documents", {
+/** `query HarpiaDocuments` */
+export const HarpiaDocuments = GraphQL.query("HarpiaDocuments", {
   document: {
     variables: [
       { name: "first", body: "Int!" },
@@ -1845,9 +1845,9 @@ export const T3Documents = GraphQL.query("T3Documents", {
     documents: DocumentConnection
   })
 })
-export declare namespace T3Documents {
-  export type Variables = typeof T3Documents.variables.Type
-  export type Result = typeof T3Documents.result.Type
+export declare namespace HarpiaDocuments {
+  export type Variables = typeof HarpiaDocuments.variables.Type
+  export type Result = typeof HarpiaDocuments.result.Type
 }
 
 /** A rich-text document that lives within a project, initiative, team, issue, release, or cycle. Documents support collaborative editing via ProseMirror/Yjs and store their content in a separate DocumentContent entity. Each document is associated with exactly one parent entity. */
@@ -1858,8 +1858,8 @@ export const Document = Schema.Struct({
 })
 export interface Document extends Schema.Struct.Type<typeof Document.fields> {}
 
-/** `query T3Document` */
-export const T3Document = GraphQL.query("T3Document", {
+/** `query HarpiaDocument` */
+export const HarpiaDocument = GraphQL.query("HarpiaDocument", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -1880,9 +1880,9 @@ export const T3Document = GraphQL.query("T3Document", {
     document: Document
   })
 })
-export declare namespace T3Document {
-  export type Variables = typeof T3Document.variables.Type
-  export type Result = typeof T3Document.result.Type
+export declare namespace HarpiaDocument {
+  export type Variables = typeof HarpiaDocument.variables.Type
+  export type Result = typeof HarpiaDocument.result.Type
 }
 
 /** The result of a document mutation. */
@@ -1894,8 +1894,8 @@ export const DocumentPayload = Schema.Struct({
 })
 export interface DocumentPayload extends Schema.Struct.Type<typeof DocumentPayload.fields> {}
 
-/** `mutation T3DocumentCreate` */
-export const T3DocumentCreate = GraphQL.mutation("T3DocumentCreate", {
+/** `mutation HarpiaDocumentCreate` */
+export const HarpiaDocumentCreate = GraphQL.mutation("HarpiaDocumentCreate", {
   document: {
     variables: [
       { name: "input", body: "DocumentCreateInput!" }
@@ -1916,13 +1916,13 @@ export const T3DocumentCreate = GraphQL.mutation("T3DocumentCreate", {
     documentCreate: DocumentPayload
   })
 })
-export declare namespace T3DocumentCreate {
-  export type Variables = typeof T3DocumentCreate.variables.Type
-  export type Result = typeof T3DocumentCreate.result.Type
+export declare namespace HarpiaDocumentCreate {
+  export type Variables = typeof HarpiaDocumentCreate.variables.Type
+  export type Result = typeof HarpiaDocumentCreate.result.Type
 }
 
-/** `mutation T3DocumentUpdate` */
-export const T3DocumentUpdate = GraphQL.mutation("T3DocumentUpdate", {
+/** `mutation HarpiaDocumentUpdate` */
+export const HarpiaDocumentUpdate = GraphQL.mutation("HarpiaDocumentUpdate", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -1945,9 +1945,9 @@ export const T3DocumentUpdate = GraphQL.mutation("T3DocumentUpdate", {
     documentUpdate: DocumentPayload
   })
 })
-export declare namespace T3DocumentUpdate {
-  export type Variables = typeof T3DocumentUpdate.variables.Type
-  export type Result = typeof T3DocumentUpdate.result.Type
+export declare namespace HarpiaDocumentUpdate {
+  export type Variables = typeof HarpiaDocumentUpdate.variables.Type
+  export type Result = typeof HarpiaDocumentUpdate.result.Type
 }
 
 /** A generic payload return from entity archive mutations. */
@@ -1957,8 +1957,8 @@ export const DocumentArchivePayload = Schema.Struct({
 })
 export interface DocumentArchivePayload extends Schema.Struct.Type<typeof DocumentArchivePayload.fields> {}
 
-/** `mutation T3DocumentDelete` */
-export const T3DocumentDelete = GraphQL.mutation("T3DocumentDelete", {
+/** `mutation HarpiaDocumentDelete` */
+export const HarpiaDocumentDelete = GraphQL.mutation("HarpiaDocumentDelete", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -1976,13 +1976,13 @@ export const T3DocumentDelete = GraphQL.mutation("T3DocumentDelete", {
     documentDelete: DocumentArchivePayload
   })
 })
-export declare namespace T3DocumentDelete {
-  export type Variables = typeof T3DocumentDelete.variables.Type
-  export type Result = typeof T3DocumentDelete.result.Type
+export declare namespace HarpiaDocumentDelete {
+  export type Variables = typeof HarpiaDocumentDelete.variables.Type
+  export type Result = typeof HarpiaDocumentDelete.result.Type
 }
 
-/** `mutation T3DocumentUnarchive` */
-export const T3DocumentUnarchive = GraphQL.mutation("T3DocumentUnarchive", {
+/** `mutation HarpiaDocumentUnarchive` */
+export const HarpiaDocumentUnarchive = GraphQL.mutation("HarpiaDocumentUnarchive", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -2000,9 +2000,9 @@ export const T3DocumentUnarchive = GraphQL.mutation("T3DocumentUnarchive", {
     documentUnarchive: DocumentArchivePayload
   })
 })
-export declare namespace T3DocumentUnarchive {
-  export type Variables = typeof T3DocumentUnarchive.variables.Type
-  export type Result = typeof T3DocumentUnarchive.result.Type
+export declare namespace HarpiaDocumentUnarchive {
+  export type Variables = typeof HarpiaDocumentUnarchive.variables.Type
+  export type Result = typeof HarpiaDocumentUnarchive.result.Type
 }
 
 export const UploadFileHeader = Schema.Struct({
@@ -2038,8 +2038,8 @@ export const UploadPayload = Schema.Struct({
 })
 export interface UploadPayload extends Schema.Struct.Type<typeof UploadPayload.fields> {}
 
-/** `mutation T3FileUpload` */
-export const T3FileUpload = GraphQL.mutation("T3FileUpload", {
+/** `mutation HarpiaFileUpload` */
+export const HarpiaFileUpload = GraphQL.mutation("HarpiaFileUpload", {
   document: {
     variables: [
       { name: "contentType", body: "String!" },
@@ -2063,9 +2063,9 @@ export const T3FileUpload = GraphQL.mutation("T3FileUpload", {
     fileUpload: UploadPayload
   })
 })
-export declare namespace T3FileUpload {
-  export type Variables = typeof T3FileUpload.variables.Type
-  export type Result = typeof T3FileUpload.result.Type
+export declare namespace HarpiaFileUpload {
+  export type Variables = typeof HarpiaFileUpload.variables.Type
+  export type Result = typeof HarpiaFileUpload.result.Type
 }
 
 /** An attachment linking external content to an issue. Attachments represent connections to external resources such as GitHub pull requests, Slack messages, Zendesk tickets, Figma files, Sentry issues, Intercom conversations, and plain URLs. Each attachment has a title and subtitle displayed in the Linear UI, a URL serving as both the link destination and unique identifier per issue, and optional metadata specific to the source integration. */
@@ -2090,8 +2090,8 @@ export const AttachmentUpdateAttachmentPayload = Schema.Struct({
 })
 export interface AttachmentUpdateAttachmentPayload extends Schema.Struct.Type<typeof AttachmentUpdateAttachmentPayload.fields> {}
 
-/** `mutation T3AttachmentUpdate` */
-export const T3AttachmentUpdate = GraphQL.mutation("T3AttachmentUpdate", {
+/** `mutation HarpiaAttachmentUpdate` */
+export const HarpiaAttachmentUpdate = GraphQL.mutation("HarpiaAttachmentUpdate", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -2111,9 +2111,9 @@ export const T3AttachmentUpdate = GraphQL.mutation("T3AttachmentUpdate", {
     attachmentUpdate: AttachmentUpdateAttachmentPayload
   })
 })
-export declare namespace T3AttachmentUpdate {
-  export type Variables = typeof T3AttachmentUpdate.variables.Type
-  export type Result = typeof T3AttachmentUpdate.result.Type
+export declare namespace HarpiaAttachmentUpdate {
+  export type Variables = typeof HarpiaAttachmentUpdate.variables.Type
+  export type Result = typeof HarpiaAttachmentUpdate.result.Type
 }
 
 export const IssueSearchResult = Schema.Struct({
@@ -2161,8 +2161,8 @@ export const IssueSearchPayload = Schema.Struct({
 })
 export interface IssueSearchPayload extends Schema.Struct.Type<typeof IssueSearchPayload.fields> {}
 
-/** `query T3SearchIssues` */
-export const T3SearchIssues = GraphQL.query("T3SearchIssues", {
+/** `query HarpiaSearchIssues` */
+export const HarpiaSearchIssues = GraphQL.query("HarpiaSearchIssues", {
   document: {
     variables: [
       { name: "term", body: "String!" },
@@ -2195,13 +2195,13 @@ export const T3SearchIssues = GraphQL.query("T3SearchIssues", {
     searchIssues: IssueSearchPayload
   })
 })
-export declare namespace T3SearchIssues {
-  export type Variables = typeof T3SearchIssues.variables.Type
-  export type Result = typeof T3SearchIssues.result.Type
+export declare namespace HarpiaSearchIssues {
+  export type Variables = typeof HarpiaSearchIssues.variables.Type
+  export type Result = typeof HarpiaSearchIssues.result.Type
 }
 
-/** `mutation T3IssueUnarchive` */
-export const T3IssueUnarchive = GraphQL.mutation("T3IssueUnarchive", {
+/** `mutation HarpiaIssueUnarchive` */
+export const HarpiaIssueUnarchive = GraphQL.mutation("HarpiaIssueUnarchive", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -2219,9 +2219,9 @@ export const T3IssueUnarchive = GraphQL.mutation("T3IssueUnarchive", {
     issueUnarchive: IssueArchivePayload
   })
 })
-export declare namespace T3IssueUnarchive {
-  export type Variables = typeof T3IssueUnarchive.variables.Type
-  export type Result = typeof T3IssueUnarchive.result.Type
+export declare namespace HarpiaIssueUnarchive {
+  export type Variables = typeof HarpiaIssueUnarchive.variables.Type
+  export type Result = typeof HarpiaIssueUnarchive.result.Type
 }
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
@@ -2244,8 +2244,8 @@ export const IssueBatchPayload = Schema.Struct({
 })
 export interface IssueBatchPayload extends Schema.Struct.Type<typeof IssueBatchPayload.fields> {}
 
-/** `mutation T3IssueBatchUpdate` */
-export const T3IssueBatchUpdate = GraphQL.mutation("T3IssueBatchUpdate", {
+/** `mutation HarpiaIssueBatchUpdate` */
+export const HarpiaIssueBatchUpdate = GraphQL.mutation("HarpiaIssueBatchUpdate", {
   document: {
     variables: [
       { name: "ids", body: "[UUID!]!" },
@@ -2265,13 +2265,13 @@ export const T3IssueBatchUpdate = GraphQL.mutation("T3IssueBatchUpdate", {
     issueBatchUpdate: IssueBatchPayload
   })
 })
-export declare namespace T3IssueBatchUpdate {
-  export type Variables = typeof T3IssueBatchUpdate.variables.Type
-  export type Result = typeof T3IssueBatchUpdate.result.Type
+export declare namespace HarpiaIssueBatchUpdate {
+  export type Variables = typeof HarpiaIssueBatchUpdate.variables.Type
+  export type Result = typeof HarpiaIssueBatchUpdate.result.Type
 }
 
-/** `mutation T3IssueSubscribe` */
-export const T3IssueSubscribe = GraphQL.mutation("T3IssueSubscribe", {
+/** `mutation HarpiaIssueSubscribe` */
+export const HarpiaIssueSubscribe = GraphQL.mutation("HarpiaIssueSubscribe", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -2289,13 +2289,13 @@ export const T3IssueSubscribe = GraphQL.mutation("T3IssueSubscribe", {
     issueSubscribe: IssueUpdateIssuePayload
   })
 })
-export declare namespace T3IssueSubscribe {
-  export type Variables = typeof T3IssueSubscribe.variables.Type
-  export type Result = typeof T3IssueSubscribe.result.Type
+export declare namespace HarpiaIssueSubscribe {
+  export type Variables = typeof HarpiaIssueSubscribe.variables.Type
+  export type Result = typeof HarpiaIssueSubscribe.result.Type
 }
 
-/** `mutation T3IssueUnsubscribe` */
-export const T3IssueUnsubscribe = GraphQL.mutation("T3IssueUnsubscribe", {
+/** `mutation HarpiaIssueUnsubscribe` */
+export const HarpiaIssueUnsubscribe = GraphQL.mutation("HarpiaIssueUnsubscribe", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -2313,9 +2313,9 @@ export const T3IssueUnsubscribe = GraphQL.mutation("T3IssueUnsubscribe", {
     issueUnsubscribe: IssueUpdateIssuePayload
   })
 })
-export declare namespace T3IssueUnsubscribe {
-  export type Variables = typeof T3IssueUnsubscribe.variables.Type
-  export type Result = typeof T3IssueUnsubscribe.result.Type
+export declare namespace HarpiaIssueUnsubscribe {
+  export type Variables = typeof HarpiaIssueUnsubscribe.variables.Type
+  export type Result = typeof HarpiaIssueUnsubscribe.result.Type
 }
 
 /** A comment associated with an issue, project update, initiative update, document content, post, project, or initiative. Comments support rich text (ProseMirror), emoji reactions, and threaded replies via parentId. Comments can be created by workspace users or by external users through integrations (e.g., Slack, Intercom). Each comment belongs to exactly one parent entity. */
@@ -2332,16 +2332,16 @@ export const CommentCreateCommentComment = Schema.Struct({
 export interface CommentCreateCommentComment extends Schema.Struct.Type<typeof CommentCreateCommentComment.fields> {}
 
 /** The result of a comment mutation. */
-export const T3CommentCreateRichCommentCreateCommentPayload = Schema.Struct({
+export const HarpiaCommentCreateRichCommentCreateCommentPayload = Schema.Struct({
   /** Whether the operation was successful. */
   success: Schema.Boolean,
   /** The comment that was created or updated. */
   comment: CommentCreateCommentComment
 })
-export interface T3CommentCreateRichCommentCreateCommentPayload extends Schema.Struct.Type<typeof T3CommentCreateRichCommentCreateCommentPayload.fields> {}
+export interface HarpiaCommentCreateRichCommentCreateCommentPayload extends Schema.Struct.Type<typeof HarpiaCommentCreateRichCommentCreateCommentPayload.fields> {}
 
-/** `mutation T3CommentCreateRich` */
-export const T3CommentCreateRich = GraphQL.mutation("T3CommentCreateRich", {
+/** `mutation HarpiaCommentCreateRich` */
+export const HarpiaCommentCreateRich = GraphQL.mutation("HarpiaCommentCreateRich", {
   document: {
     variables: [
       { name: "input", body: "CommentCreateInput!" }
@@ -2356,16 +2356,16 @@ export const T3CommentCreateRich = GraphQL.mutation("T3CommentCreateRich", {
   },
   result: Schema.Struct({
     /** Creates a new comment. */
-    commentCreate: T3CommentCreateRichCommentCreateCommentPayload
+    commentCreate: HarpiaCommentCreateRichCommentCreateCommentPayload
   })
 })
-export declare namespace T3CommentCreateRich {
-  export type Variables = typeof T3CommentCreateRich.variables.Type
-  export type Result = typeof T3CommentCreateRich.result.Type
+export declare namespace HarpiaCommentCreateRich {
+  export type Variables = typeof HarpiaCommentCreateRich.variables.Type
+  export type Result = typeof HarpiaCommentCreateRich.result.Type
 }
 
-/** `mutation T3CommentResolve` */
-export const T3CommentResolve = GraphQL.mutation("T3CommentResolve", {
+/** `mutation HarpiaCommentResolve` */
+export const HarpiaCommentResolve = GraphQL.mutation("HarpiaCommentResolve", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -2380,16 +2380,16 @@ export const T3CommentResolve = GraphQL.mutation("T3CommentResolve", {
   },
   result: Schema.Struct({
     /** Resolves a comment thread. Marks the root comment as resolved by the current user. */
-    commentResolve: T3CommentCreateCommentCreateCommentPayload
+    commentResolve: HarpiaCommentCreateCommentCreateCommentPayload
   })
 })
-export declare namespace T3CommentResolve {
-  export type Variables = typeof T3CommentResolve.variables.Type
-  export type Result = typeof T3CommentResolve.result.Type
+export declare namespace HarpiaCommentResolve {
+  export type Variables = typeof HarpiaCommentResolve.variables.Type
+  export type Result = typeof HarpiaCommentResolve.result.Type
 }
 
-/** `mutation T3CommentUnresolve` */
-export const T3CommentUnresolve = GraphQL.mutation("T3CommentUnresolve", {
+/** `mutation HarpiaCommentUnresolve` */
+export const HarpiaCommentUnresolve = GraphQL.mutation("HarpiaCommentUnresolve", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -2404,23 +2404,23 @@ export const T3CommentUnresolve = GraphQL.mutation("T3CommentUnresolve", {
   },
   result: Schema.Struct({
     /** Unresolves a previously resolved comment thread. Clears the resolved state on the root comment. */
-    commentUnresolve: T3CommentCreateCommentCreateCommentPayload
+    commentUnresolve: HarpiaCommentCreateCommentCreateCommentPayload
   })
 })
-export declare namespace T3CommentUnresolve {
-  export type Variables = typeof T3CommentUnresolve.variables.Type
-  export type Result = typeof T3CommentUnresolve.result.Type
+export declare namespace HarpiaCommentUnresolve {
+  export type Variables = typeof HarpiaCommentUnresolve.variables.Type
+  export type Result = typeof HarpiaCommentUnresolve.result.Type
 }
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
-export const T3IssueCommentsRichIssueIssue = Schema.Struct({
+export const HarpiaIssueCommentsRichIssueIssue = Schema.Struct({
   /** Comments associated with the issue, including inline comments on the issue's description. */
-  comments: T3IssueRichIssueCommentsCommentConnection
+  comments: HarpiaIssueRichIssueCommentsCommentConnection
 })
-export interface T3IssueCommentsRichIssueIssue extends Schema.Struct.Type<typeof T3IssueCommentsRichIssueIssue.fields> {}
+export interface HarpiaIssueCommentsRichIssueIssue extends Schema.Struct.Type<typeof HarpiaIssueCommentsRichIssueIssue.fields> {}
 
-/** `query T3IssueCommentsRich` */
-export const T3IssueCommentsRich = GraphQL.query("T3IssueCommentsRich", {
+/** `query HarpiaIssueCommentsRich` */
+export const HarpiaIssueCommentsRich = GraphQL.query("HarpiaIssueCommentsRich", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -2445,16 +2445,16 @@ export const T3IssueCommentsRich = GraphQL.query("T3IssueCommentsRich", {
   },
   result: Schema.Struct({
     /** One specific issue, looked up by its unique identifier. */
-    issue: T3IssueCommentsRichIssueIssue
+    issue: HarpiaIssueCommentsRichIssueIssue
   })
 })
-export declare namespace T3IssueCommentsRich {
-  export type Variables = typeof T3IssueCommentsRich.variables.Type
-  export type Result = typeof T3IssueCommentsRich.result.Type
+export declare namespace HarpiaIssueCommentsRich {
+  export type Variables = typeof HarpiaIssueCommentsRich.variables.Type
+  export type Result = typeof HarpiaIssueCommentsRich.result.Type
 }
 
-/** `mutation T3LabelUpdate` */
-export const T3LabelUpdate = GraphQL.mutation("T3LabelUpdate", {
+/** `mutation HarpiaLabelUpdate` */
+export const HarpiaLabelUpdate = GraphQL.mutation("HarpiaLabelUpdate", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -2477,13 +2477,13 @@ export const T3LabelUpdate = GraphQL.mutation("T3LabelUpdate", {
     issueLabelUpdate: IssueLabelPayload
   })
 })
-export declare namespace T3LabelUpdate {
-  export type Variables = typeof T3LabelUpdate.variables.Type
-  export type Result = typeof T3LabelUpdate.result.Type
+export declare namespace HarpiaLabelUpdate {
+  export type Variables = typeof HarpiaLabelUpdate.variables.Type
+  export type Result = typeof HarpiaLabelUpdate.result.Type
 }
 
-/** `mutation T3LabelDelete` */
-export const T3LabelDelete = GraphQL.mutation("T3LabelDelete", {
+/** `mutation HarpiaLabelDelete` */
+export const HarpiaLabelDelete = GraphQL.mutation("HarpiaLabelDelete", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -2501,9 +2501,9 @@ export const T3LabelDelete = GraphQL.mutation("T3LabelDelete", {
     issueLabelDelete: DeletePayload
   })
 })
-export declare namespace T3LabelDelete {
-  export type Variables = typeof T3LabelDelete.variables.Type
-  export type Result = typeof T3LabelDelete.result.Type
+export declare namespace HarpiaLabelDelete {
+  export type Variables = typeof HarpiaLabelDelete.variables.Type
+  export type Result = typeof HarpiaLabelDelete.result.Type
 }
 
 /** The result of a workflow state mutation, containing the created or updated state and a success indicator. */
@@ -2515,8 +2515,8 @@ export const WorkflowStatePayload = Schema.Struct({
 })
 export interface WorkflowStatePayload extends Schema.Struct.Type<typeof WorkflowStatePayload.fields> {}
 
-/** `mutation T3WorkflowStateCreate` */
-export const T3WorkflowStateCreate = GraphQL.mutation("T3WorkflowStateCreate", {
+/** `mutation HarpiaWorkflowStateCreate` */
+export const HarpiaWorkflowStateCreate = GraphQL.mutation("HarpiaWorkflowStateCreate", {
   document: {
     variables: [
       { name: "input", body: "WorkflowStateCreateInput!" }
@@ -2536,13 +2536,13 @@ export const T3WorkflowStateCreate = GraphQL.mutation("T3WorkflowStateCreate", {
     workflowStateCreate: WorkflowStatePayload
   })
 })
-export declare namespace T3WorkflowStateCreate {
-  export type Variables = typeof T3WorkflowStateCreate.variables.Type
-  export type Result = typeof T3WorkflowStateCreate.result.Type
+export declare namespace HarpiaWorkflowStateCreate {
+  export type Variables = typeof HarpiaWorkflowStateCreate.variables.Type
+  export type Result = typeof HarpiaWorkflowStateCreate.result.Type
 }
 
-/** `mutation T3WorkflowStateUpdate` */
-export const T3WorkflowStateUpdate = GraphQL.mutation("T3WorkflowStateUpdate", {
+/** `mutation HarpiaWorkflowStateUpdate` */
+export const HarpiaWorkflowStateUpdate = GraphQL.mutation("HarpiaWorkflowStateUpdate", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -2564,9 +2564,9 @@ export const T3WorkflowStateUpdate = GraphQL.mutation("T3WorkflowStateUpdate", {
     workflowStateUpdate: WorkflowStatePayload
   })
 })
-export declare namespace T3WorkflowStateUpdate {
-  export type Variables = typeof T3WorkflowStateUpdate.variables.Type
-  export type Result = typeof T3WorkflowStateUpdate.result.Type
+export declare namespace HarpiaWorkflowStateUpdate {
+  export type Variables = typeof HarpiaWorkflowStateUpdate.variables.Type
+  export type Result = typeof HarpiaWorkflowStateUpdate.result.Type
 }
 
 /** A generic payload return from entity archive mutations. */
@@ -2576,8 +2576,8 @@ export const WorkflowStateArchivePayload = Schema.Struct({
 })
 export interface WorkflowStateArchivePayload extends Schema.Struct.Type<typeof WorkflowStateArchivePayload.fields> {}
 
-/** `mutation T3WorkflowStateArchive` */
-export const T3WorkflowStateArchive = GraphQL.mutation("T3WorkflowStateArchive", {
+/** `mutation HarpiaWorkflowStateArchive` */
+export const HarpiaWorkflowStateArchive = GraphQL.mutation("HarpiaWorkflowStateArchive", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -2595,9 +2595,9 @@ export const T3WorkflowStateArchive = GraphQL.mutation("T3WorkflowStateArchive",
     workflowStateArchive: WorkflowStateArchivePayload
   })
 })
-export declare namespace T3WorkflowStateArchive {
-  export type Variables = typeof T3WorkflowStateArchive.variables.Type
-  export type Result = typeof T3WorkflowStateArchive.result.Type
+export declare namespace HarpiaWorkflowStateArchive {
+  export type Variables = typeof HarpiaWorkflowStateArchive.variables.Type
+  export type Result = typeof HarpiaWorkflowStateArchive.result.Type
 }
 
 /** A generic payload return from entity archive mutations. */
@@ -2607,8 +2607,8 @@ export const ProjectArchivePayload = Schema.Struct({
 })
 export interface ProjectArchivePayload extends Schema.Struct.Type<typeof ProjectArchivePayload.fields> {}
 
-/** `mutation T3ProjectArchive` */
-export const T3ProjectArchive = GraphQL.mutation("T3ProjectArchive", {
+/** `mutation HarpiaProjectArchive` */
+export const HarpiaProjectArchive = GraphQL.mutation("HarpiaProjectArchive", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -2630,13 +2630,13 @@ export const T3ProjectArchive = GraphQL.mutation("T3ProjectArchive", {
     projectArchive: ProjectArchivePayload
   })
 })
-export declare namespace T3ProjectArchive {
-  export type Variables = typeof T3ProjectArchive.variables.Type
-  export type Result = typeof T3ProjectArchive.result.Type
+export declare namespace HarpiaProjectArchive {
+  export type Variables = typeof HarpiaProjectArchive.variables.Type
+  export type Result = typeof HarpiaProjectArchive.result.Type
 }
 
-/** `mutation T3ProjectUnarchive` */
-export const T3ProjectUnarchive = GraphQL.mutation("T3ProjectUnarchive", {
+/** `mutation HarpiaProjectUnarchive` */
+export const HarpiaProjectUnarchive = GraphQL.mutation("HarpiaProjectUnarchive", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -2654,13 +2654,13 @@ export const T3ProjectUnarchive = GraphQL.mutation("T3ProjectUnarchive", {
     projectUnarchive: ProjectArchivePayload
   })
 })
-export declare namespace T3ProjectUnarchive {
-  export type Variables = typeof T3ProjectUnarchive.variables.Type
-  export type Result = typeof T3ProjectUnarchive.result.Type
+export declare namespace HarpiaProjectUnarchive {
+  export type Variables = typeof HarpiaProjectUnarchive.variables.Type
+  export type Result = typeof HarpiaProjectUnarchive.result.Type
 }
 
-/** `mutation T3ProjectDelete` */
-export const T3ProjectDelete = GraphQL.mutation("T3ProjectDelete", {
+/** `mutation HarpiaProjectDelete` */
+export const HarpiaProjectDelete = GraphQL.mutation("HarpiaProjectDelete", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -2678,9 +2678,9 @@ export const T3ProjectDelete = GraphQL.mutation("T3ProjectDelete", {
     projectDelete: ProjectArchivePayload
   })
 })
-export declare namespace T3ProjectDelete {
-  export type Variables = typeof T3ProjectDelete.variables.Type
-  export type Result = typeof T3ProjectDelete.result.Type
+export declare namespace HarpiaProjectDelete {
+  export type Variables = typeof HarpiaProjectDelete.variables.Type
+  export type Result = typeof HarpiaProjectDelete.result.Type
 }
 
 export const ProjectMilestoneConnection = Schema.Struct({
@@ -2689,8 +2689,8 @@ export const ProjectMilestoneConnection = Schema.Struct({
 })
 export interface ProjectMilestoneConnection extends Schema.Struct.Type<typeof ProjectMilestoneConnection.fields> {}
 
-/** `query T3ProjectMilestones` */
-export const T3ProjectMilestones = GraphQL.query("T3ProjectMilestones", {
+/** `query HarpiaProjectMilestones` */
+export const HarpiaProjectMilestones = GraphQL.query("HarpiaProjectMilestones", {
   document: {
     variables: [
       { name: "first", body: "Int!" },
@@ -2715,9 +2715,9 @@ export const T3ProjectMilestones = GraphQL.query("T3ProjectMilestones", {
     projectMilestones: ProjectMilestoneConnection
   })
 })
-export declare namespace T3ProjectMilestones {
-  export type Variables = typeof T3ProjectMilestones.variables.Type
-  export type Result = typeof T3ProjectMilestones.result.Type
+export declare namespace HarpiaProjectMilestones {
+  export type Variables = typeof HarpiaProjectMilestones.variables.Type
+  export type Result = typeof HarpiaProjectMilestones.result.Type
 }
 
 /** The result of a project milestone mutation. */
@@ -2729,8 +2729,8 @@ export const ProjectMilestonePayload = Schema.Struct({
 })
 export interface ProjectMilestonePayload extends Schema.Struct.Type<typeof ProjectMilestonePayload.fields> {}
 
-/** `mutation T3ProjectMilestoneCreate` */
-export const T3ProjectMilestoneCreate = GraphQL.mutation("T3ProjectMilestoneCreate", {
+/** `mutation HarpiaProjectMilestoneCreate` */
+export const HarpiaProjectMilestoneCreate = GraphQL.mutation("HarpiaProjectMilestoneCreate", {
   document: {
     variables: [
       { name: "input", body: "ProjectMilestoneCreateInput!" }
@@ -2750,13 +2750,13 @@ export const T3ProjectMilestoneCreate = GraphQL.mutation("T3ProjectMilestoneCrea
     projectMilestoneCreate: ProjectMilestonePayload
   })
 })
-export declare namespace T3ProjectMilestoneCreate {
-  export type Variables = typeof T3ProjectMilestoneCreate.variables.Type
-  export type Result = typeof T3ProjectMilestoneCreate.result.Type
+export declare namespace HarpiaProjectMilestoneCreate {
+  export type Variables = typeof HarpiaProjectMilestoneCreate.variables.Type
+  export type Result = typeof HarpiaProjectMilestoneCreate.result.Type
 }
 
-/** `mutation T3ProjectMilestoneUpdate` */
-export const T3ProjectMilestoneUpdate = GraphQL.mutation("T3ProjectMilestoneUpdate", {
+/** `mutation HarpiaProjectMilestoneUpdate` */
+export const HarpiaProjectMilestoneUpdate = GraphQL.mutation("HarpiaProjectMilestoneUpdate", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -2778,13 +2778,13 @@ export const T3ProjectMilestoneUpdate = GraphQL.mutation("T3ProjectMilestoneUpda
     projectMilestoneUpdate: ProjectMilestonePayload
   })
 })
-export declare namespace T3ProjectMilestoneUpdate {
-  export type Variables = typeof T3ProjectMilestoneUpdate.variables.Type
-  export type Result = typeof T3ProjectMilestoneUpdate.result.Type
+export declare namespace HarpiaProjectMilestoneUpdate {
+  export type Variables = typeof HarpiaProjectMilestoneUpdate.variables.Type
+  export type Result = typeof HarpiaProjectMilestoneUpdate.result.Type
 }
 
-/** `mutation T3ProjectMilestoneDelete` */
-export const T3ProjectMilestoneDelete = GraphQL.mutation("T3ProjectMilestoneDelete", {
+/** `mutation HarpiaProjectMilestoneDelete` */
+export const HarpiaProjectMilestoneDelete = GraphQL.mutation("HarpiaProjectMilestoneDelete", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -2802,9 +2802,9 @@ export const T3ProjectMilestoneDelete = GraphQL.mutation("T3ProjectMilestoneDele
     projectMilestoneDelete: DeletePayload
   })
 })
-export declare namespace T3ProjectMilestoneDelete {
-  export type Variables = typeof T3ProjectMilestoneDelete.variables.Type
-  export type Result = typeof T3ProjectMilestoneDelete.result.Type
+export declare namespace HarpiaProjectMilestoneDelete {
+  export type Variables = typeof HarpiaProjectMilestoneDelete.variables.Type
+  export type Result = typeof HarpiaProjectMilestoneDelete.result.Type
 }
 
 export const ProjectUpdateConnection = Schema.Struct({
@@ -2813,8 +2813,8 @@ export const ProjectUpdateConnection = Schema.Struct({
 })
 export interface ProjectUpdateConnection extends Schema.Struct.Type<typeof ProjectUpdateConnection.fields> {}
 
-/** `query T3ProjectUpdates` */
-export const T3ProjectUpdates = GraphQL.query("T3ProjectUpdates", {
+/** `query HarpiaProjectUpdates` */
+export const HarpiaProjectUpdates = GraphQL.query("HarpiaProjectUpdates", {
   document: {
     variables: [
       { name: "first", body: "Int!" },
@@ -2840,9 +2840,9 @@ export const T3ProjectUpdates = GraphQL.query("T3ProjectUpdates", {
     projectUpdates: ProjectUpdateConnection
   })
 })
-export declare namespace T3ProjectUpdates {
-  export type Variables = typeof T3ProjectUpdates.variables.Type
-  export type Result = typeof T3ProjectUpdates.result.Type
+export declare namespace HarpiaProjectUpdates {
+  export type Variables = typeof HarpiaProjectUpdates.variables.Type
+  export type Result = typeof HarpiaProjectUpdates.result.Type
 }
 
 /** The result of a project update mutation. */
@@ -2854,8 +2854,8 @@ export const ProjectUpdatePayload = Schema.Struct({
 })
 export interface ProjectUpdatePayload extends Schema.Struct.Type<typeof ProjectUpdatePayload.fields> {}
 
-/** `mutation T3ProjectUpdateCreate` */
-export const T3ProjectUpdateCreate = GraphQL.mutation("T3ProjectUpdateCreate", {
+/** `mutation HarpiaProjectUpdateCreate` */
+export const HarpiaProjectUpdateCreate = GraphQL.mutation("HarpiaProjectUpdateCreate", {
   document: {
     variables: [
       { name: "input", body: "ProjectUpdateCreateInput!" }
@@ -2876,13 +2876,13 @@ export const T3ProjectUpdateCreate = GraphQL.mutation("T3ProjectUpdateCreate", {
     projectUpdateCreate: ProjectUpdatePayload
   })
 })
-export declare namespace T3ProjectUpdateCreate {
-  export type Variables = typeof T3ProjectUpdateCreate.variables.Type
-  export type Result = typeof T3ProjectUpdateCreate.result.Type
+export declare namespace HarpiaProjectUpdateCreate {
+  export type Variables = typeof HarpiaProjectUpdateCreate.variables.Type
+  export type Result = typeof HarpiaProjectUpdateCreate.result.Type
 }
 
-/** `mutation T3ProjectUpdateUpdate` */
-export const T3ProjectUpdateUpdate = GraphQL.mutation("T3ProjectUpdateUpdate", {
+/** `mutation HarpiaProjectUpdateUpdate` */
+export const HarpiaProjectUpdateUpdate = GraphQL.mutation("HarpiaProjectUpdateUpdate", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -2905,9 +2905,9 @@ export const T3ProjectUpdateUpdate = GraphQL.mutation("T3ProjectUpdateUpdate", {
     projectUpdateUpdate: ProjectUpdatePayload
   })
 })
-export declare namespace T3ProjectUpdateUpdate {
-  export type Variables = typeof T3ProjectUpdateUpdate.variables.Type
-  export type Result = typeof T3ProjectUpdateUpdate.result.Type
+export declare namespace HarpiaProjectUpdateUpdate {
+  export type Variables = typeof HarpiaProjectUpdateUpdate.variables.Type
+  export type Result = typeof HarpiaProjectUpdateUpdate.result.Type
 }
 
 /** A generic payload return from entity archive mutations. */
@@ -2917,8 +2917,8 @@ export const ProjectUpdateArchivePayload = Schema.Struct({
 })
 export interface ProjectUpdateArchivePayload extends Schema.Struct.Type<typeof ProjectUpdateArchivePayload.fields> {}
 
-/** `mutation T3ProjectUpdateArchive` */
-export const T3ProjectUpdateArchive = GraphQL.mutation("T3ProjectUpdateArchive", {
+/** `mutation HarpiaProjectUpdateArchive` */
+export const HarpiaProjectUpdateArchive = GraphQL.mutation("HarpiaProjectUpdateArchive", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -2936,13 +2936,13 @@ export const T3ProjectUpdateArchive = GraphQL.mutation("T3ProjectUpdateArchive",
     projectUpdateArchive: ProjectUpdateArchivePayload
   })
 })
-export declare namespace T3ProjectUpdateArchive {
-  export type Variables = typeof T3ProjectUpdateArchive.variables.Type
-  export type Result = typeof T3ProjectUpdateArchive.result.Type
+export declare namespace HarpiaProjectUpdateArchive {
+  export type Variables = typeof HarpiaProjectUpdateArchive.variables.Type
+  export type Result = typeof HarpiaProjectUpdateArchive.result.Type
 }
 
 /** A time-boxed iteration (similar to a sprint) used for planning and tracking work. Cycles belong to a team and have defined start and end dates. Issues are assigned to cycles for time-based planning, and progress is tracked via completed, in-progress, and total scope. Cycles are automatically completed when their end date passes, and uncompleted issues can be carried over to the next cycle. */
-export const T3CycleCycleCycle = Schema.Struct({
+export const HarpiaCycleCycleCycle = Schema.Struct({
   ...LinearCycleSummary.fields,
   /** The description of the cycle. */
   description: Schema.NullOr(Schema.String),
@@ -2951,10 +2951,10 @@ export const T3CycleCycleCycle = Schema.Struct({
   /** Issues that are currently assigned to this cycle. */
   issues: ProjectIssuesIssueConnection
 })
-export interface T3CycleCycleCycle extends Schema.Struct.Type<typeof T3CycleCycleCycle.fields> {}
+export interface HarpiaCycleCycleCycle extends Schema.Struct.Type<typeof HarpiaCycleCycleCycle.fields> {}
 
-/** `query T3Cycle` */
-export const T3Cycle = GraphQL.query("T3Cycle", {
+/** `query HarpiaCycle` */
+export const HarpiaCycle = GraphQL.query("HarpiaCycle", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -2976,12 +2976,12 @@ export const T3Cycle = GraphQL.query("T3Cycle", {
   },
   result: Schema.Struct({
     /** One specific cycle, looked up by ID or slug. */
-    cycle: T3CycleCycleCycle
+    cycle: HarpiaCycleCycleCycle
   })
 })
-export declare namespace T3Cycle {
-  export type Variables = typeof T3Cycle.variables.Type
-  export type Result = typeof T3Cycle.result.Type
+export declare namespace HarpiaCycle {
+  export type Variables = typeof HarpiaCycle.variables.Type
+  export type Result = typeof HarpiaCycle.result.Type
 }
 
 /** The payload returned by cycle mutations. */
@@ -2993,8 +2993,8 @@ export const CyclePayload = Schema.Struct({
 })
 export interface CyclePayload extends Schema.Struct.Type<typeof CyclePayload.fields> {}
 
-/** `mutation T3CycleUpdate` */
-export const T3CycleUpdate = GraphQL.mutation("T3CycleUpdate", {
+/** `mutation HarpiaCycleUpdate` */
+export const HarpiaCycleUpdate = GraphQL.mutation("HarpiaCycleUpdate", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -3016,9 +3016,9 @@ export const T3CycleUpdate = GraphQL.mutation("T3CycleUpdate", {
     cycleUpdate: CyclePayload
   })
 })
-export declare namespace T3CycleUpdate {
-  export type Variables = typeof T3CycleUpdate.variables.Type
-  export type Result = typeof T3CycleUpdate.result.Type
+export declare namespace HarpiaCycleUpdate {
+  export type Variables = typeof HarpiaCycleUpdate.variables.Type
+  export type Result = typeof HarpiaCycleUpdate.result.Type
 }
 
 /** A generic payload return from entity archive mutations. */
@@ -3028,8 +3028,8 @@ export const CycleArchivePayload = Schema.Struct({
 })
 export interface CycleArchivePayload extends Schema.Struct.Type<typeof CycleArchivePayload.fields> {}
 
-/** `mutation T3CycleArchive` */
-export const T3CycleArchive = GraphQL.mutation("T3CycleArchive", {
+/** `mutation HarpiaCycleArchive` */
+export const HarpiaCycleArchive = GraphQL.mutation("HarpiaCycleArchive", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -3047,9 +3047,9 @@ export const T3CycleArchive = GraphQL.mutation("T3CycleArchive", {
     cycleArchive: CycleArchivePayload
   })
 })
-export declare namespace T3CycleArchive {
-  export type Variables = typeof T3CycleArchive.variables.Type
-  export type Result = typeof T3CycleArchive.result.Type
+export declare namespace HarpiaCycleArchive {
+  export type Variables = typeof HarpiaCycleArchive.variables.Type
+  export type Result = typeof HarpiaCycleArchive.result.Type
 }
 
 export const InitiativeConnection = Schema.Struct({
@@ -3058,8 +3058,8 @@ export const InitiativeConnection = Schema.Struct({
 })
 export interface InitiativeConnection extends Schema.Struct.Type<typeof InitiativeConnection.fields> {}
 
-/** `query T3Initiatives` */
-export const T3Initiatives = GraphQL.query("T3Initiatives", {
+/** `query HarpiaInitiatives` */
+export const HarpiaInitiatives = GraphQL.query("HarpiaInitiatives", {
   document: {
     variables: [
       { name: "first", body: "Int!" },
@@ -3085,9 +3085,9 @@ export const T3Initiatives = GraphQL.query("T3Initiatives", {
     initiatives: InitiativeConnection
   })
 })
-export declare namespace T3Initiatives {
-  export type Variables = typeof T3Initiatives.variables.Type
-  export type Result = typeof T3Initiatives.result.Type
+export declare namespace HarpiaInitiatives {
+  export type Variables = typeof HarpiaInitiatives.variables.Type
+  export type Result = typeof HarpiaInitiatives.result.Type
 }
 
 export const InitiativeProjectsProjectConnection = Schema.Struct({
@@ -3105,8 +3105,8 @@ export const Initiative = Schema.Struct({
 })
 export interface Initiative extends Schema.Struct.Type<typeof Initiative.fields> {}
 
-/** `query T3Initiative` */
-export const T3Initiative = GraphQL.query("T3Initiative", {
+/** `query HarpiaInitiative` */
+export const HarpiaInitiative = GraphQL.query("HarpiaInitiative", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -3128,9 +3128,9 @@ export const T3Initiative = GraphQL.query("T3Initiative", {
     initiative: Initiative
   })
 })
-export declare namespace T3Initiative {
-  export type Variables = typeof T3Initiative.variables.Type
-  export type Result = typeof T3Initiative.result.Type
+export declare namespace HarpiaInitiative {
+  export type Variables = typeof HarpiaInitiative.variables.Type
+  export type Result = typeof HarpiaInitiative.result.Type
 }
 
 /** The payload returned by the initiative mutations. */
@@ -3142,8 +3142,8 @@ export const InitiativePayload = Schema.Struct({
 })
 export interface InitiativePayload extends Schema.Struct.Type<typeof InitiativePayload.fields> {}
 
-/** `mutation T3InitiativeCreate` */
-export const T3InitiativeCreate = GraphQL.mutation("T3InitiativeCreate", {
+/** `mutation HarpiaInitiativeCreate` */
+export const HarpiaInitiativeCreate = GraphQL.mutation("HarpiaInitiativeCreate", {
   document: {
     variables: [
       { name: "input", body: "InitiativeCreateInput!" }
@@ -3164,13 +3164,13 @@ export const T3InitiativeCreate = GraphQL.mutation("T3InitiativeCreate", {
     initiativeCreate: InitiativePayload
   })
 })
-export declare namespace T3InitiativeCreate {
-  export type Variables = typeof T3InitiativeCreate.variables.Type
-  export type Result = typeof T3InitiativeCreate.result.Type
+export declare namespace HarpiaInitiativeCreate {
+  export type Variables = typeof HarpiaInitiativeCreate.variables.Type
+  export type Result = typeof HarpiaInitiativeCreate.result.Type
 }
 
-/** `mutation T3InitiativeUpdate` */
-export const T3InitiativeUpdate = GraphQL.mutation("T3InitiativeUpdate", {
+/** `mutation HarpiaInitiativeUpdate` */
+export const HarpiaInitiativeUpdate = GraphQL.mutation("HarpiaInitiativeUpdate", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -3193,13 +3193,13 @@ export const T3InitiativeUpdate = GraphQL.mutation("T3InitiativeUpdate", {
     initiativeUpdate: InitiativePayload
   })
 })
-export declare namespace T3InitiativeUpdate {
-  export type Variables = typeof T3InitiativeUpdate.variables.Type
-  export type Result = typeof T3InitiativeUpdate.result.Type
+export declare namespace HarpiaInitiativeUpdate {
+  export type Variables = typeof HarpiaInitiativeUpdate.variables.Type
+  export type Result = typeof HarpiaInitiativeUpdate.result.Type
 }
 
-/** `mutation T3InitiativeDelete` */
-export const T3InitiativeDelete = GraphQL.mutation("T3InitiativeDelete", {
+/** `mutation HarpiaInitiativeDelete` */
+export const HarpiaInitiativeDelete = GraphQL.mutation("HarpiaInitiativeDelete", {
   document: {
     variables: [
       { name: "id", body: "String!" }
@@ -3217,9 +3217,9 @@ export const T3InitiativeDelete = GraphQL.mutation("T3InitiativeDelete", {
     initiativeDelete: DeletePayload
   })
 })
-export declare namespace T3InitiativeDelete {
-  export type Variables = typeof T3InitiativeDelete.variables.Type
-  export type Result = typeof T3InitiativeDelete.result.Type
+export declare namespace HarpiaInitiativeDelete {
+  export type Variables = typeof HarpiaInitiativeDelete.variables.Type
+  export type Result = typeof HarpiaInitiativeDelete.result.Type
 }
 
 /** A custom view built from a saved filter, sort, and grouping configuration. Views can be personal (visible only to the owner) or shared with the entire workspace. They define which issues, projects, initiatives, or feed items are displayed and how they are organized. Views can optionally be scoped to a team, project, or initiative. */
@@ -3249,8 +3249,8 @@ export const CustomViewConnection = Schema.Struct({
 })
 export interface CustomViewConnection extends Schema.Struct.Type<typeof CustomViewConnection.fields> {}
 
-/** `query T3CustomViews` */
-export const T3CustomViews = GraphQL.query("T3CustomViews", {
+/** `query HarpiaCustomViews` */
+export const HarpiaCustomViews = GraphQL.query("HarpiaCustomViews", {
   document: {
     variables: [
       { name: "first", body: "Int!" },
@@ -3275,9 +3275,9 @@ export const T3CustomViews = GraphQL.query("T3CustomViews", {
     customViews: CustomViewConnection
   })
 })
-export declare namespace T3CustomViews {
-  export type Variables = typeof T3CustomViews.variables.Type
-  export type Result = typeof T3CustomViews.result.Type
+export declare namespace HarpiaCustomViews {
+  export type Variables = typeof HarpiaCustomViews.variables.Type
+  export type Result = typeof HarpiaCustomViews.result.Type
 }
 
 /** A notification delivered to a user's inbox. Notifications are created in response to activity in the workspace such as issue assignments, comments, mentions, and status changes. Each notification has a specific type that determines the associated entity (issue, project, document, etc.) and the nature of the event. Notifications can be read, snoozed, or archived by the user. */
@@ -3312,8 +3312,8 @@ export const NotificationConnection = Schema.Struct({
 })
 export interface NotificationConnection extends Schema.Struct.Type<typeof NotificationConnection.fields> {}
 
-/** `query T3Notifications` */
-export const T3Notifications = GraphQL.query("T3Notifications", {
+/** `query HarpiaNotifications` */
+export const HarpiaNotifications = GraphQL.query("HarpiaNotifications", {
   document: {
     variables: [
       { name: "first", body: "Int!" },
@@ -3338,9 +3338,9 @@ export const T3Notifications = GraphQL.query("T3Notifications", {
     notifications: NotificationConnection
   })
 })
-export declare namespace T3Notifications {
-  export type Variables = typeof T3Notifications.variables.Type
-  export type Result = typeof T3Notifications.result.Type
+export declare namespace HarpiaNotifications {
+  export type Variables = typeof HarpiaNotifications.variables.Type
+  export type Result = typeof HarpiaNotifications.result.Type
 }
 
 /** Return type for notification mutations. */
@@ -3350,8 +3350,8 @@ export const NotificationPayload = Schema.Struct({
 })
 export interface NotificationPayload extends Schema.Struct.Type<typeof NotificationPayload.fields> {}
 
-/** `mutation T3NotificationUpdate` */
-export const T3NotificationUpdate = GraphQL.mutation("T3NotificationUpdate", {
+/** `mutation HarpiaNotificationUpdate` */
+export const HarpiaNotificationUpdate = GraphQL.mutation("HarpiaNotificationUpdate", {
   document: {
     variables: [
       { name: "id", body: "String!" },
@@ -3371,10 +3371,10 @@ export const T3NotificationUpdate = GraphQL.mutation("T3NotificationUpdate", {
     notificationUpdate: NotificationPayload
   })
 })
-export declare namespace T3NotificationUpdate {
-  export type Variables = typeof T3NotificationUpdate.variables.Type
-  export type Result = typeof T3NotificationUpdate.result.Type
+export declare namespace HarpiaNotificationUpdate {
+  export type Variables = typeof HarpiaNotificationUpdate.variables.Type
+  export type Result = typeof HarpiaNotificationUpdate.result.Type
 }
 
 /** Every operation in LinearApi.graphql. */
-export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Issues, T3Issue, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions, T3IssueRich, T3IssueArchive, T3IssueDelete, T3CommentUpdate, T3CommentDelete, T3IssueRelationCreate, T3IssueRelationDelete, T3AttachmentCreate, T3AttachmentDelete, T3LabelCreate, T3Projects, T3Project, T3ProjectCreate, T3ProjectUpdate, T3Cycles, T3Users, T3Documents, T3Document, T3DocumentCreate, T3DocumentUpdate, T3DocumentDelete, T3DocumentUnarchive, T3FileUpload, T3AttachmentUpdate, T3SearchIssues, T3IssueUnarchive, T3IssueBatchUpdate, T3IssueSubscribe, T3IssueUnsubscribe, T3CommentCreateRich, T3CommentResolve, T3CommentUnresolve, T3IssueCommentsRich, T3LabelUpdate, T3LabelDelete, T3WorkflowStateCreate, T3WorkflowStateUpdate, T3WorkflowStateArchive, T3ProjectArchive, T3ProjectUnarchive, T3ProjectDelete, T3ProjectMilestones, T3ProjectMilestoneCreate, T3ProjectMilestoneUpdate, T3ProjectMilestoneDelete, T3ProjectUpdates, T3ProjectUpdateCreate, T3ProjectUpdateUpdate, T3ProjectUpdateArchive, T3Cycle, T3CycleUpdate, T3CycleArchive, T3Initiatives, T3Initiative, T3InitiativeCreate, T3InitiativeUpdate, T3InitiativeDelete, T3CustomViews, T3Notifications, T3NotificationUpdate)
+export const LinearApiGraphQLGroup = GraphQLGroup.make(HarpiaViewer, HarpiaIssues, HarpiaIssue, HarpiaComments, HarpiaTeam, HarpiaIssueCreate, HarpiaIssueUpdate, HarpiaCommentCreate, HarpiaReactionCreate, HarpiaReactionDelete, HarpiaIssueReactions, HarpiaCommentReactions, HarpiaIssueRich, HarpiaIssueArchive, HarpiaIssueDelete, HarpiaCommentUpdate, HarpiaCommentDelete, HarpiaIssueRelationCreate, HarpiaIssueRelationDelete, HarpiaAttachmentCreate, HarpiaAttachmentDelete, HarpiaLabelCreate, HarpiaProjects, HarpiaProject, HarpiaProjectCreate, HarpiaProjectUpdate, HarpiaCycles, HarpiaUsers, HarpiaDocuments, HarpiaDocument, HarpiaDocumentCreate, HarpiaDocumentUpdate, HarpiaDocumentDelete, HarpiaDocumentUnarchive, HarpiaFileUpload, HarpiaAttachmentUpdate, HarpiaSearchIssues, HarpiaIssueUnarchive, HarpiaIssueBatchUpdate, HarpiaIssueSubscribe, HarpiaIssueUnsubscribe, HarpiaCommentCreateRich, HarpiaCommentResolve, HarpiaCommentUnresolve, HarpiaIssueCommentsRich, HarpiaLabelUpdate, HarpiaLabelDelete, HarpiaWorkflowStateCreate, HarpiaWorkflowStateUpdate, HarpiaWorkflowStateArchive, HarpiaProjectArchive, HarpiaProjectUnarchive, HarpiaProjectDelete, HarpiaProjectMilestones, HarpiaProjectMilestoneCreate, HarpiaProjectMilestoneUpdate, HarpiaProjectMilestoneDelete, HarpiaProjectUpdates, HarpiaProjectUpdateCreate, HarpiaProjectUpdateUpdate, HarpiaProjectUpdateArchive, HarpiaCycle, HarpiaCycleUpdate, HarpiaCycleArchive, HarpiaInitiatives, HarpiaInitiative, HarpiaInitiativeCreate, HarpiaInitiativeUpdate, HarpiaInitiativeDelete, HarpiaCustomViews, HarpiaNotifications, HarpiaNotificationUpdate)

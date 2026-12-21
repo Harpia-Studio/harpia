@@ -22,7 +22,7 @@ import {
   toolGroupAction,
   workEntryViewedImagePath,
 } from "@harpia/client-runtime/work-log/presentation";
-import { t3ToolResultIndicatesFailure } from "@harpia/client-runtime/harpiaToolSummary";
+import { harpiaToolResultIndicatesFailure } from "@harpia/client-runtime/harpiaToolSummary";
 import {
   threadReadTarget,
   turnItemDetailRevision,
@@ -189,7 +189,7 @@ function threadReadStatus(
 ): ThreadReadStatus | null {
   const payload = entry.structuredPayload;
   if (payload?.type !== "dynamic_tool") return null;
-  if (t3ToolResultIndicatesFailure(payload.output)) return "failed";
+  if (harpiaToolResultIndicatesFailure(payload.output)) return "failed";
   for (const resolver of [resolve, undefined]) {
     for (const status of THREAD_READ_STATUSES) {
       const presentation = resolveWorkEntryToolPresentation(

@@ -47,8 +47,8 @@ import * as ProjectPolicyService from "./ProjectPolicyService.ts";
 const STRIPPED_GIT_HOOK_ENV_KEYS = new Set([
   "HARPIA_AGENT_SESSION",
   "HARPIA_THREAD_ID",
-  "T3_ALLOW_PROTECTED_COMMIT",
-  "T3_ALLOW_PROTECTED_PUSH",
+  "HARPIA_ALLOW_PROTECTED_COMMIT",
+  "HARPIA_ALLOW_PROTECTED_PUSH",
   "GIT_DIR",
   "GIT_WORK_TREE",
   "GIT_COMMON_DIR",
@@ -56,7 +56,7 @@ const STRIPPED_GIT_HOOK_ENV_KEYS = new Set([
 ]);
 
 const makePolicyLayer = (baseDir: string) => {
-  const configLayer = ServerConfig.layerTest(baseDir, { prefix: "t3-pyramid-policy-" });
+  const configLayer = ServerConfig.layerTest(baseDir, { prefix: "harpia-pyramid-policy-" });
   const secretStoreLayer = ServerSecretStore.layer.pipe(
     Layer.provide(configLayer),
     Layer.provide(NodeCrypto.layerSecureRandom),
@@ -372,7 +372,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pyramid-hooks-" });
+          const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-pyramid-hooks-" });
           const repoDir = path.join(rootDir, "my project repo");
           const worktreeDir = path.join(rootDir, "my linked worktree");
           yield* initRealRepo(repoDir);
@@ -380,7 +380,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           yield* Effect.gen(function* () {
             const policy = yield* ProjectPolicyService.ProjectPolicyService;
             const status = yield* policy.installGuardHook({ repoPath: repoDir });
-            expect(status.managedByT3).toBe(true);
+            expect(status.managedByHarpia).toBe(true);
             expect(status.upToDate).toBe(true);
 
             for (const kind of ["pre-push", "pre-commit", "post-merge"] as const) {
@@ -392,7 +392,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           }).pipe(Effect.provide(makePolicyLayer(rootDir)));
 
           // 1. Primary checkout `main` blocks AI agent commits (`HARPIA_AGENT_SESSION=1`) unless
-          // T3_ALLOW_PROTECTED_COMMIT=1, while human terminal commits remain allowed.
+          // HARPIA_ALLOW_PROTECTED_COMMIT=1, while human terminal commits remain allowed.
           yield* fs.writeFileString(path.join(repoDir, "README.md"), "blocked main\n");
           expect((yield* runRealGit(repoDir, ["add", "README.md"])).exitCode).toBe(0);
           const blockedMain = yield* runRealGit(repoDir, ["commit", "-m", "blocked on main"], {
@@ -401,11 +401,11 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           expect(blockedMain.exitCode).not.toBe(0);
           expect(blockedMain.stderr).toContain("harpia_worktree_handoff");
           expect(blockedMain.stderr).toContain("harpia_worktree_land");
-          expect(blockedMain.stderr).toContain("T3_ALLOW_PROTECTED_COMMIT=1");
+          expect(blockedMain.stderr).toContain("HARPIA_ALLOW_PROTECTED_COMMIT=1");
 
           const overrideMain = yield* runRealGit(repoDir, ["commit", "-m", "override main"], {
             HARPIA_AGENT_SESSION: "1",
-            T3_ALLOW_PROTECTED_COMMIT: "1",
+            HARPIA_ALLOW_PROTECTED_COMMIT: "1",
           });
           expect(overrideMain.exitCode).toBe(0);
 
@@ -462,7 +462,9 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pyramid-hookspath-" });
+          const rootDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "harpia-pyramid-hookspath-",
+          });
 
           // Relative core.hooksPath with existing #!/bin/sh pre-commit hook.
           const relRepo = path.join(rootDir, "rel repo spaces");
@@ -522,7 +524,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           ).toBe(0);
           expect((yield* fs.readFileString(markerFile)).trim()).toBe("user-hook-ok");
 
-          // Absolute core.hooksPath: blocks agent commits in primary checkout unless T3_ALLOW_PROTECTED_COMMIT=1.
+          // Absolute core.hooksPath: blocks agent commits in primary checkout unless HARPIA_ALLOW_PROTECTED_COMMIT=1.
           yield* fs.writeFileString(path.join(absRepo, "b.txt"), "abs\n");
           expect((yield* runRealGit(absRepo, ["add", "b.txt"])).exitCode).toBe(0);
           expect(
@@ -533,7 +535,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           expect(
             (yield* runRealGit(absRepo, ["commit", "-m", "abs override"], {
               HARPIA_AGENT_SESSION: "1",
-              T3_ALLOW_PROTECTED_COMMIT: "1",
+              HARPIA_ALLOW_PROTECTED_COMMIT: "1",
             })).exitCode,
           ).toBe(0);
         }),
@@ -541,13 +543,15 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
   );
 
   it.live(
-    "runs managed post-merge hook cleanly after real git merge when t3/harpia CLI is absent on PATH",
+    "runs managed post-merge hook cleanly after real git merge when harpia/harpia CLI is absent on PATH",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pyramid-postmerge-" });
+          const rootDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "harpia-pyramid-postmerge-",
+          });
           const repoDir = path.join(rootDir, "merge repo spaces");
           yield* initRealRepo(repoDir);
 
@@ -565,7 +569,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           expect((yield* runRealGit(repoDir, ["commit", "-m", "feat commit"])).exitCode).toBe(0);
           expect((yield* runRealGit(repoDir, ["checkout", "main"])).exitCode).toBe(0);
 
-          // Build a minimal PATH directory containing only git so neither `t3` nor `harpia` is present.
+          // Build a minimal PATH directory containing only git so neither `harpia` nor `harpia` is present.
           const gitBin = yield* findExecutableOnPath("git");
           expect(gitBin).not.toBeNull();
           const minimalBinDir = path.join(rootDir, "minimal-bin");
@@ -590,7 +594,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
     (strategy) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const fixture = yield* makeWorkflowAndCleanupFixture(`t3-pyramid-land-${strategy}-`);
+          const fixture = yield* makeWorkflowAndCleanupFixture(`harpia-pyramid-land-${strategy}-`);
           const branch = `feat/land-${strategy}`;
           const wtPath = fixture.path.join(fixture.config.worktreesDir, `wt-${strategy}`);
           yield* fixture.workflow.createWorktree({
@@ -663,7 +667,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           expect(yield* fixture.fs.exists(wtPath)).toBe(false);
           expect(yield* fixture.branchExists(branch)).toBe(false);
         }),
-      ).pipe(Effect.provide(makeWorkflowLayer(`t3-pyramid-land-${strategy}-`))),
+      ).pipe(Effect.provide(makeWorkflowLayer(`harpia-pyramid-land-${strategy}-`))),
   );
 
   it.live(
@@ -671,7 +675,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const fixture = yield* makeWorkflowAndCleanupFixture("t3-pyramid-land-squash-hooks-");
+          const fixture = yield* makeWorkflowAndCleanupFixture("harpia-pyramid-land-squash-hooks-");
           const hookMarker = fixture.path.join(fixture.repo, ".git", "chained-pre-commit.marker");
           const preCommitPath = fixture.path.join(fixture.repo, ".git", "hooks", "pre-commit");
           yield* fixture.fs.writeFileString(
@@ -683,7 +687,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           yield* Effect.gen(function* () {
             const policy = yield* ProjectPolicyService.ProjectPolicyService;
             const status = yield* policy.installGuardHook({ repoPath: fixture.repo });
-            expect(status.managedByT3).toBe(true);
+            expect(status.managedByHarpia).toBe(true);
             expect(status.upToDate).toBe(true);
           }).pipe(Effect.provide(makePolicyLayer(fixture.path.dirname(fixture.repo))));
 
@@ -721,7 +725,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
             operation: "pyramid.squashHooks.commitMain",
             cwd: fixture.repo,
             args: ["commit", "-m", "advance main"],
-            env: { T3_ALLOW_PROTECTED_COMMIT: "1" },
+            env: { HARPIA_ALLOW_PROTECTED_COMMIT: "1" },
           });
 
           const landed = yield* fixture.workflow
@@ -739,7 +743,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           ).toBe("squash-with-hooks\n");
           expect(yield* fixture.fs.readFileString(hookMarker)).toContain("ran\n");
         }),
-      ).pipe(Effect.provide(makeWorkflowLayer("t3-pyramid-land-squash-hooks-"))),
+      ).pipe(Effect.provide(makeWorkflowLayer("harpia-pyramid-land-squash-hooks-"))),
   );
 
   it.live(
@@ -750,7 +754,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const rootDir = yield* fs.makeTempDirectoryScoped({
-            prefix: "t3-pyramid-prepush-stdin-",
+            prefix: "harpia-pyramid-prepush-stdin-",
           });
           const remoteDir = path.join(rootDir, "remote.git");
           const repoDir = path.join(rootDir, "repo");
@@ -769,7 +773,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           yield* Effect.gen(function* () {
             const policy = yield* ProjectPolicyService.ProjectPolicyService;
             const status = yield* policy.installGuardHook({ repoPath: repoDir });
-            expect(status.managedByT3).toBe(true);
+            expect(status.managedByHarpia).toBe(true);
             expect(status.upToDate).toBe(true);
           }).pipe(Effect.provide(makePolicyLayer(rootDir)));
 
@@ -796,7 +800,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
   ] as const)("StorageCleanup negative control preserves worktree and branch: %s", (scenario) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const fixture = yield* makeWorkflowAndCleanupFixture(`t3-pyramid-neg-${scenario}-`);
+        const fixture = yield* makeWorkflowAndCleanupFixture(`harpia-pyramid-neg-${scenario}-`);
         const branch = `feat/neg-${scenario}`;
         const wtPath = fixture.path.join(fixture.config.worktreesDir, `wt-${scenario}`);
         yield* fixture.workflow.createWorktree({
@@ -811,7 +815,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           yield* fixture.driver.execute({
             operation: "pyramid.unsetSha",
             cwd: fixture.repo,
-            args: ["config", "--unset", `branch.${branch}.t3-created-from-sha`],
+            args: ["config", "--unset", `branch.${branch}.harpia-created-from-sha`],
           });
           yield* fixture.fs.writeFileString(fixture.path.join(wtPath, "tracked.txt"), "legacy\n");
           yield* fixture.driver.execute({
@@ -857,7 +861,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
         expect(yield* fixture.fs.exists(wtPath)).toBe(true);
         expect(yield* fixture.branchExists(branch)).toBe(true);
       }),
-    ).pipe(Effect.provide(makeWorkflowLayer(`t3-pyramid-neg-${scenario}-`))),
+    ).pipe(Effect.provide(makeWorkflowLayer(`harpia-pyramid-neg-${scenario}-`))),
   );
 
   it.live(
@@ -867,7 +871,9 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pyramid-multiroot-" });
+          const rootDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "harpia-pyramid-multiroot-",
+          });
           const containerDir = path.join(rootDir, "container");
           const repoA = path.join(containerDir, "repo-a");
           const repoB = path.join(containerDir, "repo-b");
@@ -901,7 +907,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
             });
             expect(installed.isGitRepo).toBe(true);
             expect(installed.isMultiRoot).toBe(true);
-            expect(installed.managedByT3).toBe(true);
+            expect(installed.managedByHarpia).toBe(true);
             expect(installed.upToDate).toBe(true);
             expect(installed.repositories?.map((repo) => repo.name)).toEqual(["repo-a", "repo-b"]);
           }).pipe(Effect.provide(makePolicyLayer(rootDir)));
@@ -922,8 +928,8 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
             const policy = yield* ProjectPolicyService.ProjectPolicyService;
             const uninstalled = yield* policy.uninstallGuardHook({ repoPath: containerDir });
             expect(uninstalled.isMultiRoot).toBe(true);
-            expect(uninstalled.managedByT3).toBe(false);
-            expect(uninstalled.repositories?.every((repo) => !repo.managedByT3)).toBe(true);
+            expect(uninstalled.managedByHarpia).toBe(false);
+            expect(uninstalled.repositories?.every((repo) => !repo.managedByHarpia)).toBe(true);
           }).pipe(Effect.provide(makePolicyLayer(rootDir)));
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
@@ -936,7 +942,9 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pyramid-push-wrap-" });
+          const rootDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "harpia-pyramid-push-wrap-",
+          });
           const bareRemote = path.join(rootDir, "origin.git");
           const repoDir = path.join(rootDir, "tracked-hooks-repo");
 
@@ -974,7 +982,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           yield* Effect.gen(function* () {
             const policy = yield* ProjectPolicyService.ProjectPolicyService;
             const installed = yield* policy.installGuardHook({ repoPath: repoDir });
-            expect(installed.managedByT3).toBe(true);
+            expect(installed.managedByHarpia).toBe(true);
             expect(installed.upToDate).toBe(true);
             expect(installed.hooks?.["pre-commit"]?.hookPath).toBe(
               path.join(repoDir, ".git", "harpia-hooks", "pre-commit"),
@@ -1039,7 +1047,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           yield* Effect.gen(function* () {
             const policy = yield* ProjectPolicyService.ProjectPolicyService;
             const removed = yield* policy.uninstallGuardHook({ repoPath: repoDir });
-            expect(removed.managedByT3).toBe(false);
+            expect(removed.managedByHarpia).toBe(false);
             expect(removed.hooks?.["pre-commit"]?.hookPath).toBe(
               path.join(trackedHooksDir, "pre-commit"),
             );
@@ -1060,7 +1068,9 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pyramid-upgrade-wt-" });
+          const rootDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "harpia-pyramid-upgrade-wt-",
+          });
           const repoDir = path.join(rootDir, "tracked-upgrade-repo");
           const wtInstall = path.join(rootDir, "wt-install");
           const wtSecond = path.join(rootDir, "wt-second");
@@ -1085,7 +1095,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
             [
               "#!/bin/sh",
               ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_BEGIN,
-              ProjectPolicyService.T3_POLICY_GUARD_HOOK_MARKER,
+              ProjectPolicyService.HARPIA_POLICY_GUARD_HOOK_MARKER,
               'echo "stale V1 block" >&2',
               "exit 1",
               ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_END,
@@ -1098,7 +1108,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
             [
               "#!/bin/sh",
               ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_BEGIN,
-              ProjectPolicyService.T3_POLICY_GUARD_HOOK_MARKER,
+              ProjectPolicyService.HARPIA_POLICY_GUARD_HOOK_MARKER,
               "exit 0",
               ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_END,
               "",
@@ -1109,7 +1119,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           yield* Effect.gen(function* () {
             const policy = yield* ProjectPolicyService.ProjectPolicyService;
             const upgraded = yield* policy.installGuardHook({ repoPath: repoDir });
-            expect(upgraded.managedByT3).toBe(true);
+            expect(upgraded.managedByHarpia).toBe(true);
             expect(upgraded.upToDate).toBe(true);
           }).pipe(Effect.provide(makePolicyLayer(rootDir)));
           expect(yield* fs.exists(path.join(trackedHooksDir, "post-merge"))).toBe(false);
@@ -1126,7 +1136,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
           yield* Effect.gen(function* () {
             const policy = yield* ProjectPolicyService.ProjectPolicyService;
             const reinstalled = yield* policy.installGuardHook({ repoPath: wtInstall });
-            expect(reinstalled.managedByT3).toBe(true);
+            expect(reinstalled.managedByHarpia).toBe(true);
             expect(reinstalled.upToDate).toBe(true);
           }).pipe(Effect.provide(makePolicyLayer(rootDir)));
           const wrapperPreCommit = yield* fs.readFileString(
@@ -1168,7 +1178,9 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pyramid-symlink-wt-" });
+          const rootDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "harpia-pyramid-symlink-wt-",
+          });
           const realWorkspace = path.join(rootDir, "real-workspace");
           const symlinkWorkspace = path.join(rootDir, "symlink-workspace");
           const realRepo = path.join(realWorkspace, "repo");
@@ -1205,7 +1217,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
             // 1. Install through the symlinked primary checkout when core.hooksPath points to the
             //    canonical realpath of tracked `.githooks`: must wrap via `.git/harpia-hooks`.
             const installedPrimary = yield* policy.installGuardHook({ repoPath: symlinkRepo });
-            expect(installedPrimary.managedByT3).toBe(true);
+            expect(installedPrimary.managedByHarpia).toBe(true);
             expect(installedPrimary.upToDate).toBe(true);
             expect(
               yield* fs.exists(path.join(realRepo, ".git", "harpia-hooks", "pre-commit")),
@@ -1218,7 +1230,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
             //    must detect the managed wrapper, restore core.hooksPath, unset originalHooksPath,
             //    and remove `.git/harpia-hooks`.
             const uninstalledFromWt = yield* policy.uninstallGuardHook({ repoPath: linkedWt });
-            expect(uninstalledFromWt.managedByT3).toBe(false);
+            expect(uninstalledFromWt.managedByHarpia).toBe(false);
             expect(yield* fs.exists(path.join(realRepo, ".git", "harpia-hooks"))).toBe(false);
             expect(
               (yield* runRealGit(realRepo, ["config", "--get", "core.hooksPath"])).stdout.trim(),
@@ -1231,7 +1243,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
             // 3. Reverse direction: install from the linked worktree, then uninstall from the
             //    symlinked primary checkout.
             const installedFromWt = yield* policy.installGuardHook({ repoPath: linkedWt });
-            expect(installedFromWt.managedByT3).toBe(true);
+            expect(installedFromWt.managedByHarpia).toBe(true);
             expect(
               yield* fs.exists(path.join(realRepo, ".git", "harpia-hooks", "pre-commit")),
             ).toBe(true);
@@ -1239,7 +1251,7 @@ describe("Worktree Trust Pyramid L3 real-git contract", () => {
             const uninstalledFromSymlink = yield* policy.uninstallGuardHook({
               repoPath: symlinkRepo,
             });
-            expect(uninstalledFromSymlink.managedByT3).toBe(false);
+            expect(uninstalledFromSymlink.managedByHarpia).toBe(false);
             expect(yield* fs.exists(path.join(realRepo, ".git", "harpia-hooks"))).toBe(false);
             expect(
               (yield* runRealGit(realRepo, ["config", "--get", "core.hooksPath"])).stdout.trim(),

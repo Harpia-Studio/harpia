@@ -256,7 +256,7 @@ const makeTestRunner = (
     currentModels: {},
     compatibility: [CODEX_DRIVER, OPENCODE_DRIVER].map((driver) => ({
       driver,
-      t3CodeRange: ">=0.0.42",
+      harpiaRange: ">=0.0.42",
       ranges: [],
     })),
   },
@@ -337,7 +337,7 @@ describe("providerMaintenanceRunner", () => {
 
   it.live("runs the update command without the server's AppImage runtime", () =>
     Effect.gen(function* () {
-      const appDir = "/tmp/.mount_T3-CodXXXX";
+      const appDir = "/tmp/.mount_Harpia-CodXXXX";
       const runtime = {
         APPIMAGE: "/home/ada/Harpia.AppImage",
         APPDIR: appDir,
@@ -353,7 +353,7 @@ describe("providerMaintenanceRunner", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const seenPath = path.join(
-        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-update-env-" }),
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-update-env-" }),
         "seen",
       );
       const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -977,7 +977,7 @@ it.effect.each([
       compatibility: [
         {
           driver: OPENCODE_DRIVER,
-          t3CodeRange: ">=0.0.42",
+          harpiaRange: ">=0.0.42",
           recommendedVersion: "1.14.20",
           ranges: [{ range: "=1.14.20", status: "supported" }],
         },
@@ -1075,7 +1075,7 @@ it.effect("refuses incompatible latest versions and unapproved or unpinnable tar
     compatibility: [
       {
         driver: "codex",
-        t3CodeRange: ">=0.0.42",
+        harpiaRange: ">=0.0.42",
         recommendedVersion: "2.0.0",
         ranges: [
           { range: "=2.0.0", status: "supported" },
@@ -1167,7 +1167,7 @@ it.effect(
       compatibility: [
         {
           driver: CODEX_DRIVER,
-          t3CodeRange: ">=0.0.42",
+          harpiaRange: ">=0.0.42",
           recommendedVersion: "1.5.22",
           ranges: [{ range: "=1.5.25", status: "broken" }],
         },
@@ -1234,7 +1234,7 @@ it.effect(
       compatibility: [
         {
           driver: CODEX_DRIVER,
-          t3CodeRange: ">=0.0.42",
+          harpiaRange: ">=0.0.42",
           recommendedVersion: "1.5.22",
           ranges: [{ range: "=1.5.25", status: "broken" }],
         },
@@ -1260,7 +1260,7 @@ it.effect(
                 compatibility: [
                   {
                     driver: CODEX_DRIVER,
-                    t3CodeRange: ">=0.0.42",
+                    harpiaRange: ">=0.0.42",
                     recommendedVersion: "1.5.21",
                     ranges: [
                       { range: "=1.5.25", status: "broken" },

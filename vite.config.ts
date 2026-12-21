@@ -8,7 +8,7 @@ import legacyMockSoupAllowlist from "./oxlint-plugin-harpia/legacy-mock-soup-all
 
 const TEST_EXCLUDE = [
   "**/.repos/**",
-  "**/.t3/**",
+  "**/.harpia/**",
   "**/node_modules/**",
   "**/dist/**",
   "**/dist-electron/**",
@@ -278,7 +278,7 @@ export default defineConfig({
   run: {
     cache: taskCacheConfig,
     tasks: {
-      ...cachedTestTasks(process.env.T3_CACHED_TESTS),
+      ...cachedTestTasks(process.env.HARPIA_CACHED_TESTS),
     },
   },
   resolve: {
@@ -289,7 +289,7 @@ export default defineConfig({
   test: {
     environment: "node",
     // Fixture subprocesses must not inherit the outer task runner’s cache policy.
-    env: { VP_REMOTE_CACHE: "off", VP_REMOTE_CACHE_URL: "", T3_CACHED_TEST_INCLUDE: "" },
+    env: { VP_REMOTE_CACHE: "off", VP_REMOTE_CACHE_URL: "", HARPIA_CACHED_TEST_INCLUDE: "" },
     include: cachedInclude ?? ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
     exclude: TEST_EXCLUDE,
     hookTimeout: 60_000,
@@ -369,11 +369,11 @@ export default defineConfig({
       "apps/mobile/ios/**",
       "apps/mobile/uniwind-types.d.ts",
       // Vendored and generated C.
-      "apps/mobile/modules/t3-highlights/Vendor/**",
-      "apps/mobile/modules/t3-highlights/cpp/generated/**",
-      "apps/mobile/modules/t3-highlights/nitrogen/generated/**",
-      "apps/mobile-nitro/Modules/T3Highlights/lexer/Vendor/**",
-      "apps/mobile-nitro/Modules/T3Highlights/lexer/generated/**",
+      "apps/mobile/modules/harpia-highlights/Vendor/**",
+      "apps/mobile/modules/harpia-highlights/cpp/generated/**",
+      "apps/mobile/modules/harpia-highlights/nitrogen/generated/**",
+      "apps/mobile-nitro/Modules/HarpiaHighlights/lexer/Vendor/**",
+      "apps/mobile-nitro/Modules/HarpiaHighlights/lexer/generated/**",
       "*.icon/**",
     ],
     sortPackageJson: {},
@@ -636,7 +636,7 @@ export default defineConfig({
         rules: { "harpia/no-global-process-runtime": "off" },
       },
       {
-        // The `t3` npm launcher is published as plain, dependency-free Node.
+        // The `harpia` npm launcher is published as plain, dependency-free Node.
         files: ["scripts/npm-launcher/**"],
         rules: {
           "harpia/no-global-process-runtime": "off",
@@ -927,8 +927,8 @@ export default defineConfig({
           "apps/mobile/src/features/threads/thread-list-v2-items.tsx",
           "apps/mobile/src/components/ui/SecretTextInput.android.tsx",
           "apps/mobile/src/lib/useMobileNavigationTheme.ts",
-          "apps/mobile/src/native/T3ComposerEditor.ios.tsx",
-          "apps/mobile/src/native/T3ComposerEditor.native.tsx",
+          "apps/mobile/src/native/HarpiaComposerEditor.ios.tsx",
+          "apps/mobile/src/native/HarpiaComposerEditor.native.tsx",
           "apps/mobile/src/native/SelectableMarkdownText.tsx",
           "apps/mobile/src/native/useEnrichedLinkVariants.ts",
         ],

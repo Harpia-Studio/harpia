@@ -52,7 +52,7 @@ const withVaultHandlers = <A, E>(
   }) => Effect.Effect<A, E, VaultHandlerDeps>,
 ) =>
   Effect.acquireUseRelease(
-    Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-vault-mcp-"))),
+    Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "harpia-vault-mcp-"))),
     (baseDir) => {
       const scope: McpInvocationContext.McpInvocationScope = {
         environmentId: EnvironmentId.make("environment:vault-mcp"),

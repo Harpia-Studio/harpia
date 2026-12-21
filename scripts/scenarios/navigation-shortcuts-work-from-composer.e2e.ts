@@ -5,13 +5,13 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "Custom thread and history shortcuts keep working from the composer",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("shortcut-work");
+  async ({ harpia, app, browser, screen }) => {
+    const project = await harpia.project("shortcut-work");
     await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(HARPIA_HOME, app.baseUrl);
@@ -33,9 +33,9 @@ test(
         );
       }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
     );
-    await t3.thread({ project, title: "Third work", messages: ["Third task"] });
-    await t3.thread({ project, title: "Second work", messages: ["Second task"] });
-    const first = await t3.thread({ project, title: "First work", messages: ["First task"] });
+    await harpia.thread({ project, title: "Third work", messages: ["Third task"] });
+    await harpia.thread({ project, title: "Second work", messages: ["Second task"] });
+    const first = await harpia.thread({ project, title: "First work", messages: ["First task"] });
     const restore = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -64,7 +64,7 @@ test(
 
     try {
       await browser.setViewport({ width: 1440, height: 900 });
-      await t3.open(first);
+      await harpia.open(first);
       const composer = screen.getByTestId("composer-editor");
       await composer.tap();
       await composer.press("Control+e");

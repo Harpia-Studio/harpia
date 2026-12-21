@@ -28,11 +28,11 @@ import { buildRuntimeInstructions } from "@harpia/provider-core/server/runtimeIn
 import {
   OPENCODE_2_STILL_STOPPING,
   OPENCODE_PROVIDER,
-  t3McpServerName,
+  harpiaMcpServerName,
 } from "@harpia/provider-opencode/testing";
 import * as AdapterHarness from "@harpia/provider-testing/adapterHarness";
 import { makeProviderReplayGate } from "@harpia/provider-testing/replayGate";
-import { T3_MCP_TOOL_NAMES } from "@harpia/shared/harpiaMcpToolPresentation";
+import { HARPIA_MCP_TOOL_NAMES } from "@harpia/shared/harpiaMcpToolPresentation";
 import {
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
@@ -63,8 +63,8 @@ const instanceId = ProviderInstanceId.make("opencode");
 const threadId = ThreadId.make("thread:opencode2-adapter");
 const providerSessionId = ProviderSessionId.make("provider-session:opencode2-adapter");
 const STEER_MSG_ID = MessageId.make(`message:${threadId}:steer:1`);
-const STEER_ID = `msg_t3_steer_${SESSION}:${STEER_MSG_ID}`;
-const turnNativeId = (n: number) => `msg_t3_turn_${SESSION}:attempt:${threadId}:${n}`;
+const STEER_ID = `msg_harpia_steer_${SESSION}:${STEER_MSG_ID}`;
+const turnNativeId = (n: number) => `msg_harpia_turn_${SESSION}:attempt:${threadId}:${n}`;
 const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
 const defaultModel = { id: "big-pickle", providerID: "opencode", variant: "default" };
 const testLayer = AdapterHarness.testLayer();
@@ -113,9 +113,9 @@ const ev = (
 const mcpRules = [
   rule("harpia-*", "*", "deny"),
   rule("harpia-c26f2f1fb6fbbcc2_*", "*", "allow"),
-  rule("t3u-*", "*", "deny"),
+  rule("harpiau-*", "*", "deny"),
 ];
-const t3Rules = [rule("*", "*", "allow"), ...mcpRules];
+const harpiaRules = [rule("*", "*", "allow"), ...mcpRules];
 const buildPaths = [
   rule("external_directory", "/home/.local/share/opencode/tool-output/*", "allow"),
 ];
@@ -129,7 +129,7 @@ const supervisedRules = [
 const sessionInfo = (ov: Record<string, unknown> = {}) => ({
   id: SESSION,
   title: TITLE,
-  permissions: t3Rules,
+  permissions: harpiaRules,
   projectID: "global",
   model: defaultModel,
   cost: 0,
@@ -1500,7 +1500,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("moves session on worktree change and forgets thread when deleted outside T3", () =>
+  it.effect("moves session on worktree change and forgets thread when deleted outside Harpia", () =>
     Effect.gen(function* () {
       const target = "/work/opencode2-feature";
       const h = yield* openHarness(
@@ -2385,14 +2385,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect(
-    "re-registers T3 MCP each turn, drops instructions on failure, and names servers within limits",
+    "re-registers Harpia MCP each turn, drops instructions on failure, and names servers within limits",
     () =>
       Effect.gen(function* () {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
         yield* setMcpSession(mcp);
         const server = "harpia-c26f2f1fb6fbbcc2";
-        const addT3 = out("mcp.add", {
+        const addHarpia = out("mcp.add", {
           server,
           "location[directory]": WORK,
           config: {
@@ -2400,7 +2400,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             url: "http://127.0.0.1:3773/mcp",
             headers: {
               Authorization: "Bearer thread-credential",
-              "t3-tool-exposure": "deferred-proxy",
+              "harpia-tool-exposure": "deferred-proxy",
             },
             oauth: false,
           },
@@ -2408,11 +2408,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const prompts: Array<unknown> = [];
         const { thread } = yield* openResumed(
           [
-            addT3,
+            addHarpia,
             reply("mcp.add", null),
             ...promptSeq(),
             execOk(),
-            addT3,
+            addHarpia,
             reply("mcp.add", { status: 500, body: { message: "MCP unavailable" } }),
             ...req("session.instructions.entry.put", {
               sessionID: SESSION,
@@ -2439,14 +2439,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           "thread:project:ce04e4e2-6c29-4ff0-a1d7-b089dd63e258:d3b2d715-c4a1-4b63-bb65-1634c3a3a8c5",
           "d4ecfe87-382d-47a5-80cc-e86859fc985e",
         ];
-        const names = yield* Effect.forEach(ids, t3McpServerName);
+        const names = yield* Effect.forEach(ids, harpiaMcpServerName);
         for (const name of names) {
           assert.match(name, /^harpia-[0-9a-f]{16}$/);
-          for (const tool of T3_MCP_TOOL_NAMES) assert.isAtMost(`${name}_${tool}`.length, 64);
+          for (const tool of HARPIA_MCP_TOOL_NAMES) assert.isAtMost(`${name}_${tool}`.length, 64);
         }
         assert.equal(new Set(names).size, ids.length);
         assert.equal(names[0], "harpia-63abb5df2b188bdd");
-        assert.equal(yield* t3McpServerName(threadId), server);
+        assert.equal(yield* harpiaMcpServerName(threadId), server);
       }),
   );
 
@@ -2454,7 +2454,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcp.clear(threadId));
-      const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
+      const uMcp = (s: string) => `harpiau-c26f2f1f-${s}`;
       const setTools = (servers: ReadonlyArray<string>, disabledSkills: ReadonlyArray<string>) =>
         setMcpSession(mcp, {
           servers: servers.map((name) => ({
@@ -2472,7 +2472,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         req("session.update", {
           sessionID: SESSION,
           permissions: [
-            ...t3Rules,
+            ...harpiaRules,
             ...[
               ...servers.map((s) => rule(`${uMcp(s)}_*`, "*", "allow")),
               ...stale.map((s) => rule(`${uMcp(s)}_*`, "*", "deny")),
@@ -2536,7 +2536,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     (external) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3 oc2 #images-" });
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia oc2 #images-" });
         const [screenshot, chart, missing, unsupported] = [
           imgAttach("12345678", "screen shot.png"),
           imgAttach("abcdefab", "chart.webp", "image/webp"),
@@ -2618,7 +2618,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fs.makeTempDirectoryScoped({
-          prefix: "t3-oc2-stopped-image-",
+          prefix: "harpia-oc2-stopped-image-",
         });
         const image = imgAttach("12345678", "screen.png");
         const path = resolveAttachmentPath({ attachmentsDir, attachment: image })!;
@@ -2921,7 +2921,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     () =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
-        const dropped = "msg_t3_turn_run-attempt:dropped:1";
+        const dropped = "msg_harpia_turn_run-attempt:dropped:1";
         const rollbackHeld = yield* Deferred.make<void>();
         const releaseRollback = yield* Deferred.make<void>();
         let listCount = 0;
@@ -3028,8 +3028,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const now = yield* DateTime.now;
       const [tFirst, tSecond] = [
-        `msg_t3_turn_${SESSION}:attempt:first`,
-        `msg_t3_turn_${SESSION}:attempt:second`,
+        `msg_harpia_turn_${SESSION}:attempt:first`,
+        `msg_harpia_turn_${SESSION}:attempt:second`,
       ];
       const harness = yield* openHarness([
         ...opening,
@@ -3152,7 +3152,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               rule("*", "*", "allow"),
               rule("harpia-*", "*", "deny"),
               rule("harpia-7c81f4ba96860743_*", "*", "allow"),
-              rule("t3u-*", "*", "deny"),
+              rule("harpiau-*", "*", "deny"),
             ],
           }),
           ...req("session.move", { sessionID: FORK, directory: target }),
@@ -3222,7 +3222,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           sessionID: SESSION,
           item: { type: "user", payload: { text, files: [] }, delivery: "steer" },
         });
-      const late = `msg_t3_turn_${SESSION}:attempt:late`;
+      const late = `msg_harpia_turn_${SESSION}:attempt:late`;
       const { harness, thread } = yield* openResumed([
         inboxPrompt(late, "mine"),
         inboxPrompt("msg_external_a", "first?"),

@@ -10,10 +10,10 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 /**
- * MCP servers and skill switches that T3 applies to every provider session.
+ * MCP servers and skill switches that Harpia applies to every provider session.
  *
  * A server here is injected into each session next to the built-in `harpia`
- * server; T3 never writes a provider's own config files. Servers a provider
+ * server; Harpia never writes a provider's own config files. Servers a provider
  * already loads from its own config keep working untouched.
  */
 
@@ -24,11 +24,11 @@ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
  */
 const MCP_SERVER_NAME_PATTERN = /^[a-z][a-z0-9_-]*$/;
 const MCP_SERVER_NAME_MAX_CHARS = 48;
-/** T3's own server, which every session already gets. */
-const T3_MCP_SERVER_NAME = "harpia";
-/** Reserved for T3's own servers: Codex also gets a direct-only `harpia-direct`. */
+/** Harpia's own server, which every session already gets. */
+const HARPIA_MCP_SERVER_NAME = "harpia";
+/** Reserved for Harpia's own servers: Codex also gets a direct-only `harpia-direct`. */
 const RESERVED_MCP_SERVER_NAMES: ReadonlySet<string> = new Set([
-  T3_MCP_SERVER_NAME,
+  HARPIA_MCP_SERVER_NAME,
   "harpia-direct",
 ]);
 
@@ -245,19 +245,19 @@ export const AgentMcpServerSource = Schema.Struct({
 export type AgentMcpServerSource = typeof AgentMcpServerSource.Type;
 
 /**
- * A server an agent loads from its own config, as T3 would save it. Written environment and
+ * A server an agent loads from its own config, as Harpia would save it. Written environment and
  * header values stay behind: they are left empty and sensitive for the user to enter, while
  * `${NAME}` references come along as they are.
  */
 export const AgentMcpServer = Schema.Struct({
-  /** The agent's name for it, which T3 may not accept as is. */
+  /** The agent's name for it, which Harpia may not accept as is. */
   name: Schema.String,
-  /** Absent when T3 can't run it: `sse` servers predate the HTTP transport T3 speaks. */
+  /** Absent when Harpia can't run it: `sse` servers predate the HTTP transport Harpia speaks. */
   transport: Schema.optionalKey(McpServerTransport),
   unsupported: Schema.optionalKey(Schema.Literal("sse")),
   /** Variables and headers whose written values the user enters again. */
   valuesToEnter: Schema.Array(Schema.String),
-  /** Settings T3 keeps no place for, such as a working folder or timeouts. */
+  /** Settings Harpia keeps no place for, such as a working folder or timeouts. */
   dropped: Schema.Array(Schema.String),
   sources: Schema.Array(AgentMcpServerSource),
   /** Its icon as a small data URL: the one it advertises, else its site's favicon. */
@@ -325,7 +325,7 @@ const mcpServerNameBase = (name: string) =>
 const numberedMcpServerName = (base: string, suffix: number) =>
   `${base.slice(0, MCP_SERVER_NAME_MAX_CHARS - String(suffix).length - 1)}-${suffix}`;
 
-/** A name T3 accepts for a server an agent named `name`, unused among `taken`. */
+/** A name Harpia accepts for a server an agent named `name`, unused among `taken`. */
 export function suggestMcpServerName(name: string, taken: ReadonlySet<string>): string {
   const base = mcpServerNameBase(name);
   const free = (candidate: string) =>

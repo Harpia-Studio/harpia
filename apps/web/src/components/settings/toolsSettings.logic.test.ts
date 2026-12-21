@@ -4,7 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   classifyMcpServerGroup,
   detectBuiltinMcpOverlap,
-  isAgentMcpServerInT3,
+  isAgentMcpServerInHarpia,
   mcpServerNote,
 } from "./toolsSettings.logic";
 
@@ -18,7 +18,7 @@ const agentServer = (name: string): AgentMcpServer => ({
 });
 const saved: McpServerConfig = { enabled: true, transport };
 
-describe("isAgentMcpServerInT3", () => {
+describe("isAgentMcpServerInHarpia", () => {
   it("recognizes the numbered name an import picks for a long or reserved name", () => {
     for (const [name, taken] of [
       ["a".repeat(60), new Set(["a".repeat(48)])],
@@ -26,9 +26,9 @@ describe("isAgentMcpServerInT3", () => {
     ] as const) {
       const server = agentServer(name);
       const imported = suggestMcpServerName(name, taken);
-      expect(isAgentMcpServerInT3(server, { [imported]: saved })).toBe(true);
+      expect(isAgentMcpServerInHarpia(server, { [imported]: saved })).toBe(true);
       expect(
-        isAgentMcpServerInT3(server, {
+        isAgentMcpServerInHarpia(server, {
           [imported]: { ...saved, transport: { ...transport, url: "https://other.example/mcp" } },
         }),
       ).toBe(false);

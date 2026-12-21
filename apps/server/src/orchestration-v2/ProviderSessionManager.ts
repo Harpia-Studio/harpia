@@ -894,7 +894,7 @@ export const layerWithOptions = (
             Effect.orElseSucceed(() => true),
           );
       /**
-       * Labs: points servers T3 signed in to at /mcp/up/<name>, and binds original upstream servers
+       * Labs: points servers Harpia signed in to at /mcp/up/<name>, and binds original upstream servers
        * into ExternalMcpHub when progressive disclosure is enabled so deferred-proxy agents discover
        * and call external MCP tools on demand without upfront schema bloat.
        */
@@ -1189,7 +1189,7 @@ export const layerWithOptions = (
         const error = new ProviderAdapter.ProviderAdapterEventStreamError({
           driver: entry.runtime.driver,
           providerSessionId: entry.runtime.providerSessionId,
-          raisedByT3: true,
+          raisedByHarpia: true,
           ...(detachedThreadId === undefined ? {} : { detachedThreadId }),
           cause: detail,
         });
@@ -3521,7 +3521,7 @@ export const layerWithOptions = (
                     new ProviderAdapter.ProviderAdapterEventStreamError({
                       driver: entry.runtime.driver,
                       providerSessionId: entry.runtime.providerSessionId,
-                      raisedByT3: true,
+                      raisedByHarpia: true,
                       cause,
                     }),
                 ),
@@ -3628,7 +3628,7 @@ export const layerWithOptions = (
                               new ProviderAdapter.ProviderAdapterEventStreamError({
                                 driver: entry.runtime.driver,
                                 providerSessionId: entry.runtime.providerSessionId,
-                                raisedByT3: true,
+                                raisedByHarpia: true,
                                 cause,
                               }),
                           ),
@@ -3669,7 +3669,7 @@ export const layerWithOptions = (
                       new ProviderAdapter.ProviderAdapterEventStreamError({
                         driver: entry.runtime.driver,
                         providerSessionId: entry.runtime.providerSessionId,
-                        raisedByT3: true,
+                        raisedByHarpia: true,
                         cause: "Provider event stream ended unexpectedly.",
                       }),
                     );

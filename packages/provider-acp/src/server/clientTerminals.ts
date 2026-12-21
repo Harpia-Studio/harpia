@@ -301,7 +301,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
               ),
           ).pipe(Effect.onError(() => Scope.close(terminalScope, Exit.void)));
 
-          const terminalId = `t3-term-${nextTerminalNumber}`;
+          const terminalId = `harpia-term-${nextTerminalNumber}`;
           nextTerminalNumber += 1;
           const record: ManagedAcpTerminal = {
             terminalId,

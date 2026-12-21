@@ -60,33 +60,33 @@ describe("AcpClientTerminals", () => {
           sessionId === "unknown"
             ? undefined
             : {
-                T3_ACP_MCP_AUTHORIZATION: sessionId === "session-a" ? "token-a" : "token-b",
+                HARPIA_ACP_MCP_AUTHORIZATION: sessionId === "session-a" ? "token-a" : "token-b",
                 HARPIA_AGENT_TOKEN: sessionId === "session-a" ? "cli-a" : "cli-b",
                 HARPIA_THREAD_ID: sessionId,
               },
       });
       yield* Effect.addFinalizer(() => terminals.disposeAll);
-      inheritedEnvironment.T3_TEST_INHERITED = "refreshed";
+      inheritedEnvironment.HARPIA_TEST_INHERITED = "refreshed";
 
       for (const [sessionId, expected] of [
-        ["session-a", "token-a||cli-a|session-a|refreshed|T3_TEST_OVERRIDE=request"],
-        ["session-b", "token-b||cli-b|session-b|refreshed|T3_TEST_OVERRIDE=request"],
-        ["unknown", "||||refreshed|T3_TEST_OVERRIDE=inherited"],
+        ["session-a", "token-a||cli-a|session-a|refreshed|HARPIA_TEST_OVERRIDE=request"],
+        ["session-b", "token-b||cli-b|session-b|refreshed|HARPIA_TEST_OVERRIDE=request"],
+        ["unknown", "||||refreshed|HARPIA_TEST_OVERRIDE=inherited"],
       ] as const) {
         const created = yield* terminals.create({
           sessionId,
           command: process.execPath,
           args: [
             "-e",
-            "const env = process.env; process.stdout.write([env.T3_ACP_MCP_AUTHORIZATION ?? '', env.t3_Acp_Mcp_Endpoint ?? '', env.HARPIA_AGENT_TOKEN ?? '', env.HARPIA_THREAD_ID ?? '', env.T3_TEST_INHERITED, ...Object.keys(env).filter((name) => name.toUpperCase() === 'T3_TEST_OVERRIDE').map((name) => name + '=' + env[name])].join('|'))",
+            "const env = process.env; process.stdout.write([env.HARPIA_ACP_MCP_AUTHORIZATION ?? '', env.harpia_Acp_Mcp_Endpoint ?? '', env.HARPIA_AGENT_TOKEN ?? '', env.HARPIA_THREAD_ID ?? '', env.HARPIA_TEST_INHERITED, ...Object.keys(env).filter((name) => name.toUpperCase() === 'HARPIA_TEST_OVERRIDE').map((name) => name + '=' + env[name])].join('|'))",
           ],
           ...(sessionId === "unknown"
             ? {}
             : {
                 env: [
-                  { name: "T3_TEST_OVERRIDE", value: "first" },
-                  { name: "t3_Test_Override", value: "second" },
-                  { name: "T3_TEST_OVERRIDE", value: "request" },
+                  { name: "HARPIA_TEST_OVERRIDE", value: "first" },
+                  { name: "harpia_Test_Override", value: "second" },
+                  { name: "HARPIA_TEST_OVERRIDE", value: "request" },
                 ],
               }),
         });
@@ -97,12 +97,12 @@ describe("AcpClientTerminals", () => {
     }).pipe(
       Effect.provideService(HostProcess.Environment, {
         ...process.env,
-        T3_ACP_MCP_AUTHORIZATION: "launching-thread-token",
-        t3_Acp_Mcp_Endpoint: "launching-thread-endpoint",
+        HARPIA_ACP_MCP_AUTHORIZATION: "launching-thread-token",
+        harpia_Acp_Mcp_Endpoint: "launching-thread-endpoint",
         HARPIA_AGENT_TOKEN: "launching-agent-token",
         HARPIA_THREAD_ID: "launching-thread",
-        T3_TEST_INHERITED: "kept",
-        T3_TEST_OVERRIDE: "inherited",
+        HARPIA_TEST_INHERITED: "kept",
+        HARPIA_TEST_OVERRIDE: "inherited",
       }),
       // Exercise Windows' case-insensitive variable names on every OS.
       Effect.provideService(HostProcess.Platform, "win32"),
@@ -115,12 +115,12 @@ describe("AcpClientTerminals", () => {
       const terminals = yield* makeAcpClientTerminals({
         defaultCwd: process.cwd(),
         shellCommands: true,
-        environmentForSession: () => ({ T3_ACP_MCP_NODE: "mailbox-probe" }),
+        environmentForSession: () => ({ HARPIA_ACP_MCP_NODE: "mailbox-probe" }),
       });
       yield* Effect.addFinalizer(() => terminals.disposeAll);
       const terminal = yield* terminals.create({
         sessionId: "devin",
-        command: 'printf "%s\\n" "$T3_ACP_MCP_NODE" | tr a-z A-Z',
+        command: 'printf "%s\\n" "$HARPIA_ACP_MCP_NODE" | tr a-z A-Z',
       });
       const exit = yield* terminals.waitForExit({ sessionId: "devin", ...terminal });
       const output = yield* terminals.output({ sessionId: "devin", ...terminal });
@@ -329,14 +329,14 @@ describe("resolveEmbeddedTerminalContent", () => {
         toolCallId: "call-1",
         content: [
           { type: "content" as const, content: { type: "text" as const, text: "before" } },
-          { type: "terminal" as const, terminalId: "t3-term-1" },
-          { type: "terminal" as const, terminalId: "t3-term-unknown" },
+          { type: "terminal" as const, terminalId: "harpia-term-1" },
+          { type: "terminal" as const, terminalId: "harpia-term-unknown" },
         ],
       },
     };
 
     const resolved = resolveEmbeddedTerminalContent(notification, (sessionId, terminalId) =>
-      sessionId === "session" && terminalId === "t3-term-1"
+      sessionId === "session" && terminalId === "harpia-term-1"
         ? { output: "compiled 3 files", truncated: false, exitStatus: undefined }
         : undefined,
     );
@@ -345,7 +345,7 @@ describe("resolveEmbeddedTerminalContent", () => {
       content: [
         { type: "content", content: { type: "text", text: "before" } },
         { type: "content", content: { type: "text", text: "compiled 3 files" } },
-        { type: "content", content: { type: "text", text: "[terminal t3-term-unknown]" } },
+        { type: "content", content: { type: "text", text: "[terminal harpia-term-unknown]" } },
       ],
     });
   });

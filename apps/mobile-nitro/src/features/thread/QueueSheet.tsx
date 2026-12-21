@@ -24,7 +24,7 @@ import {
   restoreTrailingTokenSpace,
 } from "@harpia/shared/composerInlineTokens";
 import { markdownMathRanges } from "@harpia/shared/markdownMath";
-import { T3UIKit } from "app-t3uikit";
+import { HarpiaUIKit } from "app-harpiauikit";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
@@ -414,8 +414,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   );
 }
 
-let native: T3UIKit | undefined;
-const uikit = () => (native ??= new T3UIKit());
+let native: HarpiaUIKit | undefined;
+const uikit = () => (native ??= new HarpiaUIKit());
 let sheet: ViewController | undefined;
 
 /** Opens the native "Queued" sheet for a thread. Its React root is created once and reused. */

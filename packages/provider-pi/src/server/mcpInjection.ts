@@ -5,15 +5,15 @@ import * as FileSystem from "effect/FileSystem";
 
 import type { McpProviderSessionConfig } from "@harpia/provider-core/server/mcpSession";
 import {
-  PI_T3_MCP_EXTENSION_FILENAME,
-  PI_T3_MCP_EXTENSION_SOURCE,
-  T3_MCP_BEARER_ENV,
-  T3_MCP_BROWSER_TOOLS_ENV,
-  T3_MCP_URL_ENV,
-  T3_PI_DISABLED_SKILLS_ENV,
-  T3_PI_RUNTIME_MODE_ENV,
-  T3_PI_MCP_EXTENSION_PATH_ENV,
-  T3_PI_SLASH_ONLY_SKILLS_ENV,
+  PI_HARPIA_MCP_EXTENSION_FILENAME,
+  PI_HARPIA_MCP_EXTENSION_SOURCE,
+  HARPIA_MCP_BEARER_ENV,
+  HARPIA_MCP_BROWSER_TOOLS_ENV,
+  HARPIA_MCP_URL_ENV,
+  HARPIA_PI_DISABLED_SKILLS_ENV,
+  HARPIA_PI_RUNTIME_MODE_ENV,
+  HARPIA_PI_MCP_EXTENSION_PATH_ENV,
+  HARPIA_PI_SLASH_ONLY_SKILLS_ENV,
 } from "./mcpExtensionSource.ts";
 
 const RESERVED_PI_LAUNCH_ARGUMENTS = new Set([
@@ -227,31 +227,31 @@ function withoutToolSelectionArgs(args: ReadonlyArray<string>): ReadonlyArray<st
   return filtered;
 }
 
-function piT3McpExtensionDestPath(cacheDir: string): string {
-  return `${cacheDir.replace(/\\/g, "/")}/${PI_T3_MCP_EXTENSION_FILENAME}`;
+function piHarpiaMcpExtensionDestPath(cacheDir: string): string {
+  return `${cacheDir.replace(/\\/g, "/")}/${PI_HARPIA_MCP_EXTENSION_FILENAME}`;
 }
 
-export const materializePiT3McpExtension = Effect.fn("materializePiT3McpExtension")(function* (
-  cacheDir: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  yield* fs.makeDirectory(cacheDir, { recursive: true });
-  const dest = piT3McpExtensionDestPath(cacheDir);
-  const existing = yield* fs.readFileString(dest).pipe(Effect.orElseSucceed(() => ""));
-  if (existing !== PI_T3_MCP_EXTENSION_SOURCE) {
-    // Concurrent pi launches read this file: stage it in a per-call directory
-    // and rename so readers and other writers never see a partial file.
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const stagingDir = yield* fs.makeTempDirectoryScoped({ directory: cacheDir });
-        const staging = `${stagingDir.replace(/\\/g, "/")}/${PI_T3_MCP_EXTENSION_FILENAME}`;
-        yield* fs.writeFileString(staging, PI_T3_MCP_EXTENSION_SOURCE);
-        yield* fs.rename(staging, dest).pipe(Effect.retry({ times: 3 }));
-      }),
-    );
-  }
-  return dest;
-});
+export const materializePiHarpiaMcpExtension = Effect.fn("materializePiHarpiaMcpExtension")(
+  function* (cacheDir: string) {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.makeDirectory(cacheDir, { recursive: true });
+    const dest = piHarpiaMcpExtensionDestPath(cacheDir);
+    const existing = yield* fs.readFileString(dest).pipe(Effect.orElseSucceed(() => ""));
+    if (existing !== PI_HARPIA_MCP_EXTENSION_SOURCE) {
+      // Concurrent pi launches read this file: stage it in a per-call directory
+      // and rename so readers and other writers never see a partial file.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const stagingDir = yield* fs.makeTempDirectoryScoped({ directory: cacheDir });
+          const staging = `${stagingDir.replace(/\\/g, "/")}/${PI_HARPIA_MCP_EXTENSION_FILENAME}`;
+          yield* fs.writeFileString(staging, PI_HARPIA_MCP_EXTENSION_SOURCE);
+          yield* fs.rename(staging, dest).pipe(Effect.retry({ times: 3 }));
+        }),
+      );
+    }
+    return dest;
+  },
+);
 
 export function buildPiRpcLaunch(input: {
   readonly launchArgs: ReadonlyArray<string>;
@@ -260,7 +260,7 @@ export function buildPiRpcLaunch(input: {
   readonly extensionPath: string | undefined;
   readonly sessionPath?: string | undefined;
   readonly ephemeral?: boolean;
-  // T3 stops these processes as soon as they answer. They run --offline because Pi's startup
+  // Harpia stops these processes as soon as they answer. They run --offline because Pi's startup
   // catalog refresh renews expired OAuth tokens, and a stop mid-request loses the rotated one.
   readonly shortLived?: boolean;
   readonly disableExtensions?: boolean;
@@ -270,8 +270,8 @@ export function buildPiRpcLaunch(input: {
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv;
 } {
-  const hasT3Extension = input.disableExtensions !== true && input.extensionPath !== undefined;
-  const hasT3Mcp = hasT3Extension && input.mcpSession !== undefined;
+  const hasHarpiaExtension = input.disableExtensions !== true && input.extensionPath !== undefined;
+  const hasHarpiaMcp = hasHarpiaExtension && input.mcpSession !== undefined;
   const extensionSafeArgs =
     input.disableExtensions === true
       ? withoutExplicitExtensions(input.launchArgs)
@@ -293,20 +293,20 @@ export function buildPiRpcLaunch(input: {
     ...(input.disableTools === true ? ["--no-tools"] : []),
   ];
   if (
-    hasT3Extension &&
+    hasHarpiaExtension &&
     input.extensionPath !== undefined &&
     !hasExplicitExtension(args, input.extensionPath)
   ) {
     args.push("--extension", input.extensionPath);
   }
   const environment = { ...input.environment };
-  // MCP credentials belong to this T3 session; discard inherited server/parent credentials.
-  delete environment[T3_MCP_URL_ENV];
-  delete environment[T3_MCP_BEARER_ENV];
-  delete environment[T3_MCP_BROWSER_TOOLS_ENV];
-  delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
-  delete environment[T3_PI_DISABLED_SKILLS_ENV];
-  delete environment[T3_PI_SLASH_ONLY_SKILLS_ENV];
+  // MCP credentials belong to this Harpia session; discard inherited server/parent credentials.
+  delete environment[HARPIA_MCP_URL_ENV];
+  delete environment[HARPIA_MCP_BEARER_ENV];
+  delete environment[HARPIA_MCP_BROWSER_TOOLS_ENV];
+  delete environment[HARPIA_PI_MCP_EXTENSION_PATH_ENV];
+  delete environment[HARPIA_PI_DISABLED_SKILLS_ENV];
+  delete environment[HARPIA_PI_SLASH_ONLY_SKILLS_ENV];
 
   const disabledSkills = input.mcpSession?.tools?.disabledSkills ?? [];
   const slashOnlySkills = input.mcpSession?.tools?.slashOnlySkills ?? [];
@@ -315,27 +315,27 @@ export function buildPiRpcLaunch(input: {
     args,
     env: {
       ...environment,
-      ...(hasT3Extension && input.extensionPath !== undefined
-        ? { [T3_PI_MCP_EXTENSION_PATH_ENV]: input.extensionPath }
+      ...(hasHarpiaExtension && input.extensionPath !== undefined
+        ? { [HARPIA_PI_MCP_EXTENSION_PATH_ENV]: input.extensionPath }
         : {}),
-      ...(hasT3Extension && disabledSkills.length > 0
-        ? { [T3_PI_DISABLED_SKILLS_ENV]: JSON.stringify(disabledSkills) }
+      ...(hasHarpiaExtension && disabledSkills.length > 0
+        ? { [HARPIA_PI_DISABLED_SKILLS_ENV]: JSON.stringify(disabledSkills) }
         : {}),
-      ...(hasT3Extension && slashOnlySkills.length > 0
-        ? { [T3_PI_SLASH_ONLY_SKILLS_ENV]: JSON.stringify(slashOnlySkills) }
+      ...(hasHarpiaExtension && slashOnlySkills.length > 0
+        ? { [HARPIA_PI_SLASH_ONLY_SKILLS_ENV]: JSON.stringify(slashOnlySkills) }
         : {}),
-      ...(hasT3Extension && input.runtimeMode !== undefined
+      ...(hasHarpiaExtension && input.runtimeMode !== undefined
         ? {
-            [T3_PI_RUNTIME_MODE_ENV]:
+            [HARPIA_PI_RUNTIME_MODE_ENV]:
               input.runtimeMode === "auto" ? "approval-required" : input.runtimeMode,
           }
         : {}),
-      ...(hasT3Mcp && input.mcpSession !== undefined
+      ...(hasHarpiaMcp && input.mcpSession !== undefined
         ? {
-            [T3_MCP_URL_ENV]: input.mcpSession.endpoint,
-            [T3_MCP_BROWSER_TOOLS_ENV]:
+            [HARPIA_MCP_URL_ENV]: input.mcpSession.endpoint,
+            [HARPIA_MCP_BROWSER_TOOLS_ENV]:
               input.mcpSession.capabilities?.has("preview") === true ? "1" : "0",
-            [T3_MCP_BEARER_ENV]: bearerTokenFromAuthorizationHeader(
+            [HARPIA_MCP_BEARER_ENV]: bearerTokenFromAuthorizationHeader(
               input.mcpSession.authorizationHeader,
             ),
           }

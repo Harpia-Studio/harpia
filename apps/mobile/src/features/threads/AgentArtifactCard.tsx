@@ -31,12 +31,12 @@ export function AgentArtifactCard(props: { readonly artifact: AgentArtifactCardD
           />
           <Text
             numberOfLines={1}
-            className="min-w-0 flex-1 font-t3-semibold text-xs text-foreground"
+            className="min-w-0 flex-1 font-harpia-semibold text-xs text-foreground"
           >
             {artifact.fileName}
           </Text>
           <View className={`rounded-full px-2 py-0.5 ${badgeClasses.container}`}>
-            <Text className={`font-t3-medium text-2xs ${badgeClasses.text}`}>
+            <Text className={`font-harpia-medium text-2xs ${badgeClasses.text}`}>
               {isFailed ? (
                 <T>Failed</T>
               ) : artifact.requestFeedback ? (
@@ -65,7 +65,7 @@ export function AgentArtifactCard(props: { readonly artifact: AgentArtifactCardD
             onPress={() => setPreviewExpanded((prev) => !prev)}
             className="flex-row items-center justify-between px-3 py-2 active:bg-subtle"
           >
-            <Text className="font-t3-medium text-2xs text-foreground-secondary">
+            <Text className="font-harpia-medium text-2xs text-foreground-secondary">
               {previewExpanded ? <T>Hide preview</T> : <T>Preview content</T>}
             </Text>
             <SymbolView

@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "harpiavoice"],
+  "apple": {
+    "moduleName": "HarpiaVoice"
+  },
+  "android": {
+    "namespace": ["app", "harpiavoice"],
+    "cxxLibName": "HarpiaVoice"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

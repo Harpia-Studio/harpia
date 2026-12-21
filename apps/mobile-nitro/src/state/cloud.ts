@@ -20,7 +20,7 @@ import {
 import type { EnvironmentId } from "@harpia/contracts";
 import type { RelayHostRequest } from "@harpia/contracts/relay";
 import { useAtomValue } from "@effect/atom-react";
-import { T3Clerk } from "app-t3clerk";
+import { HarpiaClerk } from "app-harpiaclerk";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import type { ViewController } from "nitro-ui-renderer";
@@ -112,8 +112,8 @@ export function useManagedRelayHostRequests() {
   };
 }
 
-let clerk: T3Clerk | undefined;
-const nativeClerk = () => (clerk ??= new T3Clerk());
+let clerk: HarpiaClerk | undefined;
+const nativeClerk = () => (clerk ??= new HarpiaClerk());
 
 let started: Promise<void> | undefined;
 let retryOnActiveInstalled = false;

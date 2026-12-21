@@ -6,7 +6,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 // Replay a v1 mode update, where the agent changes modes without re-advertising its options.
 const replay = `
@@ -17,7 +17,7 @@ let mode = "";
 const choices = [
   { value: "", name: "Empty mode" },
   { value: "ask", name: "Ask mode" },
-  { value: "_t3/empty", name: "Literal mode" },
+  { value: "_harpia/empty", name: "Literal mode" },
 ];
 const configOptions = () => [{
   id: "mode", category: "mode", name: "Demo mode",
@@ -44,7 +44,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     respond(id, { configOptions: configOptions() });
   } else if (method === "session/prompt") {
     if (mode === "ask" && params.prompt.some((part) => part.text?.includes("Switch modes."))) {
-      mode = "_t3/empty";
+      mode = "_harpia/empty";
       update({ sessionUpdate: "current_mode_update", currentModeId: mode });
     }
     update({
@@ -61,8 +61,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "The mode picker follows an ACP agent that switches to the literal sentinel value",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", { "replay.mjs": replay });
+  async ({ harpia, app, browser, screen }) => {
+    const project = await harpia.project("demo", { "replay.mjs": replay });
     const instanceId = ProviderInstanceId.make("devReplay");
     const original = await runPromise(
       Effect.gen(function* () {
@@ -93,13 +93,13 @@ test(
           commandArgs: [NodePath.join(project, "replay.mjs")],
         },
       });
-      const thread = await t3.thread({
+      const thread = await harpia.thread({
         project,
         title: "Mode demo",
         messages: ["Show the starting mode."],
         model: "literal-mode-demo",
       });
-      await t3.open(thread);
+      await harpia.open(thread);
       const picker = browser.locator("[data-chat-provider-model-picker]").first();
       await picker.tap();
       await screen.getByRole("button", /^Demo mode:/).tap();

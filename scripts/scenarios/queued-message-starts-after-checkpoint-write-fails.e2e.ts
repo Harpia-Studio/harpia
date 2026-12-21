@@ -4,12 +4,12 @@ import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "A queued message starts after checkpoint storage gives up",
   WEB,
-  async ({ t3, app, screen }) => {
+  async ({ harpia, app, screen }) => {
     const updateRuntimeMode = (mode: "approval-required" | "full-access") =>
       runPromise(
         Effect.gen(function* () {
@@ -19,8 +19,8 @@ test(
       );
     await updateRuntimeMode("approval-required");
     try {
-      const project = await t3.project("checkpoint-storage-failure");
-      const thread = await t3.thread({
+      const project = await harpia.project("checkpoint-storage-failure");
+      const thread = await harpia.thread({
         project,
         title: "Follow-up after a checkpoint failure",
         messages: ["Change the file"],
@@ -29,7 +29,7 @@ test(
       await runPromise(
         makeState(HARPIA_HOME).cli(["thread", "send", thread.threadId, "Review the change"]),
       );
-      await t3.open(thread);
+      await harpia.open(thread);
       const queued = screen.getByRole("button", "Edit queued message");
       await queued.waitFor();
 

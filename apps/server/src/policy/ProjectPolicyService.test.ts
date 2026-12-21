@@ -19,7 +19,7 @@ import {
 import * as ProjectPolicyService from "./ProjectPolicyService.ts";
 
 const makeTestLayer = (baseDir: string) => {
-  const configLayer = ServerConfig.layerTest(baseDir, { prefix: "t3-policy-test-" });
+  const configLayer = ServerConfig.layerTest(baseDir, { prefix: "harpia-policy-test-" });
   const secretStoreLayer = ServerSecretStore.layer.pipe(
     Layer.provide(configLayer),
     Layer.provide(NodeCrypto.layerSecureRandom),
@@ -446,7 +446,7 @@ describe("ProjectPolicyService", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-svc-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-policy-svc-" });
 
           yield* Effect.gen(function* () {
             const service = yield* ProjectPolicyService.ProjectPolicyService;
@@ -570,7 +570,7 @@ describe("ProjectPolicyService", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-ttl-" });
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-policy-ttl-" });
 
         yield* Effect.gen(function* () {
           const service = yield* ProjectPolicyService.ProjectPolicyService;
@@ -601,13 +601,13 @@ describe("ProjectPolicyService", () => {
   );
 
   it.effect(
-    "checks and installs T3 pre-push guard hooks safely, respecting foreign hooks and worktrees",
+    "checks and installs Harpia pre-push guard hooks safely, respecting foreign hooks and worktrees",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-hooks-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-policy-hooks-" });
           const plainDir = path.join(tempDir, "plain");
           const repoDir = path.join(tempDir, "repo");
           const worktreeDir = path.join(tempDir, "wt");
@@ -640,11 +640,11 @@ describe("ProjectPolicyService", () => {
 
             const foreignStatus = yield* service.checkGuardHook({ repoPath: repoDir });
             expect(foreignStatus.installed).toBe(true);
-            expect(foreignStatus.managedByT3).toBe(false);
+            expect(foreignStatus.managedByHarpia).toBe(false);
 
             // POSIX shell hooks are chained in-place without force, preserving user commands idempotently.
             const chained = yield* service.installGuardHook({ repoPath: repoDir, force: false });
-            expect(chained.managedByT3).toBe(true);
+            expect(chained.managedByHarpia).toBe(true);
             expect(chained.upToDate).toBe(true);
             const chainedContent = yield* fs.readFileString(hookPath);
             expect(chainedContent).toContain("echo custom");
@@ -655,7 +655,7 @@ describe("ProjectPolicyService", () => {
               repoPath: repoDir,
               force: false,
             });
-            expect(reinstalled.managedByT3).toBe(true);
+            expect(reinstalled.managedByHarpia).toBe(true);
             expect(reinstalled.upToDate).toBe(true);
             const reinstalledContent = yield* fs.readFileString(hookPath);
             expect(reinstalledContent).toBe(chainedContent);
@@ -683,10 +683,10 @@ describe("ProjectPolicyService", () => {
             expect(binaryError.code).toBe("hook_conflict");
 
             const installed = yield* service.installGuardHook({ repoPath: repoDir, force: true });
-            expect(installed.managedByT3).toBe(true);
+            expect(installed.managedByHarpia).toBe(true);
             expect(installed.upToDate).toBe(true);
             expect(yield* fs.readFileString(hookPath)).toContain(
-              ProjectPolicyService.T3_POLICY_GUARD_HOOK_MARKER,
+              ProjectPolicyService.HARPIA_POLICY_GUARD_HOOK_MARKER,
             );
             expect(yield* fs.readFileString(preCommitPath)).toContain(
               ProjectPolicyService.HARPIA_POLICY_GUARD_BLOCK_BEGIN,
@@ -697,7 +697,7 @@ describe("ProjectPolicyService", () => {
 
             const wtStatus = yield* service.checkGuardHook({ repoPath: worktreeDir });
             expect(wtStatus.isGitRepo).toBe(true);
-            expect(wtStatus.managedByT3).toBe(true);
+            expect(wtStatus.managedByHarpia).toBe(true);
             expect(wtStatus.upToDate).toBe(true);
 
             // Crafted `.git` pointer targeting a non-git directory without HEAD must be refused.
@@ -719,7 +719,7 @@ describe("ProjectPolicyService", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-hookspath-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-policy-hookspath-" });
           const relRepo = path.join(tempDir, "rel-repo");
           const absRepo = path.join(tempDir, "abs-repo");
           const absHooksDir = path.join(tempDir, "shared-hooks");
@@ -742,7 +742,7 @@ describe("ProjectPolicyService", () => {
             const service = yield* ProjectPolicyService.ProjectPolicyService;
 
             const relInstalled = yield* service.installGuardHook({ repoPath: relRepo });
-            expect(relInstalled.managedByT3).toBe(true);
+            expect(relInstalled.managedByHarpia).toBe(true);
             expect(relInstalled.upToDate).toBe(true);
             expect(relInstalled.hooks?.["pre-commit"]?.hookPath).toBe(
               path.join(relRepo, ".githooks", "pre-commit"),
@@ -763,7 +763,7 @@ describe("ProjectPolicyService", () => {
               ].join("\n"),
             );
             const staleStatus = yield* service.checkGuardHook({ repoPath: relRepo });
-            expect(staleStatus.hooks?.["pre-commit"]?.managedByT3).toBe(true);
+            expect(staleStatus.hooks?.["pre-commit"]?.managedByHarpia).toBe(true);
             expect(staleStatus.hooks?.["pre-commit"]?.upToDate).toBe(false);
 
             const refreshed = yield* service.installGuardHook({ repoPath: relRepo, force: false });
@@ -776,7 +776,7 @@ describe("ProjectPolicyService", () => {
             ).toHaveLength(2);
 
             const absInstalled = yield* service.installGuardHook({ repoPath: absRepo });
-            expect(absInstalled.managedByT3).toBe(true);
+            expect(absInstalled.managedByHarpia).toBe(true);
             expect(absInstalled.upToDate).toBe(true);
             expect(absInstalled.hooks?.["post-merge"]?.hookPath).toBe(
               path.join(absHooksDir, "post-merge"),
@@ -791,7 +791,9 @@ describe("ProjectPolicyService", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-sweep-stopped-" });
+        const tempDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "harpia-policy-sweep-stopped-",
+        });
         const triggered = yield* Effect.gen(function* () {
           const config = yield* ServerConfig.ServerConfig;
           return yield* triggerLiveCleanupSweep(config);
@@ -805,7 +807,7 @@ describe("ProjectPolicyService", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-pqc-" });
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-policy-pqc-" });
         const layer = makeTestLayer(tempDir);
         yield* Effect.gen(function* () {
           const service = yield* ProjectPolicyService.ProjectPolicyService;
@@ -897,7 +899,7 @@ describe("ProjectPolicyService", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-multiroot-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-policy-multiroot-" });
           const containerDir = path.join(tempDir, "container");
           const repoA = path.join(containerDir, "repo-a");
           const repoB = path.join(containerDir, "repo-b");
@@ -923,7 +925,7 @@ describe("ProjectPolicyService", () => {
             expect(status.isMultiRoot).toBe(true);
             expect(status.hookPath).toBeNull();
             expect(status.installed).toBe(false);
-            expect(status.managedByT3).toBe(false);
+            expect(status.managedByHarpia).toBe(false);
             expect(status.upToDate).toBe(false);
             expect(status.repositories?.map((repo) => repo.name)).toEqual([
               "external-repo",
@@ -952,11 +954,11 @@ describe("ProjectPolicyService", () => {
             expect(installed.isGitRepo).toBe(true);
             expect(installed.isMultiRoot).toBe(true);
             expect(installed.installed).toBe(true);
-            expect(installed.managedByT3).toBe(true);
+            expect(installed.managedByHarpia).toBe(true);
             expect(installed.upToDate).toBe(true);
             expect(installed.repositories).toHaveLength(3);
             for (const repo of installed.repositories ?? []) {
-              expect(repo.managedByT3).toBe(true);
+              expect(repo.managedByHarpia).toBe(true);
               expect(repo.upToDate).toBe(true);
               for (const kind of ProjectPolicyService.ALL_GUARD_HOOK_KINDS) {
                 expect(repo.hooks[kind].upToDate).toBe(true);

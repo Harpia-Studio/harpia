@@ -298,7 +298,7 @@ it("opens Edit on the first destination prompt and only offers a conversation re
         parentCheckpointId: null,
         ordinalWithinScope: 1,
         appRunOrdinal: null,
-        ref: CheckpointRef.make("refs/t3/baseline"),
+        ref: CheckpointRef.make("refs/harpia/baseline"),
         status: "ready" as const,
         files: [],
         capturedAt,
@@ -421,7 +421,7 @@ describe("MessagesTimeline work rows", () => {
           thread: {
             threadId: "older-thread",
             title: "Recorded title",
-            link: `[Recorded title](t3-thread://v2/${targetEnvironment}/older-thread)`,
+            link: `[Recorded title](harpia-thread://v2/${targetEnvironment}/older-thread)`,
           },
         },
         outputOmitted: true,
@@ -937,7 +937,7 @@ describe("MessagesTimeline work rows", () => {
         optimisticMessages: [],
       }),
     );
-    const toggle = screen.getByRole("button", { name: /Feedback for the T3 team/ });
+    const toggle = screen.getByRole("button", { name: /Feedback for the Harpia team/ });
     toggle.element().focus();
     await userEvent.keyboard("{Enter}");
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
@@ -1121,22 +1121,22 @@ describe("MessagesTimeline messages", () => {
 
   it("renders unsafe user HTML as inert source text", async () => {
     const source =
-      '<script>globalThis.__t3Xss = 1</script><img src="x" onerror="globalThis.__t3Xss = 2">';
+      '<script>globalThis.__harpiaXss = 1</script><img src="x" onerror="globalThis.__harpiaXss = 2">';
     await using screen = await renderTimeline([message(source)]);
     expect(screen.text()).toContain(source);
     expect(screen.container.querySelector("script, img")).toBeNull();
-    expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
+    expect((globalThis as { __harpiaXss?: number }).__harpiaXss).toBeUndefined();
   });
 
   it("renders sanitized raw HTML in assistant messages", async () => {
     await using screen = await renderTimeline([
       message(
         [
-          '<details onclick="globalThis.__t3Xss = 1">',
+          '<details onclick="globalThis.__harpiaXss = 1">',
           "<summary>Safe details</summary>",
-          "<script>globalThis.__t3Xss = 2</script>",
-          '<img src="x" onerror="globalThis.__t3Xss = 3">',
-          '<a href="javascript:globalThis.__t3Xss = 4">Unsafe link</a>',
+          "<script>globalThis.__harpiaXss = 2</script>",
+          '<img src="x" onerror="globalThis.__harpiaXss = 3">',
+          '<a href="javascript:globalThis.__harpiaXss = 4">Unsafe link</a>',
           "</details>",
         ].join(""),
         { role: "assistant" },
@@ -1149,7 +1149,7 @@ describe("MessagesTimeline messages", () => {
     expect(screen.container.querySelector("script, [onclick], [onerror]")).toBeNull();
     expect(screen.container.innerHTML).not.toContain("javascript:");
     await click(screen.button("Safe details"));
-    expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
+    expect((globalThis as { __harpiaXss?: number }).__harpiaXss).toBeUndefined();
   });
 
   const disclosureModes = ["inline", "delayed"];

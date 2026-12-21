@@ -21,7 +21,7 @@ const makeWorkspace = Effect.fn("makeWorkspace")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const temporaryDirectory = yield* fileSystem.makeTempDirectoryScoped({
-    prefix: "t3-antigravity-skills-",
+    prefix: "harpia-antigravity-skills-",
   });
   return {
     cwd: path.join(temporaryDirectory, "workspace"),
@@ -64,7 +64,13 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const workspace = yield* makeWorkspace();
-      const profileDirectory = path.join(workspace.userHome, "t3", "providers", "antigravity", "p");
+      const profileDirectory = path.join(
+        workspace.userHome,
+        "harpia",
+        "providers",
+        "antigravity",
+        "p",
+      );
       const plugins = path.join(profileDirectory, "config", "plugins");
       const skill = (name: string) => `---\nname: ${name}\ndescription: From ${name}.\n---\n`;
       for (const plugin of ["demo", "off", "solo"]) {
@@ -129,7 +135,13 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const workspace = yield* makeWorkspace();
-      const profileDirectory = path.join(workspace.userHome, "t3", "providers", "antigravity", "p");
+      const profileDirectory = path.join(
+        workspace.userHome,
+        "harpia",
+        "providers",
+        "antigravity",
+        "p",
+      );
       const plugins = path.join(profileDirectory, "config", "plugins");
       for (const [plugin, manifest] of [
         ["ok", { name: "ok" }],
@@ -561,7 +573,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         assert.notInclude(resolved, agentOnlyPath);
         assert.equal(resolved.split('<skill name="email-any"').length - 1, 1);
 
-        // Mentions inside inline handoff history or trailing <t3_context> are ignored.
+        // Mentions inside inline handoff history or trailing <harpia_context> are ignored.
         const handoff = "Earlier turn mentioned $email-any.\n\nCurrent turn without skills.";
         assert.equal(
           yield* resolveAntigravitySkillPrompt(
@@ -572,7 +584,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           handoff,
         );
         const withContext =
-          'Look at [Terminal: logs; ref=t1]\n\n<t3_context version="1">\n<context kind="terminal" id="t1">\n  $email-any\n</context>\n</t3_context>';
+          'Look at [Terminal: logs; ref=t1]\n\n<harpia_context version="1">\n<context kind="terminal" id="t1">\n  $email-any\n</context>\n</harpia_context>';
         assert.equal(yield* resolveAntigravitySkillPrompt(withContext, resolveSkills), withContext);
 
         // Missing file still injects the skill path fallback.

@@ -60,12 +60,12 @@ const measure = Effect.fn("metrics.measure")(function* (
   options: { readonly thread?: string } = {},
 ) {
   const { device } = ctx;
-  yield* device.evaluate("__t3Behavior.perfStart()");
+  yield* device.evaluate("__harpiaBehavior.perfStart()");
   const acted = yield* Effect.result(act);
   const deadline = (yield* Clock.currentTimeMillis) + STEP_TIMEOUT_MS;
   let contentSince: number | null = null;
   while (acted._tag === "Success" && (yield* Clock.currentTimeMillis) < deadline) {
-    const peek = yield* device.evaluate("__t3Behavior.perfPeek()").pipe(
+    const peek = yield* device.evaluate("__harpiaBehavior.perfPeek()").pipe(
       Effect.flatMap((value) => decodePeek(value)),
       Effect.orElseSucceed(() => null),
     );
@@ -81,7 +81,7 @@ const measure = Effect.fn("metrics.measure")(function* (
     yield* Effect.sleep("250 millis");
   }
   const window = JSON.parse(
-    String(yield* device.evaluate("__t3Behavior.perfStop()")),
+    String(yield* device.evaluate("__harpiaBehavior.perfStop()")),
   ) as PerfWindow;
   if (acted._tag === "Failure")
     return yield* new CaseFailure({

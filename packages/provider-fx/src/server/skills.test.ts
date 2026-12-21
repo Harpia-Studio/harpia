@@ -16,7 +16,7 @@ describe("discoverFxSkills", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       // The workspace sits under the fake HOME, so the upward walk stops there.
-      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-fx-skills-home-" });
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-fx-skills-home-" });
       const parent = path.join(home, "projects");
       const workspace = path.join(parent, "app");
       const writeSkill = (root: string, name: string) =>
@@ -69,7 +69,7 @@ describe("discoverFxSkills", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-fx-slash-only-" });
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-fx-slash-only-" });
       const skillPath = path.join(dir, "SKILL.md");
       yield* fileSystem.writeFileString(skillPath, "---\nname: ship\n---\n\nRun ship steps.\n");
 

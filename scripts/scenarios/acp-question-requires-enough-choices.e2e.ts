@@ -7,7 +7,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 const recording = [
   { type: "expect_outbound", frame: { kind: "request", method: "session/prompt" } },
@@ -47,12 +47,12 @@ const recording = [
 test(
   "An ACP question requires the requested number of choices",
   WEB,
-  async ({ t3, app, screen }) => {
+  async ({ harpia, app, screen }) => {
     const replayAgent = await NodeFSP.readFile(
       new URL("../../apps/server/scripts/dev-replay-agent.ts", import.meta.url),
       "utf8",
     );
-    const project = await t3.project("Test targets demo", {
+    const project = await harpia.project("Test targets demo", {
       "replay/dev-replay-agent.ts": replayAgent,
       "replay/dev-replay/showcase_transcript.ndjson": recording,
     });
@@ -100,7 +100,7 @@ test(
       ),
     );
     const { threadId } = JSON.parse(started.stdout) as { threadId: string };
-    await t3.open({ threadId });
+    await harpia.open({ threadId });
 
     const web = screen.getByRole("button", { name: /^Web\b/ });
     const submit = screen.getByRole("button", { name: "Submit", exact: true });

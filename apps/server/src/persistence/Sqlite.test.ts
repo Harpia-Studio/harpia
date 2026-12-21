@@ -35,7 +35,7 @@ vi.mock("node:worker_threads", async (importOriginal) => {
 });
 
 it.effect("upgrades an existing database on a read-write worker connection", () => {
-  const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sqlite-upgrade-"));
+  const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "harpia-sqlite-upgrade-"));
   const dbPath = NodePath.join(tempDir, "state.sqlite");
 
   return Effect.gen(function* () {
@@ -82,7 +82,7 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
   );
 });
 
-const ownT3Home = Effect.fn(function* () {
+const ownHarpiaHome = Effect.fn(function* () {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
   // An empty home, so no boot service installed on this machine is read.
   const home = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
@@ -112,14 +112,14 @@ const latestRecordedMigrationId = Effect.gen(function* () {
   return rows[0]?.id;
 });
 
-const layerT3Home = ServerConfig.layerTest(process.cwd(), { prefix: "t3-sqlite-cli-" });
+const layerHarpiaHome = ServerConfig.layerTest(process.cwd(), { prefix: "harpia-sqlite-cli-" });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig", (it) => {
-  it.effect("does not migrate a T3 home a running server owns", () =>
+  it.effect("does not migrate a Harpia home a running server owns", () =>
     Effect.gen(function* () {
       const recorded = BUILD_MIGRATION_HEAD - 1;
       yield* migrateTo(recorded);
-      yield* ownT3Home();
+      yield* ownHarpiaHome();
 
       const opened = yield* Effect.void.pipe(
         Effect.provide(SqlitePersistence.layerCliConfig),
@@ -131,7 +131,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
       if (opened._tag === "Failure") {
         assert.instanceOf(opened.failure, SqlitePersistence.ServerOwnsDatabaseError);
       }
-    }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
+    }).pipe(Effect.scoped, Effect.provide(layerHarpiaHome)),
   );
 
   it.effect("rejects a newer schema before changing the journal mode or clearing statistics", () =>
@@ -153,7 +153,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
       );
       assert.include(failure.message, "FutureLayout");
       assert.deepEqual(yield* fs.readFile(dbPath), before);
-    }).pipe(Effect.provide(layerT3Home)),
+    }).pipe(Effect.provide(layerHarpiaHome)),
   );
 
   it.effect("refuses a migration committed only in the WAL without checkpointing it", () =>
@@ -184,15 +184,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
       );
       assert.deepEqual(yield* fs.readFile(dbPath), main);
       assert.deepEqual(yield* fs.readFile(`${dbPath}-wal`), wal);
-    }).pipe(Effect.provide(layerT3Home)),
+    }).pipe(Effect.provide(layerHarpiaHome)),
   );
 
-  it.effect("opens a current T3 home while a running server owns it", () =>
+  it.effect("opens a current Harpia home while a running server owns it", () =>
     Effect.gen(function* () {
       yield* migrateTo();
-      yield* ownT3Home();
+      yield* ownHarpiaHome();
 
       yield* Effect.void.pipe(Effect.provide(SqlitePersistence.layerCliConfig));
-    }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
+    }).pipe(Effect.scoped, Effect.provide(layerHarpiaHome)),
   );
 });

@@ -66,7 +66,7 @@ export function WelcomeRouteScreen() {
         <WelcomeIntro>
           <Text
             accessibilityRole="header"
-            className="text-center font-t3-bold text-white"
+            className="text-center font-harpia-bold text-white"
             style={{ fontSize: 32, lineHeight: 39, letterSpacing: -1.25 }}
           >
             {gt`Welcome to ${{ product: "Harpia" }}`}
@@ -83,7 +83,10 @@ export function WelcomeRouteScreen() {
             onPress={() => navigation.navigate("SettingsAuth")}
             className="mt-9 min-h-[54px] w-full flex-row items-center justify-center gap-2.5 rounded-[18px] bg-white px-4 py-3 active:opacity-75"
           >
-            <Text className="shrink text-center font-t3-bold text-black" style={{ fontSize: 17 }}>
+            <Text
+              className="shrink text-center font-harpia-bold text-black"
+              style={{ fontSize: 17 }}
+            >
               {signIn}
             </Text>
             <SymbolView name="arrow.right" size={17} weight="semibold" tintColor="#000000" />

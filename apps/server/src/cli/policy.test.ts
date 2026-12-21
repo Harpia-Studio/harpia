@@ -20,7 +20,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const statePath = (yield* Path.Path).join(
-        yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-show-" }),
+        yield* fs.makeTempDirectoryScoped({ prefix: "harpia-policy-show-" }),
         "server-runtime.json",
       );
       const loaded = (organization: string) =>

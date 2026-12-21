@@ -99,7 +99,7 @@ const handoffFrom = <A, E>(
   const shell = () => ({ ...McpToolAccessTestkit.liveThreadShell(threadId, modes), projectId });
   const setupScriptRuns: Array<string> = [];
   const git = GitVcsDriver.layer.pipe(
-    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-" })),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "harpia-handoff-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const service = WorktreeMcpService.layer.pipe(
@@ -177,7 +177,7 @@ const handoffFrom = <A, E>(
     const path = yield* Path.Path;
     const driver = yield* GitVcsDriver.GitVcsDriver;
     const tmp = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }),
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-handoff-" }),
     );
     const run = (cwd: string, ...args: ReadonlyArray<string>) =>
       driver.execute({ operation: "handoff-test", cwd, args });
@@ -212,7 +212,7 @@ const handoffFrom = <A, E>(
           path.join(project, "harpia.json"),
           JSON.stringify({
             worktreeLayout: {
-              create: `touch "${marker}" && git worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH"`,
+              create: `touch "${marker}" && git worktree add -q -b "$HARPIA_WORKTREE_BRANCH" "$HARPIA_WORKTREE_PROJECT_PATH"`,
             },
           }),
         )

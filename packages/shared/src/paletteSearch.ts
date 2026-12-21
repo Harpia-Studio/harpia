@@ -313,7 +313,7 @@ function matchToken(
       field.wordStarts[index] ||
       (ownBoundary ??= !ALPHANUMERIC.test(token[0]!) && !SYMBOL.test(token[0]!))
     ) {
-      // Whole when the match ends where a word ends: "t3c" is a prefix of
+      // Whole when the match ends where a word ends: "har" is a prefix of
       // "harpia", ".ts" whole in "index.ts" but a prefix in "parser.tsx".
       const whole =
         end >= field.text.length ||
@@ -386,7 +386,7 @@ function matchToken(
 
 /**
  * Short words followed by a short prefix are noise inside a title ("inth" in "in thread").
- * Allow them at its start ("t3co"), before three letters ("gomod"), or a whole word ("vscode").
+ * Allow them at its start ("harp"), before three letters ("gomod"), or a whole word ("vscode").
  */
 function matchJoinedWords(field: SearchField, token: string): TokenMatch | null {
   const prefixEnd = (at: number, end: number, text: string) => {
@@ -1569,16 +1569,16 @@ export interface SearchMatchHint {
 }
 
 // Most threads' branches start with the app's own worktree prefix ("harpia/",
-// legacy "t3/", and "<prefix>-<hex>" when a branch of that name blocks nested refs).
+// legacy "harpia/", and "<prefix>-<hex>" when a branch of that name blocks nested refs).
 // Only before more text, so typing "harpia/" does not empty the list for a keystroke.
 const WORKTREE_BRANCH_PREFIX_PATTERN = new RegExp(
-  `^(?:(?:${WORKTREE_BRANCH_PREFIX}|t3)/(?=\\S)|(?:${WORKTREE_BRANCH_PREFIX}|t3)-(?=[0-9a-f]{8}$))`,
+  `^(?:(?:${WORKTREE_BRANCH_PREFIX}|harpia)/(?=\\S)|(?:${WORKTREE_BRANCH_PREFIX}|harpia)-(?=[0-9a-f]{8}$))`,
 );
 
 // The flat prefix anywhere in a query, while its hex is still being typed, so
-// "harpia-abcd" / "t3-abcd" still reach the stripped branch field.
+// "harpia-abcd" / "harpia-abcd" still reach the stripped branch field.
 const FLAT_BRANCH_QUERY_PREFIX_PATTERN = new RegExp(
-  `(^| )(?:${WORKTREE_BRANCH_PREFIX}|t3)-(?=[0-9a-f]{1,8}(?: |$))`,
+  `(^| )(?:${WORKTREE_BRANCH_PREFIX}|harpia)-(?=[0-9a-f]{1,8}(?: |$))`,
   "g",
 );
 

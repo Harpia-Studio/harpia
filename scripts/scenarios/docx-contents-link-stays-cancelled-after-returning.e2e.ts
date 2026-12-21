@@ -2,7 +2,7 @@
 import { expect } from "e2e";
 import JSZip from "jszip";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./harpia.ts";
 
 async function documentWithContents() {
   const opening =
@@ -34,8 +34,8 @@ async function documentWithContents() {
 test(
   "A slow DOCX contents link stays cancelled after scrolling away and back",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("demo", { "guide.docx": await documentWithContents() });
+  async ({ harpia, app, browser, screen }) => {
+    await harpia.project("demo", { "guide.docx": await documentWithContents() });
     await browser.addInitScript(() => {
       const postMessage = Worker.prototype.postMessage;
       let worker: Worker | undefined;
@@ -70,7 +70,7 @@ test(
         Reflect.apply(postMessage, this, [request, options]);
       };
     });
-    await t3.open();
+    await harpia.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
     await browser.keyboard.press("Control+p");
     await screen.getByPlaceholder("Search files…").fill("guide.docx");

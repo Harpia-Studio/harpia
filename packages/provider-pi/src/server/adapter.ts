@@ -80,16 +80,16 @@ import {
 } from "./rpc.ts";
 import {
   buildPiRpcLaunch,
-  materializePiT3McpExtension,
+  materializePiHarpiaMcpExtension,
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
 import {
   PI_FILE_CHANGE_TOOLS,
-  PI_T3_COMPACTION_EXTENSION_SOURCE,
-  PI_T3_COMPACTION_POINT_COMMAND,
-  PI_T3_COMPACTION_POINT_STATUS,
-  PI_T3_PREPARED_COMPACTION_COMMAND,
-  PI_T3_SERVICE_TIER_COMMAND,
+  PI_HARPIA_COMPACTION_EXTENSION_SOURCE,
+  PI_HARPIA_COMPACTION_POINT_COMMAND,
+  PI_HARPIA_COMPACTION_POINT_STATUS,
+  PI_HARPIA_PREPARED_COMPACTION_COMMAND,
+  PI_HARPIA_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
@@ -113,7 +113,7 @@ const MAX_EXTENSION_STATUSES = 32;
 const MAX_EXTENSION_STATUS_KEY_LENGTH = 256;
 const MAX_EXTENSION_STATUS_TEXT_LENGTH = 4096;
 const PI_UNSOLICITED_ACTIVITY_ERROR =
-  "Pi started agent work outside an active T3 turn. The session was stopped to prevent invisible tool execution.";
+  "Pi started agent work outside an active Harpia turn. The session was stopped to prevent invisible tool execution.";
 const SETTLE_PROBE_MAX_ATTEMPTS = 3;
 const SETTLE_PROBE_RETRY_DELAY = Duration.millis(100);
 /** pi-subagents batches an idle parent's completion wake for up to 1 s by default. */
@@ -542,7 +542,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         );
       // Always inject the permission hook even without MCP credentials; otherwise Supervised becomes unrestricted.
       const extensionPath = yield* provideCacheFs(
-        materializePiT3McpExtension(host.paths.providerStatusCacheDir),
+        materializePiHarpiaMcpExtension(host.paths.providerStatusCacheDir),
       );
       const resolvedLaunchArgs = resolvePiLaunchArgs(options.settings.launchArgs);
       if (!resolvedLaunchArgs.ok) {
@@ -783,7 +783,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // Pi rejects every prompt while it compacts, including compaction an
       // extension starts after the turn settled. Hold prompts until it ends.
       let nativeCompacting = false;
-      // Whether T3's extension may hold a prepared summary. Extension commands run even
+      // Whether Harpia's extension may hold a prepared summary. Extension commands run even
       // mid-compaction, so clears wait for compaction_end, which clears any summary: the
       // scheduler forgets its copy on every compaction, and a failed one leaves it installed.
       let preparedMayBeInstalled = false;
@@ -801,7 +801,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           heldPrompts.push(prompt);
           return;
         }
-        const id = `t3-prompt-${nextPromptId++}`;
+        const id = `harpia-prompt-${nextPromptId++}`;
         yield* connection.send({ ...prompt.record, id });
         pendingPromptResponsesDrained ??= yield* Deferred.make<
           void,
@@ -1072,7 +1072,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           return yield* Effect.gen(function* () {
             // RPC responses bypass the pump. Reset after all earlier native notifications.
             if (
-              !(yield* Queue.offer(connection.events, { type: "t3.extension_status_reset", reset }))
+              !(yield* Queue.offer(connection.events, {
+                type: "harpia.extension_status_reset",
+                reset,
+              }))
             )
               return yield* protocolError("Pi transport closed during status reset");
             yield* Deferred.await(reset.ready);
@@ -2224,7 +2227,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           ).pipe(
             Effect.andThen(
               Queue.offer(connection.events, {
-                type: "t3.ui_request_expired",
+                type: "harpia.ui_request_expired",
                 requestId: String(requestId),
                 pending,
               }),
@@ -2478,7 +2481,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           Effect.matchEffect({
             onSuccess: (data) =>
               Queue.offer(connection.events, {
-                type: "t3.settle_probe",
+                type: "harpia.settle_probe",
                 providerTurnId,
                 settleAfterAgentActivity,
                 settleProbeGeneration,
@@ -2488,7 +2491,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             // Failed probes must reach the pump; command-only turns emit no agent events to settle them.
             onFailure: () =>
               Queue.offer(connection.events, {
-                type: "t3.settle_probe",
+                type: "harpia.settle_probe",
                 providerTurnId,
                 settleAfterAgentActivity,
                 settleProbeGeneration,
@@ -2510,7 +2513,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       });
 
       const handleSessionEvent = Effect.fnUntraced(function* (event: PiRpcRecord) {
-        if (event["type"] === "t3.extension_status_reset") {
+        if (event["type"] === "harpia.extension_status_reset") {
           const reset = extensionStatusReset;
           if (reset !== null && event["reset"] === reset) {
             // Extensions restart with the session; their startup notices belong to no turn.
@@ -2524,7 +2527,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
         // A native wake may wait for a turn owner; status belongs to the live session immediately.
         if (event["type"] === "extension_ui_request" && event["method"] === "setStatus") {
-          if (recordString(event, "statusKey") === PI_T3_COMPACTION_POINT_STATUS) {
+          if (recordString(event, "statusKey") === PI_HARPIA_COMPACTION_POINT_STATUS) {
             const point = Option.getOrUndefined(
               decodePiJson(recordString(event, "statusText") ?? ""),
             );
@@ -2557,7 +2560,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           pendingWake !== null &&
           openToolTurn === undefined &&
           !interactiveUiRequest &&
-          !String(event["type"]).startsWith("t3.") &&
+          !String(event["type"]).startsWith("harpia.") &&
           event["type"] !== "response"
         ) {
           pendingWake.events.push(event);
@@ -3051,7 +3054,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             }
             return;
           }
-          case "t3.ui_request_expired": {
+          case "harpia.ui_request_expired": {
             const requestId = recordString(event, "requestId");
             if (requestId === undefined) return;
             const pending = pendingPrompts.get(requestId);
@@ -3060,18 +3063,18 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             yield* cancelPrompt(pending, yield* DateTime.now);
             return;
           }
-          case "t3.flush_extension_errors": {
+          case "harpia.flush_extension_errors": {
             for (const extensionError of outOfTurnExtensionErrors.splice(0)) {
               yield* emitExtensionError(extensionError);
             }
             return;
           }
-          case "t3.rollback_barrier": {
+          case "harpia.rollback_barrier": {
             if (rollbackBarrier !== null && event["barrier"] === rollbackBarrier)
               yield* Deferred.succeed(rollbackBarrier, undefined);
             return;
           }
-          case "t3.settle_probe": {
+          case "harpia.settle_probe": {
             const data = event["data"];
             const probeFailed = event["probeFailed"] === true;
             const settleAfterAgentActivity = event["settleAfterAgentActivity"] === true;
@@ -3346,7 +3349,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             // Extension commands run at once, even while a turn streams.
             const result = yield* request({
               type: "prompt",
-              message: `/${PI_T3_PREPARED_COMPACTION_COMMAND} ${encoded}`.trimEnd(),
+              message: `/${PI_HARPIA_PREPARED_COMPACTION_COMMAND} ${encoded}`.trimEnd(),
             });
             const disposition = recordString(result, "disposition");
             if (disposition !== undefined && disposition !== "handled") {
@@ -3364,7 +3367,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           : handPreparedCompaction(undefined).pipe(Effect.ignore),
       );
 
-      // Pi's own compaction on a copy of the session, handed to T3's extension in the live Pi,
+      // Pi's own compaction on a copy of the session, handed to Harpia's extension in the live Pi,
       // which uses it the next time Pi compacts. The live session keeps working meanwhile.
       const prepareCompaction = Effect.fn("PiAdapter.prepareCompaction")(
         function* (prepareInput: {
@@ -3404,7 +3407,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           let handed = false;
           const compactionsAtCopy = nativeCompactions;
           const helper = Effect.gen(function* () {
-            const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-compaction-" });
+            const dir = yield* fileSystem.makeTempDirectoryScoped({
+              prefix: "harpia-pi-compaction-",
+            });
             // Complete lines only: Pi repairs a torn last line by appending to the file it reads.
             const bytes = yield* fileSystem.readFile(sessionFile);
             const end = bytes.lastIndexOf(10);
@@ -3418,7 +3423,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               return null;
             }
             const hook = path.join(dir, "compaction.ts");
-            yield* fileSystem.writeFileString(hook, PI_T3_COMPACTION_EXTENSION_SOURCE);
+            yield* fileSystem.writeFileString(hook, PI_HARPIA_COMPACTION_EXTENSION_SOURCE);
             const snapshot = path.join(dir, "snapshot.jsonl");
             yield* fileSystem.writeFile(snapshot, bytes.subarray(0, end + 1));
             const launch = buildPiRpcLaunch({
@@ -3954,7 +3959,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           serviceTierMayBeSet = true;
           const result = yield* request({
             type: "prompt",
-            message: `/${PI_T3_SERVICE_TIER_COMMAND} ${serviceTier ?? ""}`.trimEnd(),
+            message: `/${PI_HARPIA_SERVICE_TIER_COMMAND} ${serviceTier ?? ""}`.trimEnd(),
           });
           // Pi before 0.99 acknowledges a handled extension command without a disposition.
           const disposition = recordString(result, "disposition");
@@ -3970,16 +3975,22 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         if (yield* backgroundCompactionEnabled) {
           if (continuation) return;
           // Each turn, so a setting turned on mid-session or a reloaded extension reports too.
-          yield* request({ type: "prompt", message: `/${PI_T3_COMPACTION_POINT_COMMAND}` }).pipe(
+          yield* request({
+            type: "prompt",
+            message: `/${PI_HARPIA_COMPACTION_POINT_COMMAND}`,
+          }).pipe(
             Effect.tap(() => Effect.sync(() => (compactionPointReporting = true))),
             Effect.ignore,
           );
           return;
         }
-        // Turned off since: nothing T3 handed over may outlive the setting.
+        // Turned off since: nothing Harpia handed over may outlive the setting.
         yield* clearPreparedCompaction;
         if (!compactionPointReporting) return;
-        yield* request({ type: "prompt", message: `/${PI_T3_COMPACTION_POINT_COMMAND} off` }).pipe(
+        yield* request({
+          type: "prompt",
+          message: `/${PI_HARPIA_COMPACTION_POINT_COMMAND} off`,
+        }).pipe(
           Effect.tap(() => Effect.sync(() => (compactionPointReporting = false))),
           Effect.ignore,
         );
@@ -4275,7 +4286,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   yield* finalizeTurn(state);
                 }
                 if (outOfTurnExtensionErrors.length > 0) {
-                  yield* Queue.offer(connection.events, { type: "t3.flush_extension_errors" });
+                  yield* Queue.offer(connection.events, { type: "harpia.flush_extension_errors" });
                 }
                 return null;
               }).pipe(
@@ -4917,7 +4928,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   }
                   // RPC responses bypass the pump; drain prior native events before replacing their binding.
                   const queued = yield* Queue.offer(connection.events, {
-                    type: "t3.rollback_barrier",
+                    type: "harpia.rollback_barrier",
                     barrier,
                   });
                   if (!queued) return yield* protocolError("Pi transport closed during rollback");
@@ -5300,7 +5311,7 @@ function piForkEntry<E>(
 }
 
 /**
- * Pi shares the server clock. An adopted wake can precede its T3 turn, so search from the target
+ * Pi shares the server clock. An adopted wake can precede its Harpia turn, so search from the target
  * turn's end through the boundary turn's end. A boundary turn still running has no end yet, so
  * the window stays open through the tree read. At thread start, use the earlier of thread
  * creation and turn start to include adopted wakes while preserving inherited session history.

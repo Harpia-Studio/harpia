@@ -1,5 +1,5 @@
 import { AgentFeedbackKind, AgentFeedbackTrace } from "@harpia/contracts";
-import { resolveT3McpToolId } from "@harpia/shared/harpiaMcpToolPresentation";
+import { resolveHarpiaMcpToolId } from "@harpia/shared/harpiaMcpToolPresentation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -12,7 +12,9 @@ export const FEEDBACK_TRACE_TURNS = 5;
 
 const reportFields = {
   kind: AgentFeedbackKind,
-  subject: Schema.String.annotate({ description: "T3 tool name, `t3` command, or `general`." }),
+  subject: Schema.String.annotate({
+    description: "Harpia tool name, `harpia` command, or `general`.",
+  }),
   expected: FeedbackText,
   actual: FeedbackText,
   workaround: FeedbackText.annotate({ description: "What you did instead, or empty." }),
@@ -48,7 +50,7 @@ export const FeedbackReport = Schema.Struct({
   trace: Schema.NullOr(FeedbackTrace),
 });
 
-/** What `t3_feedback` answers: the report, with only the size of what its trace attached. */
+/** What `harpia_feedback` answers: the report, with only the size of what its trace attached. */
 export const FeedbackSubmitResult = Schema.Struct({
   ...reportFields,
   ...storedFields,
@@ -58,7 +60,7 @@ export const FeedbackSubmitResult = Schema.Struct({
 export const FEEDBACK_AWAITING_APPROVAL_NOTE =
   "The user sees this report in a card and chooses there whether to send it and whether to include the conversation. Nothing is sent until they do, and you will not learn their choice. Do not wait for it or send it another way. Call again only if the user asks to change it; that shows a new card.";
 
-/** What `t3_feedback` answers for a requested report: shown to the user, not yet sent. */
+/** What `harpia_feedback` answers for a requested report: shown to the user, not yet sent. */
 export const FeedbackAwaitingApproval = Schema.Struct({
   status: Schema.Literal("awaiting_approval"),
   note: Schema.String,
@@ -81,7 +83,7 @@ export type FeedbackSource = "mcp" | "cli";
 
 // Requested reports count when their card is shown, unprompted ones when stored.
 export const MAX_REPORTS_PER_TURN = 3;
-// Reports from no turn, such as `t3 feedback`, have no turn to count in.
+// Reports from no turn, such as `harpia feedback`, have no turn to count in.
 export const MAX_REPORTS_OUTSIDE_TURNS_PER_HOUR = 10;
 
 // One machine sends a problem (a subject and the failed call it follows) once in this long, so a
@@ -124,108 +126,108 @@ export class FeedbackStorageError extends Schema.TaggedError<FeedbackStorageErro
   }
 }
 
-/** The MCP client label `t3 feedback` signs in with, so its reports count as `cli`. */
-export const FEEDBACK_CLI_CLIENT_LABEL = "t3 feedback cli";
+/** The MCP client label `harpia feedback` signs in with, so its reports count as `cli`. */
+export const FEEDBACK_CLI_CLIENT_LABEL = "harpia feedback cli";
 
-/** Listed `t3` command paths a report may name. */
-const T3_CLI_COMMANDS: ReadonlyArray<string> = [
-  "t3",
-  "t3 help",
-  "t3 serve",
-  "t3 app",
-  "t3 pair",
-  "t3 auth",
-  "t3 auth connect-device",
-  "t3 auth connect-device approve",
-  "t3 auth connect-device list",
-  "t3 auth connect-device revoke",
-  "t3 auth pairing",
-  "t3 auth pairing create",
-  "t3 auth pairing list",
-  "t3 auth pairing revoke",
-  "t3 auth session",
-  "t3 auth session issue",
-  "t3 auth session list",
-  "t3 auth session revoke",
-  "t3 environment",
-  "t3 environment name",
-  "t3 environment link",
-  "t3 environment list",
-  "t3 environment unlink",
-  "t3 browser",
-  "t3 browser setup",
-  "t3 project",
-  "t3 project add",
-  "t3 project remove",
-  "t3 project rename",
-  "t3 thread",
-  "t3 thread list",
-  "t3 thread start",
-  "t3 thread send",
-  "t3 thread show",
-  "t3 thread configure",
-  "t3 feedback",
-  "t3 feedback list",
-  "t3 workflow",
-  "t3 workflow start",
-  "t3 workflow list",
-  "t3 workflow show",
-  "t3 workflow resume",
-  "t3 workflow cancel",
-  "t3 workflow signal",
-  "t3 workflow withdraw",
-  "t3 workflow questions",
-  "t3 workflow hooks",
-  "t3 workflow store",
-  "t3 workflow store list",
-  "t3 workflow store set",
-  "t3 workflow store delete",
-  "t3 up",
-  "t3 status",
-  "t3 service",
-  "t3 service install",
-  "t3 service restart",
-  "t3 service uninstall",
-  "t3 service status",
-  "t3 service protect",
-  "t3 update",
-  "t3 install",
-  "t3 uninstall",
-  "t3 theme",
-  "t3 theme set",
-  "t3 theme clear",
-  "t3 theme show",
-  "t3 trace",
-  "t3 trace summary",
-  "t3 doctor",
-  "t3 policy",
-  "t3 policy show",
-  "t3 policy check",
-  "t3 policy templates",
-  "t3 policy settings",
-  "t3 triage",
-  "t3 connect",
-  "t3 connect link",
-  "t3 connect login",
-  "t3 connect logout",
-  "t3 connect publish",
-  "t3 connect request",
-  "t3 connect request status",
-  "t3 connect request cancel",
-  "t3 connect status",
-  "t3 connect unlink",
+/** Listed `harpia` command paths a report may name. */
+const HARPIA_CLI_COMMANDS: ReadonlyArray<string> = [
+  "harpia",
+  "harpia help",
+  "harpia serve",
+  "harpia app",
+  "harpia pair",
+  "harpia auth",
+  "harpia auth connect-device",
+  "harpia auth connect-device approve",
+  "harpia auth connect-device list",
+  "harpia auth connect-device revoke",
+  "harpia auth pairing",
+  "harpia auth pairing create",
+  "harpia auth pairing list",
+  "harpia auth pairing revoke",
+  "harpia auth session",
+  "harpia auth session issue",
+  "harpia auth session list",
+  "harpia auth session revoke",
+  "harpia environment",
+  "harpia environment name",
+  "harpia environment link",
+  "harpia environment list",
+  "harpia environment unlink",
+  "harpia browser",
+  "harpia browser setup",
+  "harpia project",
+  "harpia project add",
+  "harpia project remove",
+  "harpia project rename",
+  "harpia thread",
+  "harpia thread list",
+  "harpia thread start",
+  "harpia thread send",
+  "harpia thread show",
+  "harpia thread configure",
+  "harpia feedback",
+  "harpia feedback list",
+  "harpia workflow",
+  "harpia workflow start",
+  "harpia workflow list",
+  "harpia workflow show",
+  "harpia workflow resume",
+  "harpia workflow cancel",
+  "harpia workflow signal",
+  "harpia workflow withdraw",
+  "harpia workflow questions",
+  "harpia workflow hooks",
+  "harpia workflow store",
+  "harpia workflow store list",
+  "harpia workflow store set",
+  "harpia workflow store delete",
+  "harpia up",
+  "harpia status",
+  "harpia service",
+  "harpia service install",
+  "harpia service restart",
+  "harpia service uninstall",
+  "harpia service status",
+  "harpia service protect",
+  "harpia update",
+  "harpia install",
+  "harpia uninstall",
+  "harpia theme",
+  "harpia theme set",
+  "harpia theme clear",
+  "harpia theme show",
+  "harpia trace",
+  "harpia trace summary",
+  "harpia doctor",
+  "harpia policy",
+  "harpia policy show",
+  "harpia policy check",
+  "harpia policy templates",
+  "harpia policy settings",
+  "harpia triage",
+  "harpia connect",
+  "harpia connect link",
+  "harpia connect login",
+  "harpia connect logout",
+  "harpia connect publish",
+  "harpia connect request",
+  "harpia connect request status",
+  "harpia connect request cancel",
+  "harpia connect status",
+  "harpia connect unlink",
 ];
 
 export type FeedbackInput = typeof FeedbackInput.Type;
 export type FeedbackReport = typeof FeedbackReport.Type;
 
 // The shared resolver knows the presented tools; the prefix covers the rest, such as these.
-// Codex also registers `harpia-direct` for T3 tools it keeps out of Code Mode.
-const T3_PREFIX = /^(?:mcp[-_]{1,2})?t3[-_]?code(?:[-_]direct)?(?:_{1,2}|[.:/])/iu;
+// Codex also registers `harpia-direct` for Harpia tools it keeps out of Code Mode.
+const HARPIA_PREFIX = /^(?:mcp[-_]{1,2})?harpia[-_]?code(?:[-_]direct)?(?:_{1,2}|[.:/])/iu;
 
-/** The bare name of a registered T3 tool however a provider prefixed it, else undefined. */
-export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>) => {
-  const tool = resolveT3McpToolId(name) ?? name.replace(T3_PREFIX, "");
+/** The bare name of a registered Harpia tool however a provider prefixed it, else undefined. */
+export const resolveHarpiaToolName = (name: string, toolNames: ReadonlyArray<string>) => {
+  const tool = resolveHarpiaMcpToolId(name) ?? name.replace(HARPIA_PREFIX, "");
   if (toolNames.includes(tool)) return tool;
   // OpenCode 2 prefixes tools with `harpia-<thread>_`, underscores and all: the longest name wins.
   if (!/^harpia-/iu.test(name)) return undefined;
@@ -235,12 +237,12 @@ export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>
 };
 
 /**
- * The stored subject: a T3 tool, a `t3` command, or `general` for anything else. An agent names
+ * The stored subject: a Harpia tool, a `harpia` command, or `general` for anything else. An agent names
  * what it had trouble with, such as a bundled CLI; refusing that loses the report, and storing it
  * would send its free text.
  */
 export const resolveFeedbackSubject = (value: string, toolNames: ReadonlyArray<string>) => {
   const subject = value.trim();
-  if (T3_CLI_COMMANDS.includes(subject)) return subject;
-  return resolveT3ToolName(subject, toolNames) ?? "general";
+  if (HARPIA_CLI_COMMANDS.includes(subject)) return subject;
+  return resolveHarpiaToolName(subject, toolNames) ?? "general";
 };

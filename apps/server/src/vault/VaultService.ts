@@ -1231,14 +1231,14 @@ const make = Effect.gen(function* () {
     for (const secret of state.secrets) {
       const value = yield* decryptRecordValue(
         secret.envelope,
-        `t3-vault:v1:secret:${secret.id}`,
+        `harpia-vault:v1:secret:${secret.id}`,
       ).pipe(Effect.orElseSucceed(() => null));
       if (value !== null) targets.push({ name: secret.name, value });
     }
     for (const apiKey of state.apiKeys) {
       const value = yield* decryptRecordValue(
         apiKey.envelope,
-        `t3-vault:v1:api_key:${apiKey.id}`,
+        `harpia-vault:v1:api_key:${apiKey.id}`,
       ).pipe(Effect.orElseSucceed(() => null));
       if (value !== null) targets.push({ name: apiKey.name, value });
     }
@@ -1246,7 +1246,7 @@ const make = Effect.gen(function* () {
       for (const [key, envelope] of Object.entries(profile.inlineEnvelopes)) {
         const value = yield* decryptRecordValue(
           envelope,
-          `t3-vault:v1:cli:${profile.id}:${key}`,
+          `harpia-vault:v1:cli:${profile.id}:${key}`,
         ).pipe(Effect.orElseSucceed(() => null));
         if (value !== null) targets.push({ name: `${profile.name}.${key}`, value });
       }
@@ -1261,7 +1261,7 @@ const make = Effect.gen(function* () {
       if (cred.passwordEnvelope !== null) {
         const password = yield* decryptRecordValue(
           cred.passwordEnvelope,
-          `t3-vault:v1:web_cred:${cred.id}:password`,
+          `harpia-vault:v1:web_cred:${cred.id}:password`,
         ).pipe(Effect.orElseSucceed(() => null));
         if (password !== null) {
           targets.push({ name: `${label}.web_password`, value: password });
@@ -1270,7 +1270,7 @@ const make = Effect.gen(function* () {
       if (cred.totpSecretEnvelope !== null) {
         const totpSecret = yield* decryptRecordValue(
           cred.totpSecretEnvelope,
-          `t3-vault:v1:web_cred:${cred.id}:totp`,
+          `harpia-vault:v1:web_cred:${cred.id}:totp`,
         ).pipe(Effect.orElseSucceed(() => null));
         if (totpSecret !== null) {
           targets.push({ name: `${label}.totp_secret`, value: totpSecret });
@@ -1479,7 +1479,7 @@ const make = Effect.gen(function* () {
         const id = existing?.id ?? VaultSecretId.make(yield* newId("vsec"));
         const envelope =
           input.value !== undefined
-            ? yield* encryptRecordValue(input.value, `t3-vault:v1:secret:${id}`)
+            ? yield* encryptRecordValue(input.value, `harpia-vault:v1:secret:${id}`)
             : existing!.envelope;
         const maskedPreview =
           input.value !== undefined ? maskSecretPreview(input.value) : existing!.maskedPreview;
@@ -1556,7 +1556,10 @@ const make = Effect.gen(function* () {
         if (target === undefined) {
           return yield* vaultError("not_found", `Secret '${input.id}' was not found.`);
         }
-        const value = yield* decryptRecordValue(target.envelope, `t3-vault:v1:secret:${target.id}`);
+        const value = yield* decryptRecordValue(
+          target.envelope,
+          `harpia-vault:v1:secret:${target.id}`,
+        );
         yield* appendAuditUnlocked({
           actor: actorCtx.actor,
           threadId: actorCtx.threadId,
@@ -1612,7 +1615,7 @@ const make = Effect.gen(function* () {
             const existing = nextSecrets[existingIndex]!;
             const envelope = yield* encryptRecordValue(
               entry.value,
-              `t3-vault:v1:secret:${existing.id}`,
+              `harpia-vault:v1:secret:${existing.id}`,
             );
             nextSecrets[existingIndex] = {
               ...existing,
@@ -1624,7 +1627,7 @@ const make = Effect.gen(function* () {
             updated++;
           } else {
             const id = VaultSecretId.make(yield* newId("vsec"));
-            const envelope = yield* encryptRecordValue(entry.value, `t3-vault:v1:secret:${id}`);
+            const envelope = yield* encryptRecordValue(entry.value, `harpia-vault:v1:secret:${id}`);
             nextSecrets.push({
               id,
               name: entry.name,
@@ -1702,7 +1705,7 @@ const make = Effect.gen(function* () {
         const id = existing?.id ?? VaultApiKeyId.make(yield* newId("vapi"));
         const envelope =
           input.secretValue !== undefined
-            ? yield* encryptRecordValue(input.secretValue, `t3-vault:v1:api_key:${id}`)
+            ? yield* encryptRecordValue(input.secretValue, `harpia-vault:v1:api_key:${id}`)
             : existing!.envelope;
         const maskedPreview =
           input.secretValue !== undefined
@@ -1845,7 +1848,7 @@ const make = Effect.gen(function* () {
           }
           const secretValue = yield* decryptRecordValue(
             apiKey.envelope,
-            `t3-vault:v1:api_key:${apiKey.id}`,
+            `harpia-vault:v1:api_key:${apiKey.id}`,
           );
           const scrubTargets = yield* collectAllScrubTargets(state, [
             { name: apiKey.name, value: secretValue },
@@ -2043,7 +2046,10 @@ const make = Effect.gen(function* () {
           delete inlineEnvelopes[removeKey];
         }
         for (const [key, value] of Object.entries(input.inlineSecrets ?? {})) {
-          inlineEnvelopes[key] = yield* encryptRecordValue(value, `t3-vault:v1:cli:${id}:${key}`);
+          inlineEnvelopes[key] = yield* encryptRecordValue(
+            value,
+            `harpia-vault:v1:cli:${id}:${key}`,
+          );
         }
         const effectiveSso = normalizedSso ?? existing?.sso;
         const nextRecord: StoredCliProfileRecord = {
@@ -2148,8 +2154,8 @@ const make = Effect.gen(function* () {
           (entry) => entry.profileId === input.profileId,
         );
         const id = existing?.id ?? VaultWebCredentialId.make(yield* newId("vwcr"));
-        const passwordAad = `t3-vault:v1:web_cred:${id}:password`;
-        const totpAad = `t3-vault:v1:web_cred:${id}:totp`;
+        const passwordAad = `harpia-vault:v1:web_cred:${id}:password`;
+        const totpAad = `harpia-vault:v1:web_cred:${id}:totp`;
 
         const passwordEnvelope =
           input.password !== undefined
@@ -2389,7 +2395,7 @@ const make = Effect.gen(function* () {
           if (secretEntry !== undefined) {
             const val = yield* decryptRecordValue(
               secretEntry.record.envelope,
-              `t3-vault:v1:secret:${secretEntry.record.id}`,
+              `harpia-vault:v1:secret:${secretEntry.record.id}`,
             );
             childEnv[envVar] = val;
             injectedTargets.push({ name: envVar, value: val });
@@ -2398,7 +2404,7 @@ const make = Effect.gen(function* () {
         for (const [envVar, envelope] of Object.entries(profile.inlineEnvelopes)) {
           const val = yield* decryptRecordValue(
             envelope,
-            `t3-vault:v1:cli:${profile.id}:${envVar}`,
+            `harpia-vault:v1:cli:${profile.id}:${envVar}`,
           );
           childEnv[envVar] = val;
           injectedTargets.push({ name: envVar, value: val });
@@ -2444,14 +2450,14 @@ const make = Effect.gen(function* () {
               cred.passwordEnvelope !== null
                 ? yield* decryptRecordValue(
                     cred.passwordEnvelope,
-                    `t3-vault:v1:web_cred:${cred.id}:password`,
+                    `harpia-vault:v1:web_cred:${cred.id}:password`,
                   )
                 : null;
             const totpSecret =
               cred.totpSecretEnvelope !== null
                 ? yield* decryptRecordValue(
                     cred.totpSecretEnvelope,
-                    `t3-vault:v1:web_cred:${cred.id}:totp`,
+                    `harpia-vault:v1:web_cred:${cred.id}:totp`,
                   )
                 : null;
             webCredential = {
@@ -2475,7 +2481,7 @@ const make = Effect.gen(function* () {
             if (entry.profileId !== profileId || entry.revokedAt !== null) continue;
             const privateKeyPkcs8B64 = yield* decryptRecordValue(
               entry.privateKeyEnvelope,
-              `t3-vault:v1:passkey:${entry.id}`,
+              `harpia-vault:v1:passkey:${entry.id}`,
             );
             passkeys.push({
               id: entry.id,
@@ -2520,7 +2526,7 @@ const make = Effect.gen(function* () {
           const id = VaultPasskeyId.make(yield* newId("vpk"));
           const privateKeyEnvelope = yield* encryptRecordValue(
             input.privateKeyPkcs8B64,
-            `t3-vault:v1:passkey:${id}`,
+            `harpia-vault:v1:passkey:${id}`,
           );
           const nextRecord: StoredPasskeyRecord = {
             id,
@@ -2704,7 +2710,7 @@ const make = Effect.gen(function* () {
           if (secretEntry !== undefined) {
             const val = yield* decryptRecordValue(
               secretEntry.record.envelope,
-              `t3-vault:v1:secret:${secretEntry.record.id}`,
+              `harpia-vault:v1:secret:${secretEntry.record.id}`,
             );
             childEnv[envVar] = val;
             injectedTargets.push({ name: envVar, value: val });
@@ -2713,7 +2719,7 @@ const make = Effect.gen(function* () {
         for (const [envVar, envelope] of Object.entries(profile.inlineEnvelopes)) {
           const val = yield* decryptRecordValue(
             envelope,
-            `t3-vault:v1:cli:${profile.id}:${envVar}`,
+            `harpia-vault:v1:cli:${profile.id}:${envVar}`,
           );
           childEnv[envVar] = val;
           injectedTargets.push({ name: envVar, value: val });
@@ -2810,7 +2816,10 @@ const make = Effect.gen(function* () {
         );
         const injectedTargets: Array<ScrubTarget> = [];
         for (const record of selectedEntries) {
-          const val = yield* decryptRecordValue(record.envelope, `t3-vault:v1:secret:${record.id}`);
+          const val = yield* decryptRecordValue(
+            record.envelope,
+            `harpia-vault:v1:secret:${record.id}`,
+          );
           childEnv[record.name] = val;
           injectedTargets.push({ name: record.name, value: val });
         }
@@ -3004,7 +3013,7 @@ const make = Effect.gen(function* () {
         }
         const ttlSeconds = input.ttlSeconds ?? state.sudo.sessionTtlSeconds;
         const nowMs = yield* Clock.currentTimeMillis;
-        const envelope = yield* encryptRecordValue(input.password, "t3-vault:v1:sudo:session");
+        const envelope = yield* encryptRecordValue(input.password, "harpia-vault:v1:sudo:session");
         sudoSession = {
           envelope,
           expiresAtMs: nowMs + ttlSeconds * 1000,
@@ -3084,7 +3093,10 @@ const make = Effect.gen(function* () {
               "Managed Sudo session is locked or expired. Unlock it in Settings -> Secrets.",
             );
           }
-          const password = yield* decryptRecordValue(session.envelope, "t3-vault:v1:sudo:session");
+          const password = yield* decryptRecordValue(
+            session.envelope,
+            "harpia-vault:v1:sudo:session",
+          );
           const childEnv = stripVaultShimsFromEnv(
             sanitizeChildEnv(process.env, state.shield.envSanitizationTier),
           );
@@ -3235,7 +3247,7 @@ const make = Effect.gen(function* () {
               (entry) => entry.scope === "global" && entry.name === parts[0],
             );
             if (match === undefined) return undefined;
-            return yield* decryptRecordValue(match.envelope, `t3-vault:v1:secret:${match.id}`);
+            return yield* decryptRecordValue(match.envelope, `harpia-vault:v1:secret:${match.id}`);
           }
           const scope = parts[0];
           const name = parts.at(-1)!;
@@ -3247,7 +3259,7 @@ const make = Effect.gen(function* () {
               (scope === "global" || entry.scopeKey === scopeKey),
           );
           if (match === undefined) return undefined;
-          return yield* decryptRecordValue(match.envelope, `t3-vault:v1:secret:${match.id}`);
+          return yield* decryptRecordValue(match.envelope, `harpia-vault:v1:secret:${match.id}`);
         }),
       )
       .pipe(Effect.orElseSucceed(() => undefined));
@@ -3278,7 +3290,7 @@ const make = Effect.gen(function* () {
 
           const nextSecrets: Array<StoredSecretRecord> = [];
           for (const secret of state.secrets) {
-            const aad = `t3-vault:v1:secret:${secret.id}`;
+            const aad = `harpia-vault:v1:secret:${secret.id}`;
             const plain = yield* decryptRecordValue(secret.envelope, aad);
             const nextEnvelope = yield* encryptRecordValue(plain, aad);
             nextSecrets.push({ ...secret, envelope: nextEnvelope, updatedAt: rotated.rotatedAt });
@@ -3287,7 +3299,7 @@ const make = Effect.gen(function* () {
 
           const nextApiKeys: Array<StoredApiKeyRecord> = [];
           for (const apiKey of state.apiKeys) {
-            const aad = `t3-vault:v1:api_key:${apiKey.id}`;
+            const aad = `harpia-vault:v1:api_key:${apiKey.id}`;
             const plain = yield* decryptRecordValue(apiKey.envelope, aad);
             const nextEnvelope = yield* encryptRecordValue(plain, aad);
             nextApiKeys.push({ ...apiKey, envelope: nextEnvelope, updatedAt: rotated.rotatedAt });
@@ -3298,7 +3310,7 @@ const make = Effect.gen(function* () {
           for (const profile of state.cliProfiles) {
             const nextInline: Record<string, VaultEncryptedEnvelope> = {};
             for (const [k, env] of Object.entries(profile.inlineEnvelopes)) {
-              const aad = `t3-vault:v1:cli:${profile.id}:${k}`;
+              const aad = `harpia-vault:v1:cli:${profile.id}:${k}`;
               const plain = yield* decryptRecordValue(env, aad);
               nextInline[k] = yield* encryptRecordValue(plain, aad);
               reencryptedCount += 1;
@@ -3312,8 +3324,8 @@ const make = Effect.gen(function* () {
 
           const nextWebCredentials: Array<StoredWebCredentialRecord> = [];
           for (const cred of webAuth.webCredentials) {
-            const passwordAad = `t3-vault:v1:web_cred:${cred.id}:password`;
-            const totpAad = `t3-vault:v1:web_cred:${cred.id}:totp`;
+            const passwordAad = `harpia-vault:v1:web_cred:${cred.id}:password`;
+            const totpAad = `harpia-vault:v1:web_cred:${cred.id}:totp`;
             let nextPasswordEnvelope = cred.passwordEnvelope;
             if (cred.passwordEnvelope !== null) {
               const plain = yield* decryptRecordValue(cred.passwordEnvelope, passwordAad);
@@ -3336,7 +3348,7 @@ const make = Effect.gen(function* () {
 
           const nextPasskeys: Array<StoredPasskeyRecord> = [];
           for (const pk of webAuth.passkeys) {
-            const aad = `t3-vault:v1:passkey:${pk.id}`;
+            const aad = `harpia-vault:v1:passkey:${pk.id}`;
             const plain = yield* decryptRecordValue(pk.privateKeyEnvelope, aad);
             const nextEnvelope = yield* encryptRecordValue(plain, aad);
             nextPasskeys.push({
@@ -3462,7 +3474,7 @@ const make = Effect.gen(function* () {
         }
         const secret = yield* decryptRecordValue(
           cred.totpSecretEnvelope,
-          `t3-vault:v1:web_cred:${cred.id}:totp`,
+          `harpia-vault:v1:web_cred:${cred.id}:totp`,
         );
         yield* appendAuditUnlocked({
           actor: actorCtx.actor,

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "cxxNamespace": ["harpiahighlights"],
+  "ios": {
+    "iosModuleName": "HarpiaHighlightsNative"
+  },
+  "android": {
+    "androidNamespace": ["harpiahighlights"],
+    "androidCxxLibName": "harpiahighlights"
+  },
+  "autolinking": {
+    "HarpiaHighlights": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "HybridHarpiaHighlights"
+      }
+    }
+  },
+  "ignorePaths": ["node_modules", "Vendor"]
+}

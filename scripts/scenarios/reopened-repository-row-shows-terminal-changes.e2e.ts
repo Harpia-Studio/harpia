@@ -5,12 +5,12 @@ import * as FileSystem from "effect/FileSystem";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "Reopening a repository row picks up changes made while it was closed",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ harpia, app, browser, screen }) => {
     const project = await runPromise(
       FileSystem.FileSystem.pipe(
         Effect.flatMap((fs) => fs.makeTempDirectory({ prefix: "scenario-vcs-repositories-" })),
@@ -54,7 +54,7 @@ test(
       );
       const projectId = /Added project (\S+) /.exec(added.stdout)?.[1];
       if (!projectId) throw new Error("The fixture project was not added.");
-      t3.trackProject(projectId);
+      harpia.trackProject(projectId);
       await browser.addInitScript(() => {
         const send = WebSocket.prototype.send;
         const watched = new WeakSet<WebSocket>();
@@ -89,7 +89,7 @@ test(
           return send.call(this, data);
         };
       });
-      await t3.open();
+      await harpia.open();
       await screen.getByRole("button", "New thread in demo", { exact: true }).first().tap();
       const details = screen.getByRole("button", "Toggle thread details panel", { exact: true });
       const repositories = screen.getByRole("button", "Other repositories...", { exact: true });

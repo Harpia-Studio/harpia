@@ -399,6 +399,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.collabHostStart]: "collab",
   [WS_METHODS.collabHostStop]: "collab",
   [WS_METHODS.collabSubscribe]: "collab",
+  [WS_METHODS.collabExportBackupKey]: "collab",
+  [WS_METHODS.collabRestoreBackupKey]: "collab",
   [WS_METHODS.emailStatus]: "email",
   [WS_METHODS.emailConfigure]: "email",
   [WS_METHODS.emailTest]: "email",
@@ -443,7 +445,7 @@ export const makeRpcInstrumentationLayer = (client: {
     ...(client.userAgent
       ? { "user_agent.original": client.userAgent.slice(0, MAX_USER_AGENT_LENGTH) }
       : {}),
-    ...(client.surface === undefined ? {} : { "t3.client.surface": client.surface }),
+    ...(client.surface === undefined ? {} : { "harpia.client.surface": client.surface }),
   };
   return Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {
     const method = rpc._tag;

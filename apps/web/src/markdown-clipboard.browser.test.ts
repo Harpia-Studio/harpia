@@ -25,10 +25,10 @@ describe("restoring pasted Markdown links", () => {
     {
       case: "bare web addresses that URL normalization rewrites",
       plain:
-        "See https://getharpia.dev, https://de.wikipedia.org/wiki/Straße, https://T3.CODES/docs, https://getharpia.dev:443/docs, http://getharpia.dev:80/docs, https://getharpia.dev?q=1, and https://getharpia.dev#top.",
-      html: '<p>See <a href="https://getharpia.dev/">https://getharpia.dev</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://getharpia.dev/docs">https://T3.CODES/docs</a>, <a href="https://getharpia.dev/docs">https://getharpia.dev:443/docs</a>, <a href="http://getharpia.dev/docs">http://getharpia.dev:80/docs</a>, <a href="https://getharpia.dev/?q=1">https://getharpia.dev?q=1</a>, and <a href="https://getharpia.dev/#top">https://getharpia.dev#top</a>.</p>',
+        "See https://getharpia.dev, https://de.wikipedia.org/wiki/Straße, https://getharpia.dev/docs, https://getharpia.dev:443/docs, http://getharpia.dev:80/docs, https://getharpia.dev?q=1, and https://getharpia.dev#top.",
+      html: '<p>See <a href="https://getharpia.dev/">https://getharpia.dev</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://getharpia.dev/docs">https://getharpia.dev/docs</a>, <a href="https://getharpia.dev/docs">https://getharpia.dev:443/docs</a>, <a href="http://getharpia.dev/docs">http://getharpia.dev:80/docs</a>, <a href="https://getharpia.dev/?q=1">https://getharpia.dev?q=1</a>, and <a href="https://getharpia.dev/#top">https://getharpia.dev#top</a>.</p>',
       expected:
-        "See https://getharpia.dev, https://de.wikipedia.org/wiki/Straße, https://T3.CODES/docs, https://getharpia.dev:443/docs, http://getharpia.dev:80/docs, https://getharpia.dev?q=1, and https://getharpia.dev#top.",
+        "See https://getharpia.dev, https://de.wikipedia.org/wiki/Straße, https://getharpia.dev/docs, https://getharpia.dev:443/docs, http://getharpia.dev:80/docs, https://getharpia.dev?q=1, and https://getharpia.dev#top.",
     },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);

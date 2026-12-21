@@ -57,7 +57,7 @@ describe("HooksWorkflowsToolkit MCP handlers", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-hooks-mcp-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-hooks-mcp-" });
           const fakeHome = path.join(tempDir, "home");
           const agyDir = path.join(fakeHome, ".gemini", "config");
           yield* fs.makeDirectory(agyDir, { recursive: true });

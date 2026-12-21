@@ -3,14 +3,14 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "Going back from an unsent draft reveals the reopened thread in the sidebar",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("first-project");
-    await t3.project("other-project");
+  async ({ harpia, app, browser, screen }) => {
+    const project = await harpia.project("first-project");
+    await harpia.project("other-project");
     await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(HARPIA_HOME, app.baseUrl);
@@ -32,12 +32,12 @@ test(
         );
       }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
     );
-    const thread = await t3.thread({
+    const thread = await harpia.thread({
       project,
       title: "First project conversation",
       messages: ["Resume earlier work"],
     });
-    await t3.open(thread);
+    await harpia.open(thread);
 
     const threadRow = browser.locator(`[data-sidebar-row$=":${thread.threadId}"]`);
     await threadRow.waitFor({ timeout: 120_000 });

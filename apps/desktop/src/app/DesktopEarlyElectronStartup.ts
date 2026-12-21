@@ -61,20 +61,20 @@ function resolveEarlyDesktopSettingsPath(input: {
   readonly joinPath: JoinPath;
   readonly appVersion?: string;
 }): string {
-  const t3Home = Option.fromUndefinedOr(input.env.HARPIA_HOME);
+  const harpiaHome = Option.fromUndefinedOr(input.env.HARPIA_HOME);
   const isDevelopment = isDevelopmentEnvironment(input.env);
   const isPreview = !isDevelopment && isPreviewDesktopVersion(input.appVersion ?? "");
   const baseDir = resolveDesktopBaseDir({
     homeDirectory: input.homeDirectory,
     joinPath: input.joinPath,
-    t3Home,
+    harpiaHome,
     isPreview,
   });
   const stateDir = resolveDesktopStateDir({
     baseDir,
     isDevelopment,
     joinPath: input.joinPath,
-    t3Home,
+    harpiaHome,
   });
   return input.joinPath(stateDir, "desktop-settings.json");
 }

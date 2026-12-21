@@ -72,7 +72,7 @@ const status = (cwd: string) =>
 const repos = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-git-" });
+  const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-handoff-git-" });
   const origin = path.join(root, "origin.git");
   const seed = path.join(root, "seed");
   yield* fileSystem.makeDirectory(seed);
@@ -956,14 +956,14 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           yield* fileSystem.makeDirectory(templateDir, { recursive: true });
           yield* fileSystem.writeFileString(
             path.join(templateDir, "config"),
-            `[hook "t3template"]\n\tevent = reference-transaction\n\tcommand = touch "${hookMarker}"\n`,
+            `[hook "harpiatemplate"]\n\tevent = reference-transaction\n\tcommand = touch "${hookMarker}"\n`,
           );
           yield* fileSystem.writeFileString(
             scopedHookConfig,
-            `[hook "t3scoped"]\n\tevent = post-checkout\n\tcommand = touch "${hookMarker}"\n`,
+            `[hook "harpiascoped"]\n\tevent = post-checkout\n\tcommand = touch "${hookMarker}"\n`,
           );
-          yield* sh(relBox, ["config", "hook.t3test.event", "post-checkout"]);
-          yield* sh(relBox, ["config", "hook.t3test.command", `touch "${hookMarker}"`]);
+          yield* sh(relBox, ["config", "hook.harpiatest.event", "post-checkout"]);
+          yield* sh(relBox, ["config", "hook.harpiatest.command", `touch "${hookMarker}"`]);
           yield* sh(relBox, ["config", "includeIf.onbranch:rel-branch.path", scopedHookConfig]);
 
           const baseProcesses = yield* VcsProcess.VcsProcess;
@@ -1000,7 +1000,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
             "export const rel = 42;\n",
           );
           const subConfig = yield* sh(path.join(worktree, "rel"), ["config", "--local", "--list"]);
-          assert.notInclude(subConfig, "t3template");
+          assert.notInclude(subConfig, "harpiatemplate");
           assert.isFalse(yield* fileSystem.exists(hookMarker));
         }),
       ),
@@ -1757,7 +1757,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         // A developer's global core.hooksPath must not receive the hooks this test installs.
-        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-home-" });
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-handoff-home-" });
         const globalHooks = path.join(home, "global-hooks");
         yield* fileSystem.makeDirectory(globalHooks);
         yield* fileSystem.writeFileString(

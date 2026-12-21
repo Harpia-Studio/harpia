@@ -252,7 +252,7 @@ const endpointSignal = (name: OtlpSignalName, own: Settings, generic: Settings):
 };
 
 const sdkFlags = {
-  t3: flag(
+  harpia: flag(
     "HARPIA_OTEL_SDK_DISABLED",
     HARPIA_TRUE,
     HARPIA_FALSE,
@@ -281,8 +281,8 @@ export const load: Effect.Effect<OtelEnvironment> = Config.all({
     logs: exporter("OTEL_LOGS_EXPORTER"),
   }),
 }).pipe(
-  Effect.map(({ t3, spec, resource, generic, exporters, ...own }) => {
-    const disabled = t3.value ?? spec.value ?? false;
+  Effect.map(({ harpia, spec, resource, generic, exporters, ...own }) => {
+    const disabled = harpia.value ?? spec.value ?? false;
     const signals = disabled
       ? undefined
       : {
@@ -294,14 +294,14 @@ export const load: Effect.Effect<OtelEnvironment> = Config.all({
       signals === undefined ? [] : Object.values(signals).flatMap((resolved) => resolved.used),
     );
     const warnings = [
-      t3.warning,
+      harpia.warning,
       spec.warning,
       resource.warning,
       ...Array.from(used, (setting) => setting.warning),
     ].filter((warning) => warning !== undefined);
     if (disabled) {
       warnings.push(
-        t3.value
+        harpia.value
           ? "HARPIA_OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it"
           : "OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it; set HARPIA_OTEL_SDK_DISABLED=false to export anyway",
       );
@@ -352,10 +352,10 @@ export const isRelayTracingEnabled = (env: Readonly<Record<string, string | unde
     telemetry: flag("HARPIA_TELEMETRY_ENABLED", HARPIA_TRUE, HARPIA_FALSE, String),
   }).pipe(
     Effect.map(
-      ({ telemetry, t3, spec }) =>
+      ({ telemetry, harpia, spec }) =>
         (telemetry.value ?? !isCiEnvironment(env)) &&
         !isDoNotTrackSet(env) &&
-        !(t3.value ?? spec.value ?? false),
+        !(harpia.value ?? spec.value ?? false),
     ),
     Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))),
     Effect.orDie,
@@ -375,17 +375,17 @@ export interface SignalEndpoint {
 export const resolveSignalEndpoint = (
   otel: OtelEnvironment,
   signal: SignalName,
-  t3: { readonly url: string | undefined; readonly export: SignalExport },
+  harpia: { readonly url: string | undefined; readonly export: SignalExport },
   fallback: { readonly bootstrapUrl: string | undefined; readonly settingsUrl: string | undefined },
 ): SignalEndpoint | undefined => {
   if (otel.disabled) {
     return undefined;
   }
-  const t3Url = blankAsUnset(t3.url);
-  if (t3Url !== undefined) {
+  const harpiaUrl = blankAsUnset(harpia.url);
+  if (harpiaUrl !== undefined) {
     return {
-      url: t3Url,
-      export: t3.export,
+      url: harpiaUrl,
+      export: harpia.export,
       source: "environment",
       variable: `HARPIA_OTLP_${signal.toUpperCase()}_URL`,
     };
@@ -393,7 +393,7 @@ export const resolveSignalEndpoint = (
   return OtelSignal.$match(otel[signal], {
     Export: ({ url, variable, protocol, headers }): SignalEndpoint => ({
       url,
-      export: { protocol, headers, exportIntervalMs: t3.export.exportIntervalMs },
+      export: { protocol, headers, exportIntervalMs: harpia.export.exportIntervalMs },
       source: "environment",
       variable,
     }),
@@ -404,9 +404,9 @@ export const resolveSignalEndpoint = (
       // the desktop's own.
       const url = blankAsUnset(fallback.bootstrapUrl) ?? settingsUrl;
       if (url === undefined) return undefined;
-      if (url !== settingsUrl) return { url, export: t3.export, source: "bootstrap" };
+      if (url !== settingsUrl) return { url, export: harpia.export, source: "bootstrap" };
       // A saved endpoint is not the operator's, so it does not get their HARPIA_OTLP_HEADERS.
-      return { url, export: { ...t3.export, headers: undefined }, source: "settings" };
+      return { url, export: { ...harpia.export, headers: undefined }, source: "settings" };
     },
   });
 };

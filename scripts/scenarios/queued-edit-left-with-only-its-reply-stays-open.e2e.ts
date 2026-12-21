@@ -1,25 +1,25 @@
 import { expect } from "e2e";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "Enter on a queued edit left with only its reply keeps the edit open",
   WEB,
-  async ({ t3, app, screen, browser }) => {
-    const project = await t3.project("demo");
+  async ({ harpia, app, screen, browser }) => {
+    const project = await harpia.project("demo");
     // The replay agent lists its recordings a moment after the server starts.
-    await t3.open();
+    await harpia.open();
     const modelPicker = browser.locator("[data-chat-provider-model-picker-label]").first();
     await modelPicker.tap();
     await expect(screen.getByRole("option", "Multi turn", { exact: false })).toBeVisible();
     await browser.keyboard.press("Escape");
-    const thread = await t3.thread({
+    const thread = await harpia.thread({
       project,
       title: "Reply in the queue",
       messages: ["Explain the plan"],
     });
-    await t3.open(thread);
+    await harpia.open(thread);
     // The long stream recording keeps its turn running, so the next message can queue.
     await modelPicker.tap();
     await browser.keyboard.type("Long stream");

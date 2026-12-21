@@ -42,12 +42,12 @@ const LOCAL_VAULT_MAX_REFERENCE_LENGTH = 1024;
 
 export const localVaultSecretProviderDefinition = defineSecretProvider({
   kind: SecretProviderKind.make("local_vault"),
-  label: "T3 Local Vault",
+  label: "Harpia Local Vault",
   configSchema: LocalVaultSecretProviderConfig,
   isReference: (reference) =>
     reference.length <= LOCAL_VAULT_MAX_REFERENCE_LENGTH &&
     LOCAL_VAULT_REFERENCE_PATTERN.test(reference),
   referencePlaceholder: "vault://global/MY_SECRET",
   invalidReferenceMessage:
-    "Use a T3 Local Vault reference like vault://global/MY_SECRET or vault://project/<projectId>/MY_SECRET.",
+    "Use a Harpia Local Vault reference like vault://global/MY_SECRET or vault://project/<projectId>/MY_SECRET.",
 });

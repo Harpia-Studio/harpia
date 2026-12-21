@@ -40,17 +40,17 @@ describe("acpMcpContext", () => {
           fingerprint: "",
         },
       },
-      { command: "/usr/bin/t3", entrypoint: undefined },
+      { command: "/usr/bin/harpia", entrypoint: undefined },
       true,
       undefined,
       undefined,
     );
     const bridged = context.servers.find((server) => server.name === "notes");
     expect(bridged).toMatchObject({
-      command: "/usr/bin/t3",
+      command: "/usr/bin/harpia",
       env: expect.arrayContaining([
-        { name: "T3_ACP_MCP_ENDPOINT", value: `${endpoint}/up/notes` },
-        { name: "T3_ACP_MCP_AUTHORIZATION", value: "Bearer session" },
+        { name: "HARPIA_ACP_MCP_ENDPOINT", value: `${endpoint}/up/notes` },
+        { name: "HARPIA_ACP_MCP_AUTHORIZATION", value: "Bearer session" },
       ]),
     });
     // An agent that takes HTTP gets the gateway address directly.
@@ -160,7 +160,7 @@ describe("resolveAcpUserTextWithSkills", () => {
     expect(result).toContain("Follow release checklist.");
   });
 
-  it("does not rescan <t3_context>, appended <invoked_skills>, or shifted inline handoff prefixes after rewriteUserText", async () => {
+  it("does not rescan <harpia_context>, appended <invoked_skills>, or shifted inline handoff prefixes after rewriteUserText", async () => {
     const { antigravityResult, prependedResult } = await Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -187,7 +187,7 @@ describe("resolveAcpUserTextWithSkills", () => {
       };
 
       const contextText =
-        'Run $release, $already, and $blocked\n\n<t3_context version="1">\n<context kind="terminal" id="t1">\n  $blocked /blocked $ctx-skill\n</context>\n</t3_context>';
+        'Run $release, $already, and $blocked\n\n<harpia_context version="1">\n<context kind="terminal" id="t1">\n  $blocked /blocked $ctx-skill\n</context>\n</harpia_context>';
       const antigravityResult = yield* resolveAcpUserTextWithSkills({
         text: contextText,
         turnInput: {} as never,
@@ -209,7 +209,7 @@ describe("resolveAcpUserTextWithSkills", () => {
       return { antigravityResult, prependedResult };
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.runPromise);
 
-    expect(antigravityResult).toContain("Run $release, $already, and blocked\n\n<t3_context");
+    expect(antigravityResult).toContain("Run $release, $already, and blocked\n\n<harpia_context");
     expect(antigravityResult).toContain("$blocked /blocked $ctx-skill");
     expect(antigravityResult).toContain("Body references $blocked and $body-skill.");
     expect(antigravityResult).toContain("Follow release checklist.");

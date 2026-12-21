@@ -6,13 +6,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "A provider's token share follows the Usage page language",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("usage-demo");
+  async ({ harpia, app, screen }) => {
+    const project = await harpia.project("usage-demo");
     await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -91,11 +91,11 @@ test(
         });
       }).pipe(Effect.scoped),
     );
-    await t3.open("/settings/general");
+    await harpia.open("/settings/general");
     await screen.getByLabel("Language", { exact: true }).tap();
     await screen.getByText("Français", { exact: true }).tap();
     await screen.getByLabel("Langue", { exact: true }).waitFor();
-    await t3.open("/usage");
+    await harpia.open("/usage");
     const usage = screen.getByRole("dialog", "Utilisation");
     await usage.getByRole("button", "Tokens", { exact: true }).tap();
     const share = usage.getByText(/^12[.,]5\s?% des tokens · 0,02\s?\$/);

@@ -1,20 +1,20 @@
 import { expect } from "e2e";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "A queued message shows its @-file mention by name, not as a raw link",
   WEB,
-  async ({ t3, app, screen, browser }) => {
-    const project = await t3.project("demo", { "src/foo.ts": "export {};\n" });
-    const thread = await t3.thread({
+  async ({ harpia, app, screen, browser }) => {
+    const project = await harpia.project("demo", { "src/foo.ts": "export {};\n" });
+    const thread = await harpia.thread({
       project,
       title: "Long work",
       messages: ["Show me around"],
       model: "showcase",
     });
-    await t3.open(thread);
+    await harpia.open(thread);
 
     const composer = screen.getByRole("textbox");
     await composer.pressSequentially("Review @foo");

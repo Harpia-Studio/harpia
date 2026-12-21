@@ -122,7 +122,7 @@ export function ThreadSubagentGroup(props: {
             </WorkLogIconSlot>
             <Text
               numberOfLines={1}
-              className="min-w-0 flex-1 font-t3-medium text-sm text-foreground"
+              className="min-w-0 flex-1 font-harpia-medium text-sm text-foreground"
             >
               {presentation.title}
             </Text>

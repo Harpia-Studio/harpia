@@ -13,7 +13,7 @@ import {
   type McpToolSession,
 } from "../mcp/AcpMcpStdioBridge.ts";
 
-export type AgentTokenSource = "HARPIA_AGENT_TOKEN" | "T3_ACP_MCP_AUTHORIZATION";
+export type AgentTokenSource = "HARPIA_AGENT_TOKEN" | "HARPIA_ACP_MCP_AUTHORIZATION";
 
 export interface ResolvedAgentAuth {
   readonly endpoint: string;
@@ -77,7 +77,7 @@ const DELEGATE_ISOLATIONS: ReadonlySet<string> = new Set(["shared", "worktree"])
 const DERIVED_TITLE_MAX_CHARS = 80;
 
 const USAGE_TEXT = [
-  "Usage: harpia-agent <command> [options]  (or: t3 agent <command> [options])",
+  "Usage: harpia-agent <command> [options]  (or: harpia agent <command> [options])",
   "",
   "Commands:",
   "  whoami [--environment <id>]",
@@ -97,7 +97,7 @@ const USAGE_TEXT = [
   "  --json            Output JSON (default)",
   "  -h, --help        Show this help",
   "",
-  "Auth env: HARPIA_AGENT_ENDPOINT + HARPIA_AGENT_TOKEN (fallback: T3_ACP_MCP_ENDPOINT + T3_ACP_MCP_AUTHORIZATION).",
+  "Auth env: HARPIA_AGENT_ENDPOINT + HARPIA_AGENT_TOKEN (fallback: HARPIA_ACP_MCP_ENDPOINT + HARPIA_ACP_MCP_AUTHORIZATION).",
 ].join("\n");
 
 class AgentUsageError extends Schema.TaggedError<AgentUsageError>()("AgentUsageError", {
@@ -125,15 +125,15 @@ export function resolveAgentAuth(
 ): ResolvedAgentAuth | { readonly error: string } {
   const agentEndpoint = trimNonEmpty(env.HARPIA_AGENT_ENDPOINT);
   const agentToken = trimNonEmpty(env.HARPIA_AGENT_TOKEN);
-  const acpEndpoint = trimNonEmpty(env.T3_ACP_MCP_ENDPOINT);
-  const acpToken = trimNonEmpty(env.T3_ACP_MCP_AUTHORIZATION);
+  const acpEndpoint = trimNonEmpty(env.HARPIA_ACP_MCP_ENDPOINT);
+  const acpToken = trimNonEmpty(env.HARPIA_ACP_MCP_AUTHORIZATION);
 
   const endpoint = agentEndpoint ?? acpEndpoint;
   if (agentToken !== undefined) {
     if (endpoint === undefined) {
       return {
         error:
-          "harpia-agent requires HARPIA_AGENT_ENDPOINT and HARPIA_AGENT_TOKEN (or T3_ACP_MCP_ENDPOINT and T3_ACP_MCP_AUTHORIZATION).",
+          "harpia-agent requires HARPIA_AGENT_ENDPOINT and HARPIA_AGENT_TOKEN (or HARPIA_ACP_MCP_ENDPOINT and HARPIA_ACP_MCP_AUTHORIZATION).",
       };
     }
     return {
@@ -146,12 +146,12 @@ export function resolveAgentAuth(
     return {
       endpoint,
       authorization: normalizeBearerToken(acpToken),
-      tokenSource: "T3_ACP_MCP_AUTHORIZATION",
+      tokenSource: "HARPIA_ACP_MCP_AUTHORIZATION",
     };
   }
   return {
     error:
-      "harpia-agent requires HARPIA_AGENT_ENDPOINT and HARPIA_AGENT_TOKEN (or T3_ACP_MCP_ENDPOINT and T3_ACP_MCP_AUTHORIZATION).",
+      "harpia-agent requires HARPIA_AGENT_ENDPOINT and HARPIA_AGENT_TOKEN (or HARPIA_ACP_MCP_ENDPOINT and HARPIA_ACP_MCP_AUTHORIZATION).",
   };
 }
 

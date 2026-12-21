@@ -50,8 +50,8 @@ const DROPPED_REQUEST_HEADERS = new Set([
   "cookie",
   "x-real-ip",
   // Only the relay may set this; a sender could otherwise collide delivery ids.
-  "x-t3-relay-delivery-id",
-  "x-t3-relay-received-at",
+  "x-harpia-relay-delivery-id",
+  "x-harpia-relay-received-at",
   RELAY_HOOK_DELIVERY_HEADER,
   // The environment trusts trace context only from the relay, which sets its own.
   "traceparent",
@@ -255,7 +255,7 @@ const make = Effect.gen(function* () {
         typ: RELAY_HOOK_DELIVERY_TYP,
         payload: {
           iss: normalizeRelayIssuer(settings.relayIssuer),
-          aud: `t3-env:${input.environmentId}`,
+          aud: `harpia-env:${input.environmentId}`,
           sub: input.environmentId,
           jti: input.jti,
           iat: now,

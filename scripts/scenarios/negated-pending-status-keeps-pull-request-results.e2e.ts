@@ -3,7 +3,7 @@ import { expect } from "e2e";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./harpia.ts";
 
 const HOST = "forgejo.scenario.invalid";
 const REPOSITORY = "demo/release";
@@ -45,8 +45,8 @@ switch (url.pathname) {
 test(
   "Pasted -status:pending keeps matching pull requests on hosts with local search",
   WEB,
-  async ({ t3, app, screen }) => {
-    const seed = await t3.project("Search fixture");
+  async ({ harpia, app, screen }) => {
+    const seed = await harpia.project("Search fixture");
     const repository = `${seed}/../release`;
     writeFakeCli({ directory: `${HARPIA_HOME}/bin`, name: "gt", source: forgejoCli });
     await runPromise(run("git", ["clone", "--quiet", seed, repository]));
@@ -58,9 +58,9 @@ test(
     const added = await runPromise(makeState(HARPIA_HOME).cli(["project", "add", repository]));
     const id = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!id) throw new Error("The fixture project was not added.");
-    t3.trackProject(id);
+    harpia.trackProject(id);
 
-    await t3.open(`/pull-requests?host=${HOST}`);
+    await harpia.open(`/pull-requests?host=${HOST}`);
     const pull = screen.getByText("Document the release", { exact: true });
     const other = screen.getByText("Fix the parser", { exact: true });
     await pull.waitFor();

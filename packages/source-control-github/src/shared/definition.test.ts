@@ -9,7 +9,7 @@ describe("GitHub change request URLs", () => {
   it("reads a pull request on any host, lower-casing host and repository", () => {
     expect(parse("https://github.com/HarpiaStudio/Harpia/pull/123/files?w=1#diff")).toEqual({
       host: "github.com",
-      repository: "t3tools/harpia",
+      repository: "harpiastudio/harpia",
       number: 123,
       repositoryUrl: "https://github.com/HarpiaStudio/Harpia",
     });
@@ -58,13 +58,13 @@ describe("GitHub change request URLs", () => {
   it("turns GitHub's shared issue route into a pull request candidate", () => {
     const candidate = (url: string) =>
       definition.changeRequestUrlFromReferenceAutolink(new URL(url));
-    expect(candidate("https://github.com/pingdotgg/harpia/issues/8600#issuecomment-1")).toBe(
-      "https://github.com/pingdotgg/harpia/pull/8600#issuecomment-1",
+    expect(candidate("https://github.com/Harpia-Studio/harpia/issues/8600#issuecomment-1")).toBe(
+      "https://github.com/Harpia-Studio/harpia/pull/8600#issuecomment-1",
     );
     expect(candidate("https://code.github.example.com/acme/web/issues/42")).toBe(
       "https://code.github.example.com/acme/web/pull/42",
     );
-    expect(candidate("https://github.com/pingdotgg/harpia/issues/not-a-number")).toBeNull();
+    expect(candidate("https://github.com/Harpia-Studio/harpia/issues/not-a-number")).toBeNull();
     expect(candidate("https://code.example.test/acme/web/issues/42")).toBeNull();
   });
 });

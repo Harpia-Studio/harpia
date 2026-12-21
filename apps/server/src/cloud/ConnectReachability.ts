@@ -87,14 +87,14 @@ export function classifyReachability(
     fix: string,
     hint: string | null = null,
   ): Unreachable => ({ status: "unreachable", checkedAt, cause, reason, hint, fix });
-  const restart = "Restart Harpia. If it stays, run `t3 connect` again.";
+  const restart = "Restart Harpia. If it stays, run `harpia connect` again.";
 
   if (!facts.managedTunnelConfigured) {
-    // A running server reads the link `t3 connect` stores only at startup.
+    // A running server reads the link `harpia connect` stores only at startup.
     return fail(
       "not_linked",
       "The server has not set up a Harpia Connect tunnel.",
-      "Run `t3 connect`, then restart Harpia so it applies the link.",
+      "Run `harpia connect`, then restart Harpia so it applies the link.",
     );
   }
   if (connector === null) {
@@ -133,7 +133,7 @@ export function classifyReachability(
   if (status === 502) {
     return fail(
       "origin_unreachable",
-      "The tunnel is up, but it cannot reach the T3 server on this machine.",
+      "The tunnel is up, but it cannot reach the Harpia server on this machine.",
       "Restart Harpia so the tunnel uses the port the server listens on.",
     );
   }
@@ -158,7 +158,7 @@ export function classifyReachability(
     return fail(
       "dns_failed",
       "The Harpia Connect address no longer points to this machine's tunnel (Cloudflare error 1016). Harpia Connect may have removed this environment.",
-      "Link this environment again. Turn Harpia Connect off and on in Settings > Sharing & access, or run `t3 connect link` and then restart Harpia.",
+      "Link this environment again. Turn Harpia Connect off and on in Settings > Sharing & access, or run `harpia connect link` and then restart Harpia.",
     );
   }
   if (status !== null) {

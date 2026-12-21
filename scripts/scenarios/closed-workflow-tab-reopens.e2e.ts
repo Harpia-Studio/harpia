@@ -4,13 +4,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "Reopen Closed Tab restores a closed workflow run",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("demo");
+  async ({ harpia, app, browser, screen }) => {
+    await harpia.project("demo");
     let previous: boolean | undefined;
     await using _cleanup = {
       [Symbol.asyncDispose]: () =>
@@ -32,8 +32,8 @@ test(
         yield* fs.makeDirectory(directory, { recursive: true });
         yield* fs.writeFileString(
           path.join(directory, "closed-tab-report.ts"),
-          `export default T3.workflow("closed-tab-report", { version: 1, payload: Schema.Struct({}) },
-          Effect.fn(function* () { yield* T3.title("Quarterly report"); }));`,
+          `export default Harpia.workflow("closed-tab-report", { version: 1, payload: Schema.Struct({}) },
+          Effect.fn(function* () { yield* Harpia.title("Quarterly report"); }));`,
         );
         const client = yield* rpcClient(HARPIA_HOME, app.baseUrl ?? "");
         previous = (yield* client["server.getSettings"]({})).workflowsEnabled;
@@ -48,7 +48,7 @@ test(
       }).pipe(Effect.scoped),
     );
 
-    await t3.open("/workflows");
+    await harpia.open("/workflows");
     const run = screen.getByRole("heading", "Quarterly report", { exact: true });
     await run.waitFor();
     await screen.getByRole("button", "Close Quarterly report").tap();

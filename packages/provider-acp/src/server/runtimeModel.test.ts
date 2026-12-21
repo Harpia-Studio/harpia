@@ -1298,12 +1298,12 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
-  it("recovers T3 identity from fx calls titled with a display name", () => {
+  it("recovers Harpia identity from fx calls titled with a display name", () => {
     // fx 0.0.20 names the call in `name` and `_meta.fx.toolCall.mcp`; `title` is for display.
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
-      toolCallId: "mcp_t3-code_html_render-1796988930686612895-11",
-      name: "mcp_t3-code_html_render",
+      toolCallId: "mcp_harpia_html_render-1796988930686612895-11",
+      name: "mcp_harpia_html_render",
       kind: "other",
       title: "Render HTML",
       status: "pending",
@@ -1319,12 +1319,12 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
-  it("unwraps fx tool_call proxy calls to the T3 tool they run", () => {
-    // Captured from fx 0.0.20 when it loads T3's tools lazily through tool_search.
+  it("unwraps fx tool_call proxy calls to the Harpia tool they run", () => {
+    // Captured from fx 0.0.20 when it loads Harpia's tools lazily through tool_search.
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
-      toolCallId: "mcp_t3-code_tool_call-1796988930686612895-11",
-      name: "mcp_t3-code_tool_call",
+      toolCallId: "mcp_harpia_tool_call-1796988930686612895-11",
+      name: "mcp_harpia_tool_call",
       kind: "other",
       title: "tool_call",
       status: "pending",
@@ -1366,7 +1366,7 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
-  it("recovers T3 identity from acp-mcp-call fallback commands", () => {
+  it("recovers Harpia identity from acp-mcp-call fallback commands", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
       toolCallId: "exec-1",
@@ -1378,19 +1378,19 @@ describe("extractMcpToolCallIdentity", () => {
     expect(
       extractMcpToolCallIdentity(toolCall, {
         embeddedTerminalCommands: [
-          '/usr/bin/node /srv/t3/bin.ts acp-mcp-call delegate_task {"task":"x"}',
+          '/usr/bin/node /srv/harpia/bin.ts acp-mcp-call delegate_task {"task":"x"}',
         ],
       }),
     ).toEqual({ server: "harpia", tool: "delegate_task", input: { task: "x" } });
   });
 
-  it("recovers T3 identity from pi-acp title-only fallback execs", () => {
+  it("recovers Harpia identity from pi-acp title-only fallback execs", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
       toolCallId: "call_JdxnvzjHHrbvyASTLVekLYWV|fc_08f5a805a7159aa6016a7ec4afad548191",
       kind: "execute",
       title:
-        '"$T3_ACP_MCP_NODE" "$T3_ACP_MCP_ENTRYPOINT" acp-mcp-call orchestrator_capabilities \'{}\'',
+        '"$HARPIA_ACP_MCP_NODE" "$HARPIA_ACP_MCP_ENTRYPOINT" acp-mcp-call orchestrator_capabilities \'{}\'',
       status: "in_progress",
       rawInput: null,
       content: [
@@ -1409,13 +1409,13 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
-  it("recovers T3 identity across the registry agents' naming conventions", () => {
+  it("recovers Harpia identity across the registry agents' naming conventions", () => {
     for (const title of [
-      "t3-code___delegate_task",
+      "harpia___delegate_task",
       "harpia-delegate_task",
       'mcp__harpia__delegate_task: {"mode":"async"}',
-      't3-code__delegate_task: {"mode":"async"}',
-      "delegate_task_t3-code",
+      'harpia__delegate_task: {"mode":"async"}',
+      "delegate_task_harpia",
       "harpia/delegate_task",
       "delegate_task",
       'delegate_task: {"mode":"async"}',
@@ -1424,8 +1424,8 @@ describe("extractMcpToolCallIdentity", () => {
       'delegate_task: {"mode":"async","task":"Ru...cho child-result-42\'"}',
       // Antigravity: "Running <tool>" before agy 1.5.8, "Run mcp_<server>_<tool>" since, "?" on prompts.
       "Running delegate_task",
-      "Run mcp_t3-code_delegate_task",
-      "Run mcp_t3-code_delegate_task?",
+      "Run mcp_harpia_delegate_task",
+      "Run mcp_harpia_delegate_task?",
     ]) {
       const toolCall = toolCallFromUpdate({
         sessionUpdate: "tool_call",
@@ -1441,7 +1441,7 @@ describe("extractMcpToolCallIdentity", () => {
     }
   });
 
-  it("unwraps T3 tool_call proxy invocations to the target tool and arguments", () => {
+  it("unwraps Harpia tool_call proxy invocations to the target tool and arguments", () => {
     const htmlArgs = { title: "Chart", html: "<p>hi</p>", height: 320 };
     expect(
       extractMcpToolCallIdentity(
@@ -1449,7 +1449,7 @@ describe("extractMcpToolCallIdentity", () => {
           sessionUpdate: "tool_call",
           toolCallId: "proxy-1",
           kind: "other",
-          title: "Run mcp_t3-code_tool_call",
+          title: "Run mcp_harpia_tool_call",
           status: "pending",
           rawInput: { name: "html_render", arguments: htmlArgs },
         }),
@@ -1489,10 +1489,10 @@ describe("extractMcpToolCallIdentity", () => {
           sessionUpdate: "tool_call_update",
           toolCallId: "toolu_015qVT6pRqPiJ5Q9ajFsmvjB",
           kind: "other",
-          title: "t3-code__tool_call",
+          title: "harpia__tool_call",
           rawInput: {
             variant: "UseTool",
-            tool_name: "t3-code__tool_call",
+            tool_name: "harpia__tool_call",
             tool_input: { name: "html_render", arguments: htmlArgs },
           },
         }),
@@ -1503,7 +1503,7 @@ describe("extractMcpToolCallIdentity", () => {
       input: htmlArgs,
     });
 
-    // A bare non-T3 `tool_call` title must not be misclassified as a T3 proxy call.
+    // A bare non-Harpia `tool_call` title must not be misclassified as a Harpia proxy call.
     expect(
       extractMcpToolCallIdentity(
         toolCallFromUpdate({
@@ -1518,7 +1518,7 @@ describe("extractMcpToolCallIdentity", () => {
     ).toBeUndefined();
   });
 
-  it("recovers T3 identity from Kiro's @-scoped titles", () => {
+  it("recovers Harpia identity from Kiro's @-scoped titles", () => {
     for (const tool of ["html_render", "harpia_thread_read", "delegate_task"]) {
       const toolCall = toolCallFromUpdate({
         sessionUpdate: "tool_call",
@@ -1565,7 +1565,7 @@ describe("extractMcpToolCallIdentity", () => {
     ).toBeUndefined();
   });
 
-  it("unwraps T3 tool_call when Antigravity routes it through call_mcp_tool", () => {
+  it("unwraps Harpia tool_call when Antigravity routes it through call_mcp_tool", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
       toolCallId: "call-mcp-proxy-1",

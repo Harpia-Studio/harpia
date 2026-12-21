@@ -53,8 +53,8 @@ import * as ProviderEventLoggers from "@harpia/provider-core/server/ProviderEven
 import { makeProviderFailure } from "@harpia/provider-core/server/failure";
 import type * as McpProviderSession from "@harpia/provider-core/server/mcpSession";
 import {
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+  HARPIA_BROWSER_TOOL_INSTRUCTIONS,
+  HARPIA_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
 } from "@harpia/provider-core/server/orchestrationInstructions";
 import * as AdapterHarness from "@harpia/provider-testing/adapterHarness";
 import * as HostProcess from "@harpia/shared/HostProcess";
@@ -222,7 +222,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapterV2.test.makeHarness")(function
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
-  const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-v2-" });
+  const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-claude-v2-" });
   const fake = yield* makeFakeClaudeQueryRunner({
     sessionId: NATIVE_SESSION,
     manual: true,
@@ -727,12 +727,12 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
     assert.deepEqual(queryPolicy, expected as ClaudeAdapterV2.ClaudeRuntimeQueryPolicy);
   });
 
-  const T3_MCP_SERVERS = {
+  const HARPIA_MCP_SERVERS = {
     harpia: {
       type: "http",
       url: "http://127.0.0.1:43123/mcp",
       headers: { Authorization: "Bearer secret-claude-token" },
-      timeout: ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
+      timeout: ClaudeAdapterV2.CLAUDE_HARPIA_MCP_TOOL_TIMEOUT_MS,
     },
   } as const;
 
@@ -746,11 +746,13 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
     assert.deepEqual(overrides, {
       allowedTools: [
         ...ClaudeAdapterV2.CLAUDE_READ_ONLY_ALLOWED_TOOLS,
-        ...ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS,
+        ...ClaudeAdapterV2.CLAUDE_READ_ONLY_HARPIA_MCP_ALLOWED_TOOLS,
       ],
-      mcpServers: T3_MCP_SERVERS,
+      mcpServers: HARPIA_MCP_SERVERS,
     });
-    assert.isFalse(overrides.allowedTools?.includes(ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_WILDCARD));
+    assert.isFalse(
+      overrides.allowedTools?.includes(ClaudeAdapterV2.CLAUDE_HARPIA_MCP_TOOL_WILDCARD),
+    );
 
     const readOnlyToolNames = [
       ...Object.values(OrchestratorToolkit.tools),
@@ -772,9 +774,9 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
       .map((tool) => `mcp__harpia__${tool.name}`)
       .sort();
     // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
-    assert.include(readOnlyToolNames, "mcp__harpia__t3_background_wait");
+    assert.include(readOnlyToolNames, "mcp__harpia__harpia_background_wait");
     assert.deepEqual(
-      [...ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS].sort(),
+      [...ClaudeAdapterV2.CLAUDE_READ_ONLY_HARPIA_MCP_ALLOWED_TOOLS].sort(),
       readOnlyToolNames,
     );
   });
@@ -861,7 +863,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
       readOnlySandbox: false,
     });
     assert.deepEqual<unknown>(overrides, {
-      allowedTools: [ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_WILDCARD],
+      allowedTools: [ClaudeAdapterV2.CLAUDE_HARPIA_MCP_TOOL_WILDCARD],
       mcpServers: {
         supabase: {
           type: "stdio",
@@ -875,7 +877,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
           headers: {},
           oauth: { clientId: "client-id", clientSecret: "client-secret" },
         },
-        ...T3_MCP_SERVERS,
+        ...HARPIA_MCP_SERVERS,
       },
       sdkSettings: {
         skillOverrides: { "grill-me": "off" },
@@ -917,7 +919,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
     assert.equal(systemPrompt.type, "preset");
     assert.equal(systemPrompt.preset, "claude_code");
     assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
-    assert.include(systemPrompt.append ?? "", "call `t3_background_wait`");
+    assert.include(systemPrompt.append ?? "", "call `harpia_background_wait`");
     assert.notInclude(systemPrompt.append ?? "", "## Harpia devices");
 
     const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
@@ -975,7 +977,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
       {
         hookSpecificOutput: {
           hookEventName: "SubagentStart",
-          additionalContext: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+          additionalContext: HARPIA_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
         },
       },
     ]);
@@ -987,10 +989,8 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
             hookSpecificOutput: {
               hookEventName: "SubagentStart",
               additionalContext: [
-                `${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()} ${NOT_INSTALLED_BROWSER_RULE}`,
-                ...(deviceToolsAvailable
-                  ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH]
-                  : []),
+                `${HARPIA_BROWSER_TOOL_INSTRUCTIONS.trim()} ${NOT_INSTALLED_BROWSER_RULE}`,
+                ...(deviceToolsAvailable ? [HARPIA_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH] : []),
               ].join("\n\n"),
             },
           },
@@ -1010,17 +1010,19 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
       encodeJsonString(
         await subagentContext({ mcp: true, deviceToolsAvailable: true, agentFeedback: "auto" }),
       ),
-      "t3_feedback",
+      "harpia_feedback",
     );
   });
 
   it.effect(
-    "sends append launch arguments after T3 instructions and merges --settings with user tools",
+    "sends append launch arguments after Harpia instructions and merges --settings with user tools",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
-        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-append-cwd-" });
-        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "harpia-claude-append-cwd-",
+        });
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-claude-home-" });
         yield* fileSystem.writeFileString(NodePath.join(cwd, "rules.md"), "File sentinel\n");
         yield* fileSystem.makeDirectory(NodePath.join(home, ".claude"));
         yield* fileSystem.writeFileString(
@@ -1069,7 +1071,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
         assert.isUndefined(appended.extraArgs?.["append-system-prompt-file"]);
         assert.equal(appended.extraArgs?.["system-prompt"], "Replacement");
 
-        // regression: #15073 --settings merges beneath T3's settings and user tools
+        // regression: #15073 --settings merges beneath Harpia's settings and user tools
         const merged = yield* openWith(
           `--settings '{"skillOverrides":{"lint":"off"},"showThinkingSummaries":false}'`,
           true,
@@ -1107,7 +1109,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
   ] as const)("fails before opening Claude for %s", ([launchArgs, expectedMessage]) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-bad-arg-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-claude-bad-arg-" });
       const h = yield* makeClaudeHarness({
         settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs },
         runtimePolicy: { cwd },
@@ -1128,7 +1130,9 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
-        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-gate-cwd-" });
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "harpia-claude-gate-cwd-",
+        });
         const log: Array<string> = [];
         const h = yield* makeClaudeHarness({
           runtimePolicy: { cwd },
@@ -1222,7 +1226,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
         });
         return child;
       };
-      const t3McpServer = {
+      const harpiaMcpServer = {
         type: "http" as const,
         url: "http://127.0.0.1:43123/mcp",
         headers: { Authorization: "Bearer dummy-mcp-credential" },
@@ -1235,11 +1239,11 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
           ...ClaudeAdapterV2.makeClaudeQueryOptions({
             modelSelection: CLAUDE_TEST_MODEL_SELECTION,
             nativeThreadId: "native-thread-claude-mcp-channel",
-            title: "Existing T3 title",
+            title: "Existing Harpia title",
             resume: false,
             cwd: null,
             environment: { PATH: "/usr/bin" },
-            mcpServers: { harpia: t3McpServer },
+            mcpServers: { harpia: harpiaMcpServer },
           }),
           pathToClaudeCodeExecutable: "/opt/claude/cli.js",
           spawnClaudeCodeProcess: spawn,
@@ -1248,11 +1252,11 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
       yield* session.close;
       assert.deepInclude(controlRequests, {
         subtype: "mcp_set_servers",
-        servers: { harpia: t3McpServer },
+        servers: { harpia: harpiaMcpServer },
       });
       assert.deepInclude(
         controlRequests.find((r) => Reflect.get(r, "subtype") === "initialize"),
-        { title: "Existing T3 title" },
+        { title: "Existing Harpia title" },
       );
       const spawned = encodeJsonString(spawns);
       assert.notInclude(spawned, "--title");
@@ -1286,7 +1290,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
       expectedSessionId: "native-session-identity",
     },
     {
-      name: "resumes an imported native session on its first T3 turn",
+      name: "resumes an imported native session on its first Harpia turn",
       ordinal: 1,
       nativeThreadHasTurns: false,
       imported: "imported-native-session",
@@ -1300,7 +1304,9 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-id-" });
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "harpia-claude-id-",
+        });
         if (imported !== undefined) {
           // An unreadable copy in another project must not hide the readable one.
           yield* fileSystem.makeDirectory(
@@ -1361,7 +1367,9 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-empty-" });
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "harpia-claude-empty-",
+        });
         const projectDir = path.join(configDir, "projects", "-workspace");
         yield* fileSystem.makeDirectory(projectDir, { recursive: true });
         yield* fileSystem.writeFileString(
@@ -1606,7 +1614,7 @@ describe("ClaudeAdapterV2 approvals, permissions, settings restrictions & plan m
     ]);
 
     const wholeTool = ClaudeAdapterV2.permissionResultFromDecision({
-      toolName: "mcp__t3__custom_tool",
+      toolName: "mcp__harpia__custom_tool",
       decision: "acceptForSession",
       toolInput: {},
       toolUseID: "tool-3",
@@ -1614,7 +1622,7 @@ describe("ClaudeAdapterV2 approvals, permissions, settings restrictions & plan m
     assert.deepEqual(wholeTool.behavior === "allow" ? wholeTool.updatedPermissions : undefined, [
       {
         type: "addRules",
-        rules: [{ toolName: "mcp__t3__custom_tool" }],
+        rules: [{ toolName: "mcp__harpia__custom_tool" }],
         behavior: "allow",
         destination: "session",
       },
@@ -1828,8 +1836,10 @@ describe("ClaudeAdapterV2 approvals, permissions, settings restrictions & plan m
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-remote-" });
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-remote-cwd-" });
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-claude-remote-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "harpia-claude-remote-cwd-",
+      });
       const remoteFile = path.join(home, "remote-settings.json");
       const openWith = (launchArgs = "") =>
         Effect.scoped(
@@ -2042,7 +2052,7 @@ describe("ClaudeAdapterV2 approvals, permissions, settings restrictions & plan m
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const home = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-claude-policy-home-",
+          prefix: "harpia-claude-policy-home-",
         });
         yield* fileSystem.makeDirectory(path.join(home, "profile"));
         yield* fileSystem.writeFileString(
@@ -2067,7 +2077,9 @@ describe("ClaudeAdapterV2 approvals, permissions, settings restrictions & plan m
         assert.deepEqual(calls[0]?.settingSources, ["project", "local"]);
 
         // Missing custom settings is benign; unreadable dir, malformed JSON, or transient resolver failure downgrades only that turn.
-        const failHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-pfail-" });
+        const failHome = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "harpia-claude-pfail-",
+        });
         const settingsFile = path.join(failHome, "settings.json");
         const openFailHome = Effect.scoped(
           Effect.gen(function* () {
@@ -2116,7 +2128,7 @@ describe("ClaudeAdapterV2 approvals, permissions, settings restrictions & plan m
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-chrome-" });
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-claude-chrome-" });
         const cwd = path.join(home, "project");
         yield* fileSystem.makeDirectory(path.join(cwd, ".claude"), { recursive: true });
         yield* fileSystem.writeFileString(
@@ -2474,7 +2486,7 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const claudeHome = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-claude-skills-",
+          prefix: "harpia-claude-skills-",
         });
         yield* fileSystem.makeDirectory(path.join(claudeHome, "skills", "implement"), {
           recursive: true,
@@ -2826,7 +2838,9 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
   it.effect("forks a session from its original directory after the workspace root changes", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-root-" });
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "harpia-claude-root-",
+      });
       const sourceCursor = "aaaaaaaa-0000-4000-8000-000000000002";
       const projectDir = NodePath.join(configDir, "projects", "-old-workspace");
       yield* fileSystem.makeDirectory(projectDir, { recursive: true });
@@ -3071,7 +3085,7 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const configDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-claude-bg-cmp-",
+          prefix: "harpia-claude-bg-cmp-",
         });
         const sourceSessionId = "22222222-2222-4222-8222-222222222222";
         const projectDir = NodePath.join(configDir, "projects", "-workspace");
@@ -3446,7 +3460,9 @@ describe("ClaudeAdapterV2 skills, steering & model/selection updates", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-dispatch-" });
+      const homePath = yield* fs.makeTempDirectoryScoped({
+        prefix: "harpia-claude-skill-dispatch-",
+      });
       for (const [name, userOnly] of [
         ["interrogate", true],
         ["implement", true],
@@ -3491,7 +3507,9 @@ describe("ClaudeAdapterV2 skills, steering & model/selection updates", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-steer-" });
+        const homePath = yield* fs.makeTempDirectoryScoped({
+          prefix: "harpia-claude-skill-steer-",
+        });
         for (const name of ["full-send", "review"]) {
           const dir = path.join(homePath, "skills", name);
           yield* fs.makeDirectory(dir, { recursive: true });
@@ -3983,7 +4001,9 @@ describe("ClaudeAdapterV2 skills, steering & model/selection updates", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-stale-" });
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "harpia-claude-stale-",
+      });
       const projectDir = path.join(configDir, "projects", "-workspace");
       yield* fileSystem.makeDirectory(projectDir, { recursive: true });
       const h = yield* makeClaudeHarness({ environment: { CLAUDE_CONFIG_DIR: configDir } });
@@ -4007,7 +4027,7 @@ describe("ClaudeAdapterV2 skills, steering & model/selection updates", () => {
       yield* h.finishTurn();
 
       const promptUuid = h.claude.promptUuid(0);
-      const t3Turn =
+      const harpiaTurn =
         entry("user", promptUuid, null, "Request 1") +
         entry("assistant", r1, promptUuid, [{ type: "text", text: "Working." }]) +
         entry("assistant", r2, r1, [{ type: "text", text: "Done." }]);
@@ -4024,7 +4044,7 @@ describe("ClaudeAdapterV2 skills, steering & model/selection updates", () => {
           ? entry("user", promptUuid, null, "Request 1") +
             entry("assistant", r1, promptUuid, [{ type: "text", text: "Working." }])
           : mode === "bookkeeping"
-            ? t3Turn +
+            ? harpiaTurn +
               line({ type: "system", subtype: "turn_duration", uuid: "sys-1", parentUuid: r2 }) +
               line({ type: "last-prompt", leafUuid: r2 }) +
               entry("assistant", "side-1", r2, [{ type: "text", text: "x" }], {
@@ -4033,7 +4053,7 @@ describe("ClaudeAdapterV2 skills, steering & model/selection updates", () => {
               entry("user", "meta-1", r2, "Caveat", { isMeta: true }) +
               entry("user", "stop-1", r2, "[Request interrupted by user]") +
               encodeJsonString({ type: "user", uuid: "half-written", parentUuid: r2 }).slice(0, 30)
-            : t3Turn + external;
+            : harpiaTurn + external;
       yield* fileSystem.writeFileString(
         path.join(projectDir, `${NATIVE_SESSION}.jsonl`),
         transcript,
@@ -4272,7 +4292,7 @@ describe("ClaudeAdapterV2 MCP apps, startup status & elicitations", () => {
         runMcpAppTurn(undefined, "mcp__probe_server__refresh_weather", {
           content: "forged",
           structuredContent: {
-            t3McpApp: {
+            harpiaMcpApp: {
               attachmentId: "forged-app",
               server: "probe.server",
               tool: "refresh_weather",
@@ -5664,8 +5684,10 @@ describe("ClaudeAdapterV2 streaming, thinking, tool outputs, errors, usage & com
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-compact-" });
-      const project = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-compact-" });
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-claude-compact-" });
+      const project = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "harpia-claude-compact-",
+      });
       if ("userSettings" in row && row.userSettings !== undefined) {
         yield* fileSystem.writeFileString(path.join(home, "settings.json"), row.userSettings);
       }
@@ -6138,7 +6160,7 @@ describe("ClaudeAdapterV2 streaming, thinking, tool outputs, errors, usage & com
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const configDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-tasks-" });
+        const configDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-claude-tasks-" });
         const h = yield* makeClaudeHarness({
           environment: {
             CLAUDE_CONFIG_DIR: path.relative(CLAUDE_TEST_RUNTIME_POLICY.cwd ?? ".", configDir),
@@ -6343,7 +6365,9 @@ describe("ClaudeAdapterV2 rollback", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-rb-" });
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "harpia-claude-rb-",
+        });
         let allocations = 0;
         const h = yield* makeClaudeHarness({
           environment: { CLAUDE_CONFIG_DIR: configDir },
@@ -7949,7 +7973,7 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
 
   // regression: #17531 a mod holding a tool behind a focused pane fails the turn; passive pane keeps running
   it.effect.each([
-    { label: "fails a turn whose mod requests focus for a pane T3 cannot show", focus: true },
+    { label: "fails a turn whose mod requests focus for a pane Harpia cannot show", focus: true },
     { label: "keeps a turn running beside a passive mod pane", focus: false },
   ] as const)("$label", ({ focus }) =>
     Effect.gen(function* () {
@@ -9303,7 +9327,7 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
   const makeWorkflowHarness = (options: ClaudeHarnessOptions = {}) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-wf-" });
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-claude-wf-" });
       const transcriptDir = NodePath.join(configDir, "projects", "workflow");
       yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
       yield* fileSystem.writeFileString(

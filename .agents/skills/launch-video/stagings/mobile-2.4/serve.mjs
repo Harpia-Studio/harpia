@@ -254,7 +254,7 @@ const linearServer = NodeHttp.createServer((req, res) => {
       ISSUES.find((i) => i.identifier === id || i.id === id || id?.endsWith?.(i.identifier)) ??
       ISSUES[0];
     let data = {};
-    if (op === "T3IssueUpdate") {
+    if (op === "HarpiaIssueUpdate") {
       const issue = findIssue(variables.id);
       const input = variables.input ?? {};
       if (input.stateId) {
@@ -279,7 +279,7 @@ const linearServer = NodeHttp.createServer((req, res) => {
       }
       issue.updatedAt = now();
       data = { issueUpdate: { success: true } };
-    } else if (op === "T3CommentCreate") {
+    } else if (op === "HarpiaCommentCreate") {
       const input = variables.input ?? {};
       const issue = findIssue(input.issueId);
       issue.comments.nodes.push({
@@ -293,23 +293,23 @@ const linearServer = NodeHttp.createServer((req, res) => {
       });
       issue.updatedAt = now();
       data = { commentCreate: { success: true } };
-    } else if (op === "T3ReactionCreate") {
+    } else if (op === "HarpiaReactionCreate") {
       data = { reactionCreate: { success: true } };
-    } else if (op === "T3ReactionDelete") {
+    } else if (op === "HarpiaReactionDelete") {
       data = { reactionDelete: { success: true } };
-    } else if (op === "T3Viewer") {
+    } else if (op === "HarpiaViewer") {
       data = {
         viewer: USERS.dana,
         organization: { urlKey: "acme" },
         teams: { nodes: [{ id: "team-mug", key: "MUG", name: "Mugshot" }] },
       };
-    } else if (op === "T3Issues") {
+    } else if (op === "HarpiaIssues") {
       data = { issues: { nodes: ISSUES, pageInfo: { hasNextPage: false, endCursor: null } } };
-    } else if (op === "T3Issue" || op === "T3IssueReactions") {
+    } else if (op === "HarpiaIssue" || op === "HarpiaIssueReactions") {
       data = { issue: findIssue(variables.id) };
-    } else if (op === "T3Comments") {
+    } else if (op === "HarpiaComments") {
       data = { issue: { comments: findIssue(variables.id).comments } };
-    } else if (op === "T3Team") {
+    } else if (op === "HarpiaTeam") {
       data = {
         teams: {
           nodes: [

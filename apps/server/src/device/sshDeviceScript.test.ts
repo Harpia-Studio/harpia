@@ -32,7 +32,7 @@ const completeSdk = async (sdk: string, adb = "echo Android Debug Bridge") => {
 /** Runs the probe through the SSH shell setup, then `after` in that same shell. */
 const probeAndroid = (setup: (home: string) => Promise<Record<string, string>>, after = "true") =>
   Effect.promise(async () => {
-    const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-sdk-"));
+    const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "harpia-ssh-sdk-"));
     try {
       const env = await setup(home);
       await executable(NodePath.join(home, "bin/npm"), "echo 10.0.0");
@@ -82,7 +82,7 @@ it.effect("finds Android Studio Java on macOS when the java launcher has no JDK"
   Effect.gen(function* () {
     if ((yield* HostProcess.Platform) === "win32") return;
     yield* Effect.promise(async () => {
-      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-java-"));
+      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "harpia-ssh-java-"));
       try {
         // The macOS java launcher exits with an error when no JDK is installed.
         await executable(
@@ -120,7 +120,7 @@ it.effect("starts the hub requiring a session token and reports the one it print
   Effect.gen(function* () {
     if ((yield* HostProcess.Platform) === "win32") return;
     yield* Effect.promise(async () => {
-      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-hub-"));
+      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "harpia-ssh-hub-"));
       const run = (mode: "start" | "stop") =>
         NodeChildProcess.spawnSync(process.execPath, [], {
           input: remoteDeviceScript("owner", mode),

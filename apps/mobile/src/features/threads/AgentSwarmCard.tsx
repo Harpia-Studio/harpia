@@ -132,7 +132,7 @@ function SwarmGroupRow(props: {
   const { group, tasks } = props;
   return (
     <View className="gap-1 border-t border-border-subtle px-3 py-2">
-      <Text numberOfLines={1} className="font-t3-medium text-xs text-foreground">
+      <Text numberOfLines={1} className="font-harpia-medium text-xs text-foreground">
         {group.title}
       </Text>
       {group.goal ? (
@@ -181,7 +181,10 @@ function SwarmWorkerRow(props: {
           size={13}
           tintColorClassName={workerIconTintClass(worker.state)}
         />
-        <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-xs text-foreground">
+        <Text
+          numberOfLines={1}
+          className="min-w-0 flex-1 font-harpia-medium text-xs text-foreground"
+        >
           {worker.name}
         </Text>
         {worker.model ? (
@@ -191,7 +194,7 @@ function SwarmWorkerRow(props: {
             </Text>
           </View>
         ) : null}
-        <Text className={`font-t3-medium text-2xs ${workerStatusTextClass(worker.state)}`}>
+        <Text className={`font-harpia-medium text-2xs ${workerStatusTextClass(worker.state)}`}>
           {messages(WORKER_STATE_LABELS[worker.state])}
         </Text>
       </View>
@@ -211,7 +214,7 @@ function SwarmMessageRow(props: { readonly message: AgentSwarmMessage }) {
       {message.sender || message.channel || message.timestamp ? (
         <View className="flex-row items-center gap-1.5">
           {message.sender ? (
-            <Text numberOfLines={1} className="font-t3-semibold text-2xs text-foreground">
+            <Text numberOfLines={1} className="font-harpia-semibold text-2xs text-foreground">
               {message.sender}
             </Text>
           ) : null}
@@ -242,7 +245,10 @@ function SwarmScreenshotRow(props: { readonly screenshot: AgentSwarmScreenshot }
     <View className="gap-1 border-t border-border-subtle px-3 py-2">
       <View className="flex-row items-center gap-2">
         <SymbolView name="photo" size={13} tintColorClassName="accent-icon-muted" />
-        <Text numberOfLines={2} className="min-w-0 flex-1 font-t3-medium text-xs text-foreground">
+        <Text
+          numberOfLines={2}
+          className="min-w-0 flex-1 font-harpia-medium text-xs text-foreground"
+        >
           {screenshot.caption}
         </Text>
         {screenshot.workerName ? (
@@ -317,7 +323,10 @@ export function AgentSwarmCard(props: { readonly swarm: AgentSwarmSnapshot }) {
       {/* Header */}
       <View className="flex-row items-center gap-2 px-3 py-2.5">
         <SymbolView name="person.2" size={15} tintColorClassName="accent-icon" />
-        <Text numberOfLines={2} className="min-w-0 flex-1 font-t3-semibold text-xs text-foreground">
+        <Text
+          numberOfLines={2}
+          className="min-w-0 flex-1 font-harpia-semibold text-xs text-foreground"
+        >
           {swarm.title}
         </Text>
         {totalWorkerCount > 0 ? (
@@ -326,7 +335,7 @@ export function AgentSwarmCard(props: { readonly swarm: AgentSwarmSnapshot }) {
           </Text>
         ) : null}
         <View className={`rounded-full px-2 py-0.5 ${badgeClasses.container}`}>
-          <Text className={`font-t3-medium text-2xs ${badgeClasses.text}`}>
+          <Text className={`font-harpia-medium text-2xs ${badgeClasses.text}`}>
             {messages(RUN_STATE_LABELS[swarm.state])}
           </Text>
         </View>
@@ -340,7 +349,7 @@ export function AgentSwarmCard(props: { readonly swarm: AgentSwarmSnapshot }) {
           </View>
           <View className="min-w-0 flex-1 gap-0.5">
             {showGoalTitle && swarm.goal ? (
-              <Text numberOfLines={1} className="font-t3-medium text-xs text-foreground">
+              <Text numberOfLines={1} className="font-harpia-medium text-xs text-foreground">
                 {swarm.goal.title}
               </Text>
             ) : null}
@@ -382,7 +391,7 @@ export function AgentSwarmCard(props: { readonly swarm: AgentSwarmSnapshot }) {
               />
               <Text
                 numberOfLines={1}
-                className={`font-t3-medium text-2xs ${
+                className={`font-harpia-medium text-2xs ${
                   isSelected ? "text-primary-foreground" : "text-foreground-secondary"
                 }`}
               >

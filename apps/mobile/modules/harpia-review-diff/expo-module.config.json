@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["HarpiaReviewDiffModule"],
+    "podspecPath": "HarpiaReviewDiffNative.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.harpiareviewdiff.HarpiaReviewDiffModule"]
+  }
+}

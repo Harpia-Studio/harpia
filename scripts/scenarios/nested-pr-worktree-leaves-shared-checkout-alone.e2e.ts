@@ -3,13 +3,13 @@ import { expect } from "e2e";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "Worktree checkout from a nested project leaves the shared checkout alone",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("monorepo", {
+  async ({ harpia, app, browser, screen }) => {
+    const project = await harpia.project("monorepo", {
       "package/README.md": "The package is a project inside the monorepo.\n",
       "package/harpia.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
@@ -67,7 +67,7 @@ test(
     );
     const nestedProjectId = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!nestedProjectId) throw new Error("The nested project was not added.");
-    t3.trackProject(nestedProjectId);
+    harpia.trackProject(nestedProjectId);
 
     // Repository grouping folds the nested project into the monorepo's picker row.
     await browser.addInitScript(() => {
@@ -76,7 +76,7 @@ test(
         JSON.stringify({ sidebarProjectGroupingMode: "separate" }),
       );
     });
-    await t3.open("/");
+    await harpia.open("/");
     const projectPicker = browser.locator("[data-draft-project-trigger]");
     await projectPicker.tap();
     await screen.getByRole("option", "Nested package", { exact: true }).tap();

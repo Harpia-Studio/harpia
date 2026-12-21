@@ -1,5 +1,5 @@
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@harpia/contracts";
-import type { IncomingSharePayload } from "app-t3platform";
+import type { IncomingSharePayload } from "app-harpiaplatform";
 
 export interface ParsedIncomingShare {
   readonly fingerprint: string;

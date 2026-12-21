@@ -80,11 +80,11 @@ export function ProjectActionsSettings() {
   );
 
   const representativeMember = target ? scopedSettingsTargetMember(scope, target) : undefined;
-  const t3File = useHarpiaProjectFileState(
+  const harpiaFile = useHarpiaProjectFileState(
     representativeMember?.environmentId ?? EnvironmentId.make("none"),
     representativeMember?.workspaceRoot ?? null,
   );
-  const importableScripts = t3File.scripts.filter(
+  const importableScripts = harpiaFile.scripts.filter(
     (fileScript) =>
       !scripts.some(
         (script) =>
@@ -234,7 +234,7 @@ export function ProjectActionsSettings() {
           </Button>
         }
       />
-      {t3File.status === "invalid" ? (
+      {harpiaFile.status === "invalid" ? (
         <SettingsRow
           title={gt`harpia.json is invalid`}
           description={gt`A harpia.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.`}

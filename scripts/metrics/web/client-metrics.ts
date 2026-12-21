@@ -1738,7 +1738,7 @@ const workRoot = Effect.gen(function* () {
   const environment = yield* HostProcess.Environment;
   const home = environment.HOME ?? environment.USERPROFILE;
   if (home === undefined) return yield* new MetricsError({ message: "HOME is not set" });
-  const root = path.join(home, ".cache", "t3-client-metrics");
+  const root = path.join(home, ".cache", "harpia-client-metrics");
   yield* fs.makeDirectory(root, { recursive: true });
   return root;
 });

@@ -36,7 +36,9 @@ const withTempBaseDir = <A, E, R>(
   fn: (baseDir: string) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
   Effect.acquireUseRelease(
-    Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-vault-passkey-test-"))),
+    Effect.promise(() =>
+      NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "harpia-vault-passkey-test-")),
+    ),
     fn,
     (dir) => Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true })),
   );

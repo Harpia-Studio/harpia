@@ -325,7 +325,7 @@ it.layer(NodeServices.layer)("RuntimePolicyV2 worktree isolation", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-runtime-policy-iso-" });
+        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-runtime-policy-iso-" });
         const repo = path.join(tmp, "repo");
         const linked = path.join(tmp, "worktree-1");
         const repoLink = path.join(tmp, "repo-symlink");
@@ -372,7 +372,7 @@ it.layer(NodeServices.layer)("RuntimePolicyV2 worktree isolation", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const repo = yield* fs.makeTempDirectoryScoped({ prefix: "t3-runtime-policy-file-" });
+        const repo = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-runtime-policy-file-" });
         yield* fs.writeFileString(
           path.join(repo, "harpia.json"),
           JSON.stringify({ worktreeIsolation: "required" }),

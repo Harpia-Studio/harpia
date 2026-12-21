@@ -29,7 +29,7 @@ const jsonFlag = Flag.Boolean("json").pipe(
 export const hostRequestFlags = {
   for: Flag.String("for").pipe(
     Flag.withDescription(
-      "Ask to add this machine to the T3 account with this verified email. Someone signed in to that account approves it from another device. This machine never receives the account's sign-in.",
+      "Ask to add this machine to the Harpia account with this verified email. Someone signed in to that account approves it from another device. This machine never receives the account's sign-in.",
     ),
     Flag.optional,
   ),
@@ -86,7 +86,7 @@ const ensureBackgroundServer = Effect.fn("cli.connect.request_service")(function
 });
 
 /**
- * `t3 connect --for <email>`: files a request, makes sure the background server runs, and exits.
+ * `harpia connect --for <email>`: files a request, makes sure the background server runs, and exits.
  * The server links after approval, even across restarts.
  */
 export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(function* (flags: {
@@ -108,7 +108,7 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
     () => Effect.succeed(true),
     () => Effect.void,
   );
-  if (Option.isNone(installed)) return yield* fail("Could not install the T3 relay client.");
+  if (Option.isNone(installed)) return yield* fail("Could not install the Harpia relay client.");
 
   const record = yield* HostEnrollment.createHostRequest({
     relayUrl: yield* relayUrlConfig,
@@ -127,7 +127,7 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
     flags.json
       ? toJson(record, { service })
       : [
-          `Asked to add this machine to the T3 account for ${record.maskedAddress}.`,
+          `Asked to add this machine to the Harpia account for ${record.maskedAddress}.`,
           "",
           `  Verification code  ${codeOf(record)}`,
           `  Expires            ${record.expiresAt}`,
@@ -165,7 +165,7 @@ const describeStatus = (record: HostEnrollment.LocalHostRequest) => {
     case "expired":
     case "failed":
       return `${record.status[0]!.toUpperCase()}${record.status.slice(1)}. ${
-        record.lastError ?? "Run `t3 connect --for <email>` to ask again."
+        record.lastError ?? "Run `harpia connect --for <email>` to ask again."
       }`;
   }
 };
@@ -249,6 +249,6 @@ const requestCancelCommand = Command.make("cancel", {
 );
 
 export const connectRequestCommand = Command.make("request").pipe(
-  Command.withDescription("Check or cancel a request made with `t3 connect --for`."),
+  Command.withDescription("Check or cancel a request made with `harpia connect --for`."),
   Command.withSubcommands([requestStatusCommand, requestCancelCommand]),
 );

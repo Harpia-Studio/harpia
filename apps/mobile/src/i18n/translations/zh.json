@@ -2441,7 +2441,7 @@
   "4453bd64f3953ed4": ["配置文件夹，例如 ", ["path"]],
   "200b118f02777c45": "添加",
   "a7ddc2e3231f2462": "刷新环境",
-  "b7a9f45c51f95881": ["登录你的 T3 账户以设置 ", ["product"], "。"],
+  "dabd07190870bd36": ["Sign in to your Harpia account to set up ", ["product"], "."],
   "ec88a8212d95fe67": "不再显示",
   "f340e3b7ed882d90": [
     "它仍保留在你的 ",
@@ -2536,8 +2536,41 @@
   "8a8ff278f0e01f14": "刷新云环境",
   "27c4ea0622dd8d08": "尚未连接任何环境。",
   "20fb17df3ae85930": "轻点 + 添加一个。",
+  "e6c774f715d65012": "关联日期不可用",
+  "94faa9bf76c95da8": ["关联于 ", ["date"]],
+  "d72c13c30407b66f": "托管隧道",
+  "e05efae41456075d": "仅发布活动",
+  "f86e7e678621647e": "无法添加机器",
+  "8b883c038d6b98a6": "无法拒绝机器",
+  "c8b8bfa02ce2575d": "等待加入的机器",
+  "9a4c4e1a10272353": ["自报：", ["platform"], " ", ["arch"], "，", ["product"], " ", ["version"]],
+  "e126665a344fb619": ["来源：", ["observed"]],
+  "ae12614ead202764": ["请求于 ", ["time"]],
+  "7edc09b5a4d33940": "仅当机器显示此代码时才添加。",
+  "e302302d2510a1fc": "正在等待机器连接",
+  "b62ac288a6997417": "此请求的密钥不匹配。请拒绝它。",
+  "f574e91662aef3a8": "拒绝",
+  "01a419e11bbdf6df": "添加机器",
+  "899d14ca4313cbfc": "无法注销服务器。",
+  "c99e8d1021a90ea8": "无法注销服务器",
+  "6f56ff5d7cff7b06": [["message"], "\n\n追踪 ID：", ["traceId"]],
+  "69ab232e17f6e4b2": "注销",
+  "9c8411f7f834de25": "注销服务器？",
+  "b6156f7ff674672f": [
+    "“",
+    ["environment"],
+    "”将从此账户中移除。",
+    ["product"],
+    " 访问将被撤销，所有托管隧道将被移除，并空出一个主机名额。你设备上的本地连接不会改变。"
+  ],
+  "5bd53cc3c8ecec50": "正在加载环境",
+  "4c233923f48b1abf": "没有已注册的服务器",
+  "a82f6e5f21e1a8d8": ["在服务器本地的设置中关联它，即可通过 ", ["product"], " 访问。"],
+  "531e92cd18322177": "正在注销…",
+  "ccea560ea29dcb76": "已注册的服务器",
+  "42ab8bd084473b95": "此设备上的连接在“设置”中管理。",
   "30744965b7824336": "关闭",
-  "a0027242afc82925": "智能体不会向 T3 团队发送反馈。",
+  "cbe29670d6b95c78": "Agents send no feedback to the Harpia team.",
   "67b629d0f2dcabdb": "当我要求时",
   "0c642bfe7530bfda": "当你要求时，会先看到一份简短报告，经你批准后再发送。",
   "7649181bd2173f19": "自动",
@@ -2557,9 +2590,9 @@
   "2f50aa20dc2b1bf0": "会话分组",
   "45fa5f7cada5d246": "在网页版或桌面版侧边栏选择“添加到分组…”或“移至分组…”。如有“整理”子菜单，请在其中选择。分叉和智能体发起的会话会自动加入分组。子智能体保持独立。",
   "eaa192350a5a77de": "快速创建工作树",
-  "852caba091be79ab": "在 Mac 上，从缓存在 T3 主目录中的工作副本克隆新的工作树，无需逐个写入每个文件。无法使用时改为 Git 的常规检出。关闭后会删除缓存。",
+  "5431b94c9dc1c88a": "On a Mac, clone new worktrees from a checkout cached in the Harpia home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "bfe8496c33b2169d": "后台压缩",
-  "6bcab932555ed08c": "报告会发送给 T3 团队。你要求的报告会先以卡片形式展示给你，并附上最近几轮的概要。在卡片中打开“包含对话”即可加入报告所涉及轮次的消息正文。",
+  "59e550fc9b080213": "Reports go to the Harpia team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "e16a9dad2a2b646f": "连接一个环境以试用其测试版功能。",
   "115808deb6cce3ae": "测试版：智能体反馈",
   "0679c5c182b11ff5": ["测试版：智能体反馈 · ", ["label"]],
@@ -3236,39 +3269,6 @@
     ["scope"],
     "。它们的 issue 会列在仓库自身的 issue 旁；除非另有指定，智能体会在第一个中创建新 issue。"
   ],
-  "e6c774f715d65012": "关联日期不可用",
-  "94faa9bf76c95da8": ["关联于 ", ["date"]],
-  "d72c13c30407b66f": "托管隧道",
-  "e05efae41456075d": "仅发布活动",
-  "f86e7e678621647e": "无法添加机器",
-  "8b883c038d6b98a6": "无法拒绝机器",
-  "c8b8bfa02ce2575d": "等待加入的机器",
-  "9a4c4e1a10272353": ["自报：", ["platform"], " ", ["arch"], "，", ["product"], " ", ["version"]],
-  "e126665a344fb619": ["来源：", ["observed"]],
-  "ae12614ead202764": ["请求于 ", ["time"]],
-  "7edc09b5a4d33940": "仅当机器显示此代码时才添加。",
-  "e302302d2510a1fc": "正在等待机器连接",
-  "b62ac288a6997417": "此请求的密钥不匹配。请拒绝它。",
-  "f574e91662aef3a8": "拒绝",
-  "01a419e11bbdf6df": "添加机器",
-  "899d14ca4313cbfc": "无法注销服务器。",
-  "c99e8d1021a90ea8": "无法注销服务器",
-  "6f56ff5d7cff7b06": [["message"], "\n\n追踪 ID：", ["traceId"]],
-  "69ab232e17f6e4b2": "注销",
-  "9c8411f7f834de25": "注销服务器？",
-  "b6156f7ff674672f": [
-    "“",
-    ["environment"],
-    "”将从此账户中移除。",
-    ["product"],
-    " 访问将被撤销，所有托管隧道将被移除，并空出一个主机名额。你设备上的本地连接不会改变。"
-  ],
-  "5bd53cc3c8ecec50": "正在加载环境",
-  "4c233923f48b1abf": "没有已注册的服务器",
-  "a82f6e5f21e1a8d8": ["在服务器本地的设置中关联它，即可通过 ", ["product"], " 访问。"],
-  "531e92cd18322177": "正在注销…",
-  "ccea560ea29dcb76": "已注册的服务器",
-  "42ab8bd084473b95": "此设备上的连接在“设置”中管理。",
   "a7a73f7a39f6790a": "One line",
   "68a4c492229c25be": "Wrap to two lines",
   "410063bc7b926619": "图标和名称",
@@ -3686,8 +3686,8 @@
   "334d39ccc4da3883": "安全输入值",
   "60bdf5a1798475b3": "安全输入",
   "11635de46626cc0f": "拒绝",
-  "40a7e6fe2f6fce24": "给 T3 团队的反馈",
-  "04c01f2b2fd9f85e": "将这份报告发送给 T3 团队？",
+  "d13e82fbbc4c3897": "Feedback for the Harpia team",
+  "c9af68f320f20395": "Send this report to the Harpia team?",
   "b8cf226928423636": "只有这些内容会从你的机器发送出去。轻点“发送”前，不会发送任何内容。",
   "840a2c62208b6191": "包含对话",
   "3edaf4f782a485b3": "只有能在这台机器上运行智能体的人，才能发送或拒绝这份报告。",
@@ -7249,7 +7249,7 @@
   "a5d0450a81e31cfa": "粘贴凭据",
   "5b9acf8a434c232e": "已安全保存并保密",
   "383ec0d25615ca90": ["请使用类似 ", ["example"], " 的 1Password 引用。"],
-  "13a7535846656262": ["Use a T3 Local Vault reference like ", ["example"], "."],
+  "61427d273c112b14": ["Use a Harpia Local Vault reference like ", ["example"], "."],
   "6e0ac92f285866e9": ["此服务器上不可用：", ["hint"]],
   "a033a865a7861bfe": ["已认证为 ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["已认证为 ", ["account"]],
@@ -7370,10 +7370,10 @@
   "99764ff16fb386f2": ["此设备没有访问 ", ["host"], " 的权限"],
   "995871ff74237430": ["Harpia on ", ["host"], " did not accept this device"],
   "875080db94a7cb76": ["Harpia on ", ["host"], " did not answer"],
-  "bb54c41bcdcd711b": [
-    "请在 ",
+  "40bb4dabe5e45e2b": [
+    "On ",
     ["host"],
-    " 上查看“设置 > 共享与访问”，或运行 `t3 connect status`。"
+    ", check Settings > Sharing & access or run `harpia connect status`."
   ],
   "e30e2c61e4201d31": "Connect this device to the internet. Harpia reconnects on its own.",
   "8b01d29c4e679fe9": "Wait a moment. Harpia retries on its own.",
@@ -7386,12 +7386,12 @@
     " 的设备。"
   ],
   "da67210520c11ad7": ["在已连接到 ", ["host"], " 的设备上，打开“设置 > 共享与访问”，批准此设备。"],
-  "f3e316ff9ac84c8f": [
-    "或在 ",
-    ["host"],
-    " 上运行 `t3 auth connect-device approve ",
+  "adec9e4228e3c2f2": [
+    "Or run `harpia auth connect-device approve ",
     ["code"],
-    "`。"
+    "` on ",
+    ["host"],
+    "."
   ],
   "575ae0d83b8d7f7b": ["Update Harpia on ", ["host"], "."],
   "1bac9f2b328d0f1a": ["请在此设备和 ", ["host"], " 上开启自动日期与时间，然后重试。"],
@@ -7622,15 +7622,6 @@
   "cb03dfc4be3fd1f0": ["中继无法关联环境（", ["reason"], "）。"],
   "b476062918884875": ["中继无法预配托管端点（", ["reason"], "）。失败阶段：", ["stage"], "。"],
   "0eb6b4d6d8d550e8": ["中继无法配置托管端点（", ["reason"], "）。"],
-  "0d0fd8d741a8cd4f": [
-    "Relay refused the link: this account already has its maximum of ",
-    ["maxTunnels"],
-    " managed tunnels. Unlink an environment, or link a paid T3 Chat account in your Harpia Connect account settings on web or desktop. Pro raises the default limit to ",
-    ["pro"],
-    " and Premier to ",
-    ["premier"],
-    "."
-  ],
   "393dd3ea657c1ffd": [
     "中继拒绝了关联：此账户的托管隧道已达上限 ",
     ["maxTunnels"],
@@ -7661,9 +7652,6 @@
   "fb761922741fe1c4": "中继注销移动设备超时。",
   "3f2f592f75954336": "中继注册实时活动超时。",
   "0cf612f686bb2491": "中继获取智能体活动快照超时。",
-  "aac81e62cf8cd19b": "中继查询 T3 Chat 关联超时。",
-  "fd16edb8e14be650": "中继请求 T3 Chat 关联超时。",
-  "3757a7e7e6614061": "中继取消 T3 Chat 关联超时。",
   "ee5ae0984a30bebf": "加载机器请求超时。",
   "d9496b9763a7f3b3": "添加机器超时。",
   "54466884913fc9fd": "拒绝机器超时。",
@@ -7692,12 +7680,6 @@
   "ec24a20f52d9a3a9": "无法注册中继实时活动：",
   "3b970dd08cd01ad7": "无法通过中继获取智能体活动快照。",
   "07e22f29bc10acdc": "无法读取中继智能体活动快照：",
-  "63e5559bcec057a3": "无法读取已关联的 T3 Chat 账户。",
-  "023665709a4a8cce": "无法读取已关联的 T3 Chat 账户：",
-  "95d4efeeb910db27": "无法通过中继请求 T3 Chat 关联。",
-  "2a84feba2a5a0f50": "无法开始关联 T3 Chat：",
-  "2574c185a04794cc": "无法通过中继取消 T3 Chat 关联。",
-  "9aede2e3f482a399": "无法取消关联 T3 Chat 账户：",
   "3fee85a44fb6e14e": "无法加载机器请求。",
   "56aab9a5adf8bd92": "无法加载机器请求：",
   "64d07c90396d11ae": "无法添加该机器。",
@@ -7711,8 +7693,6 @@
   "a93b964c5e6b0d16": "Timed out obtaining the Harpia Connect session token.",
   "5bd398463b531a83": "The Harpia Connect session token is unavailable.",
   "5f6edbc067cda85c": "Sign in to Harpia Connect before deregistering an environment.",
-  "4bbf22d1a2446592": "Sign in to Harpia Connect before linking T3 Chat.",
-  "5de37c6f895d7e48": "Sign in to Harpia Connect before unlinking T3 Chat.",
   "025fff937e1fcc34": "Sign in to Harpia Connect before adding or rejecting a machine.",
   "c824795427a9618b": "Sign in to Harpia Connect before loading relay data.",
   "ff3234e4ab42df74": "Could not load Harpia Connect data.",
@@ -7763,7 +7743,7 @@
   "805d4132c9755233": "尚未检查版本。请重新连接主机并检查版本。",
   "ee8f10f9673d9aa2": "有待处理的更新。所需工具将在下次使用时自动安装。主机需要网络访问；不会回退使用旧版安装。",
   "97ecf466ac79272d": "所需工具会在需要时自动安装。检查版本不会安装或启动任何内容。",
-  "6f99299bcc321604": "此环境的 T3 服务器为自身及其 SSH 主机选择设备工具版本。更新该服务器才能获得更新的工具版本；仅更新浏览器或移动应用不会更新远程服务器。",
+  "7f26d494ee8d118c": "This environment's Harpia server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "没有可用于授权环境请求的 DPoP 签名器。",
   "1cc3606699b32265": "无法创建环境请求授权证明。",
   "b99d23b1147d1483": "没有可用于此环境请求的中继授权服务。",
@@ -8014,16 +7994,20 @@
   "bc5b3e98befaf0e5": ["环境 ", ["environmentId"], " 已离线。"],
   "a73d2c3ed489108b": ["环境 ", ["environmentId"], " 已被阻止。"],
   "c1600e511e771dce": ["环境 ", ["environmentId"], " 未连接。"],
-  "90164b8a5bf68c9f": [
-    "无法确认服务器已在 t3@",
+  "f9442073f9f4d251": [
+    "Could not confirm that the server resumed on harpia@",
     ["version"],
-    " 上恢复。请重新连接以查看更新结果。"
+    ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": ["t3@", ["version"], " 更新在服务器接受重启前结束。"],
+  "aaa295ccb31c003b": [
+    "The harpia@",
+    ["version"],
+    " update ended before the server accepted the restart."
+  ],
   "a21dc78925a16ea3": "桌面应用已恢复，但未安装准备好的更新。",
-  "a39fc2719a7760d6": ["t3@", ["version"], " 更新已提交。"],
-  "94a4108f41bb9fa7": ["t3@", ["version"], " 更新已回滚。"],
-  "b0e78051d0f50f7d": ["t3@", ["version"], " 更新失败。"],
+  "3c6833939712a440": ["The harpia@", ["version"], " update committed."],
+  "69e5b99596067692": ["The harpia@", ["version"], " update rolled-back."],
+  "ea9e358be7b4407d": ["The harpia@", ["version"], " update failed."],
   "271334d88b8554f9": "服务器更新失败。",
   "65a0c52354e19a48": [
     "此 ",
@@ -8860,87 +8844,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "e0ba75730d77734e": [
     [
       "status",
       "select",
       {
-        "completed": "已创建 T3 会话",
-        "declined": "已拒绝创建 T3 会话",
-        "failed": "创建 T3 会话失败",
-        "inProgress": "正在创建 T3 会话",
-        "other": "正在创建 T3 会话",
-        "stopped": "已停止创建 T3 会话"
+        "completed": "Created Harpia threads",
+        "declined": "Declined to create Harpia threads",
+        "failed": "Failed to create Harpia threads",
+        "inProgress": "Creating Harpia threads",
+        "other": "Creating Harpia threads",
+        "stopped": "Stopped creating Harpia threads"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "4415474432a54f8f": [
     [
       "status",
       "select",
       {
-        "completed": "已启动 T3 会话",
-        "declined": "已拒绝启动 T3 会话",
-        "failed": "启动 T3 会话失败",
-        "inProgress": "正在启动 T3 会话",
-        "other": "正在启动 T3 会话",
-        "stopped": "已停止启动 T3 会话"
+        "completed": "Started a Harpia thread",
+        "declined": "Declined to start a Harpia thread",
+        "failed": "Failed to start a Harpia thread",
+        "inProgress": "Starting a Harpia thread",
+        "other": "Starting a Harpia thread",
+        "stopped": "Stopped starting a Harpia thread"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "f7934093a8f2a5bd": [
     [
       "status",
       "select",
       {
-        "completed": "已列出 T3 会话",
-        "declined": "已拒绝列出 T3 会话",
-        "failed": "列出 T3 会话失败",
-        "inProgress": "正在列出 T3 会话",
-        "other": "正在列出 T3 会话",
-        "stopped": "已停止列出 T3 会话"
+        "completed": "Listed Harpia threads",
+        "declined": "Declined to list Harpia threads",
+        "failed": "Failed to list Harpia threads",
+        "inProgress": "Listing Harpia threads",
+        "other": "Listing Harpia threads",
+        "stopped": "Stopped listing Harpia threads"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "79918dff4866fb5d": [
     [
       "status",
       "select",
       {
-        "completed": "已读取 T3 会话",
-        "declined": "已拒绝读取 T3 会话",
-        "failed": "读取 T3 会话失败",
-        "inProgress": "正在读取 T3 会话",
-        "other": "正在读取 T3 会话",
-        "stopped": "已停止读取 T3 会话"
+        "completed": "Read a Harpia thread",
+        "declined": "Declined to read a Harpia thread",
+        "failed": "Failed to read a Harpia thread",
+        "inProgress": "Reading a Harpia thread",
+        "other": "Reading a Harpia thread",
+        "stopped": "Stopped reading a Harpia thread"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "fe0eec9b1d3f6895": [
     [
       "status",
       "select",
       {
-        "completed": "已发送到 T3 会话",
-        "declined": "已拒绝发送到 T3 会话",
-        "failed": "发送到 T3 会话失败",
-        "inProgress": "正在发送到 T3 会话",
-        "other": "正在发送到 T3 会话",
-        "stopped": "已停止发送到 T3 会话"
+        "completed": "Sent to a Harpia thread",
+        "declined": "Declined to send to a Harpia thread",
+        "failed": "Failed to send to a Harpia thread",
+        "inProgress": "Sending to a Harpia thread",
+        "other": "Sending to a Harpia thread",
+        "stopped": "Stopped sending to a Harpia thread"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "1944885a25e468f5": [
     [
       "status",
       "select",
       {
-        "completed": "已等待 T3 会话",
-        "declined": "已拒绝等待 T3 会话",
-        "failed": "等待 T3 会话失败",
-        "inProgress": "正在等待 T3 会话",
-        "other": "正在等待 T3 会话",
-        "stopped": "已停止等待 T3 会话"
+        "completed": "Waited for a Harpia thread",
+        "declined": "Declined to wait for a Harpia thread",
+        "failed": "Failed to wait for a Harpia thread",
+        "inProgress": "Waiting for a Harpia thread",
+        "other": "Waiting for a Harpia thread",
+        "stopped": "Stopped waiting for a Harpia thread"
       }
     ]
   ],
@@ -8972,17 +8956,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "d3e857afac820ed8": [
     [
       "status",
       "select",
       {
-        "completed": "已请求中断 T3 会话",
-        "declined": "已拒绝中断 T3 会话",
-        "failed": "中断 T3 会话失败",
-        "inProgress": "正在中断 T3 会话",
-        "other": "正在中断 T3 会话",
-        "stopped": "已停止中断 T3 会话"
+        "completed": "Requested an interrupt of a Harpia thread",
+        "declined": "Declined to interrupt a Harpia thread",
+        "failed": "Failed to interrupt a Harpia thread",
+        "inProgress": "Interrupting a Harpia thread",
+        "other": "Interrupting a Harpia thread",
+        "stopped": "Stopped interrupting a Harpia thread"
       }
     ]
   ],
@@ -9672,17 +9656,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "6b5dcb6bbe50f7c3": [
     [
       "status",
       "select",
       {
-        "completed": "已更新 T3 会话元数据",
-        "declined": "已拒绝更新 T3 会话元数据",
-        "failed": "更新 T3 会话元数据失败",
-        "inProgress": "正在更新 T3 会话元数据",
-        "other": "正在更新 T3 会话元数据",
-        "stopped": "已停止更新 T3 会话元数据"
+        "completed": "Updated Harpia thread metadata",
+        "declined": "Declined to update Harpia thread metadata",
+        "failed": "Failed to update Harpia thread metadata",
+        "inProgress": "Updating Harpia thread metadata",
+        "other": "Updating Harpia thread metadata",
+        "stopped": "Stopped updating Harpia thread metadata"
       }
     ]
   ],
@@ -10290,15 +10274,15 @@
   "40c8e225eed10ca7": "更新定时任务",
   "0e50139ae52e8574": "删除定时任务",
   "426e688beafeafb5": "请求凭据",
-  "65c6ae1b8c479bd9": "创建 T3 会话",
-  "0bf893cf81f4d690": "启动 T3 会话",
-  "991645bf3b64de7e": "列出 T3 会话",
-  "fd3ad10da61be23e": "读取 T3 会话",
-  "a4ec28193a956093": "发送到 T3 会话",
-  "aff5dac41c1f2c66": "等待 T3 会话",
+  "8b27fa2701e8dc2c": "Create Harpia threads",
+  "be711b255512540e": "Start a Harpia thread",
+  "d0e651ce760da93d": "List Harpia threads",
+  "b5e4238f880f279e": "Read a Harpia thread",
+  "87f02c08893cfc1e": "Send to a Harpia thread",
+  "37ed04959be6dcab": "Wait for a Harpia thread",
   "6c0f36e93d8e8707": "停止工作流",
   "ad9eee7524568002": "更新后台等待",
-  "19b48fcc52328f1a": "中断 T3 会话",
+  "91730fb95d4f6f1d": "Interrupt a Harpia thread",
   "c2df5bdda884d8bc": "将会话移交给 Git 工作树",
   "d27ed5407327d529": "获取会话工作树状态",
   "fc504215ae399b8d": "获取预览浏览器状态",
@@ -10345,7 +10329,7 @@
   "b8f026420851a65e": "搜索会话内容",
   "5f92fd5ae0997594": "读取会话传输",
   "51dba0dc3fafe4af": "整理会话",
-  "aabc7679b1936396": "更新 T3 会话元数据",
+  "51d600289eb86bd0": "Update Harpia thread metadata",
   "bfe15d7f26aa7012": "列出工作区分支",
   "509b376752a0aaac": "列出预览标签页",
   "289a225a6b746ff3": "关闭预览标签页",
@@ -10395,10 +10379,10 @@
   "a980ba7a083f3068": "This link names a pull request Harpia cannot read.",
   "7e2a2a42f64ae9aa": "此链接不包含提示词。",
   "b1ff7c4bf0fade76": "This link names a repository Harpia cannot read.",
-  "f6dd82054d2c8b75": [
-    "停止录音后，",
+  "290e3f45aca45b16": [
+    "After you stop, ",
     ["environment"],
-    " 会将录音发送至 OpenRouter。OpenRouter 决定由谁运行模型。T3 会请求不保留数据；你的 OpenRouter 账户可能允许出于安全目的保留数据。"
+    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. Harpia requests zero data retention; your OpenRouter account may allow safety retention."
   ],
   "3dddfb8a85fbfab9": [
     "停止后，",
@@ -10680,6 +10664,7 @@
   "9fe5d463353fda2c": "复制思考内容",
   "a4551afb9f8ca5db": "引用",
   "a64fc1719e73c34e": "从这里朗读",
+  "08423c29da470aa7": "发送消息",
   "121f65863c7ba81c": "复制",
   "7e1af7e45a4afe12": "复制代码",
   "d10c9348f818220f": "图表渲染器加载失败。",
@@ -10697,7 +10682,6 @@
   ],
   "53f8c86c48b6c357": "助手引用",
   "6c2de1d96da46394": "打开引用",
-  "08423c29da470aa7": "发送消息",
   "a0fc44bac27fef26": "搜索",
   "350ec8605ea56527": "此设备语言不支持设备端语音转写。",
   "8089a2d787dd6276": "存储空间不足，无法使用设备端听写。请释放设备存储空间后重试。",
@@ -11069,12 +11053,12 @@
     }
   },
   "74f0c74e9a204eb0": "Helps the Harpia team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Harpia > Diagnostics.",
-  "53d86c6c1d6bd54c": "仅当机器显示此代码时才添加。",
-  "ed5a32eddd489a9d": "正在等待机器连接",
-  "60886391b6fa0380": "此请求的密钥不匹配。请拒绝它。",
   "303f9e0e53a6ce33": [["environment"], " 的操作"],
   "380ac33a4ff9f22e": "正在加载环境",
   "5db99c0d6e154509": "此设备上的连接在“设置”中管理。",
+  "53d86c6c1d6bd54c": "仅当机器显示此代码时才添加。",
+  "ed5a32eddd489a9d": "正在等待机器连接",
+  "60886391b6fa0380": "此请求的密钥不匹配。请拒绝它。",
   "b5875c7ea9458719": [
     [
       "count",
@@ -11126,10 +11110,10 @@
   "ce40c21be0818962": "复制追踪 ID",
   "c084c4ddc415080e": ["复制追踪 ID ", ["traceId"]],
   "5cfe84c84ebab779": ["连接到 ", ["environment"]],
-  "063bcb497a48e505": [
-    "在 ",
+  "f00509bb15a0c2b8": [
+    "Create a pairing code on ",
     ["environment"],
-    " 的设置 → 共享与访问中或使用 `t3 auth pairing create` 创建配对码，然后在此输入。"
+    ", in its Settings → Sharing & access or with `harpia auth pairing create`, and enter it here."
   ],
   "5aecefdf7630f733": "轻点以扫描",
   "230a7de3117292db": "或使用托管中继",
@@ -12269,7 +12253,7 @@
   "c8c52fccfab3ed12": "不活跃天数",
   "bd1801b4c1402c9f": "自动搞定默认值不一致",
   "a39859173ceced06": "将正在执行和监控的会话折叠到“工作中”分组。需要你处理时，它们会回到列表顶部。开启后，活跃会话按时间排序，且无法移动。",
-  "3a260203f2c67208": "报告会发送给 T3 团队。你要求的报告会先以卡片形式展示给你，并附上最近几轮的概要。在卡片中打开“包含对话”即可加入报告所涉及轮次的消息正文。",
+  "7aa2fe7219accf59": "Reports go to the Harpia team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "128317b4dd8a716e": [
     "This session cannot view or manage ",
     ["environment"],
@@ -12516,7 +12500,7 @@
   ],
   "cd33167e7c49cac0": "此操作需要已保存的会话。",
   "bd011a70a5d3a000": "无法拉取",
-  "4e0710d19dfc2e7e": "将这份报告发送给 T3 团队？",
+  "70dfee1cc7490f31": "Send this report to the Harpia team?",
   "bddfc683c21e1362": "只有这些内容会从你的机器发送出去。轻点“发送”前，不会发送任何内容。",
   "bf19826f81484328": "包含对话",
   "ddb7e6f8ce99e657": "只有能在这台机器上运行智能体的人，才能发送或拒绝这份报告。",

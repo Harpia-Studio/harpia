@@ -28,7 +28,7 @@ import { peekHarpiaProjectFile, readHarpiaProjectFile } from "./harpiaProjectFil
 
 const environmentId = EnvironmentId.make("environment-1");
 
-function t3Json(contents: string): ProjectReadFileResult {
+function harpiaJson(contents: string): ProjectReadFileResult {
   return { relativePath: "harpia.json", contents, byteLength: contents.length, truncated: false };
 }
 
@@ -36,12 +36,12 @@ describe("peekHarpiaProjectFile", () => {
   it.each([
     [
       "after a read",
-      AsyncResult.success(t3Json('{"defaultThreadEnvMode":"local"}')),
+      AsyncResult.success(harpiaJson('{"defaultThreadEnvMode":"local"}')),
       { defaultThreadEnvMode: "local" },
     ],
     [
       "while a refresh is in flight",
-      AsyncResult.waiting(AsyncResult.success(t3Json('{"defaultThreadEnvMode":"local"}'))),
+      AsyncResult.waiting(AsyncResult.success(harpiaJson('{"defaultThreadEnvMode":"local"}'))),
       undefined,
     ],
   ])("returns the cached file %s", async (_, result, expected) => {
@@ -51,7 +51,7 @@ describe("peekHarpiaProjectFile", () => {
 });
 
 describe("readHarpiaProjectFile", () => {
-  const cached = t3Json('{"defaultThreadEnvMode":"worktree"}');
+  const cached = harpiaJson('{"defaultThreadEnvMode":"worktree"}');
 
   it.each([
     [

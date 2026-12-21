@@ -19,9 +19,9 @@ function linkedPr(
 ): ThreadPullRequestLink {
   return {
     host: "github.com",
-    repository: "t3tools/harpia",
+    repository: "harpia/harpia",
     number,
-    url: `https://github.com/t3tools/harpia/pull/${number}`,
+    url: `https://github.com/harpia/harpia/pull/${number}`,
     source: "manual",
     linkedAt: "2026-09-08T00:00:00.000Z",
     stack: null,
@@ -41,11 +41,11 @@ function linkedPr(
 describe("resolveThreadPrSource compatibility", () => {
   const legacyRef = {
     projectId: ProjectId.make("project"),
-    repository: "t3tools/harpia",
+    repository: "harpia/harpia",
     number: 1,
-    url: "https://github.com/t3tools/harpia/pull/1",
+    url: "https://github.com/harpia/harpia/pull/1",
   };
-  const branchRef = { ...legacyRef, number: 2, url: "https://github.com/t3tools/harpia/pull/2" };
+  const branchRef = { ...legacyRef, number: 2, url: "https://github.com/harpia/harpia/pull/2" };
 
   it("uses snapshots without polling once the server config loads", () => {
     expect(
@@ -107,7 +107,7 @@ describe("git menu linked pull requests", () => {
 
     const plan = selectInlineLinkedPullRequests(
       links,
-      "https://github.com/t3tools/harpia/pull/10/",
+      "https://github.com/harpia/harpia/pull/10/",
       "open_pr",
     );
     expect(plan.inline.map((line) => line.link.number)).toEqual([10, 11, 12]);
@@ -118,7 +118,7 @@ describe("git menu linked pull requests", () => {
 
     const dirtyPlan = selectInlineLinkedPullRequests(
       links,
-      "https://github.com/t3tools/harpia/pull/10",
+      "https://github.com/harpia/harpia/pull/10",
       "run_action",
     );
     expect(dirtyPlan.quickActionDuplicatesLinkedPr).toBe(false);
@@ -152,9 +152,9 @@ describe("git menu linked pull requests", () => {
       selectInlineLinkedPullRequests(links, link.url, "open_pr").quickActionDuplicatesLinkedPr,
     ).toBe(true);
     for (const url of [
-      "https://github.example.com/t3tools/harpia/pull/10",
+      "https://github.example.com/harpia/harpia/pull/10",
       "https://github.com/other/repo/pull/10",
-      "https://github.com/t3tools/harpia/pull/11",
+      "https://github.com/harpia/harpia/pull/11",
     ]) {
       expect(
         selectInlineLinkedPullRequests(links, url, "open_pr").quickActionDuplicatesLinkedPr,

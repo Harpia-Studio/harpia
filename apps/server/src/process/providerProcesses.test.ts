@@ -121,7 +121,7 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
       Effect.scoped,
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-restart-ownership-" }).pipe(
+        ServerConfig.layerTest(process.cwd(), { prefix: "harpia-restart-ownership-" }).pipe(
           Layer.provideMerge(NodeServices.layer),
         ),
       ),
@@ -169,7 +169,7 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
       Effect.scoped,
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-register-launcher-" }).pipe(
+        ServerConfig.layerTest(process.cwd(), { prefix: "harpia-register-launcher-" }).pipe(
           Layer.provideMerge(ProcessLauncher.layerServer),
           Layer.provideMerge(NodeServices.layer),
         ),

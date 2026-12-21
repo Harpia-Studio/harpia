@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 const DETAIL = "Could not reach the demo sign-in server.";
 // The key emoji straddles the 500-unit limit on the agent's diagnostic.
@@ -32,9 +32,9 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "ACP sign-in errors keep whole characters when shortened",
   WEB,
-  async ({ t3, app, screen }) => {
+  async ({ harpia, app, screen }) => {
     const instanceId = ProviderInstanceId.make("demo-sign-in-agent");
-    const project = await t3.project("demo", { "sign-in-agent.mjs": ACP });
+    const project = await harpia.project("demo", { "sign-in-agent.mjs": ACP });
     await runPromise(
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -60,7 +60,7 @@ test(
     );
 
     try {
-      await t3.open(`/settings/providers?instanceId=${instanceId}`);
+      await harpia.open(`/settings/providers?instanceId=${instanceId}`);
       await screen.getByRole("button", "Sign in", { exact: true }).tap();
       const failure = screen.getByText(
         /^The ACP agent could not complete sign-in\. Could not reach the demo sign-in server\./,

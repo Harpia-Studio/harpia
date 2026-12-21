@@ -97,7 +97,7 @@ describe("Azure DevOps repository keys", () => {
       "https://HarpiaStudio@dev.azure.com/HarpiaStudio/Platform/_git/Harpia",
     ]) {
       expect(registry.repositoryKeyFromRemote(remote), remote).toBe(
-        "dev.azure.com/t3tools/platform/_git/harpia",
+        "dev.azure.com/harpiastudio/platform/_git/harpia",
       );
     }
   });

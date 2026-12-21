@@ -6,7 +6,7 @@ import { Platform } from "nitro-ui-core";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { harpiaPlatform } from "../../platform/native.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import {
@@ -30,20 +30,20 @@ import {
   requestNotificationPermission,
 } from "../notifications/pushRegistration.ts";
 import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
-import { openAccount } from "./T3ConnectProfilePage.tsx";
+import { openAccount } from "./HarpiaConnectProfilePage.tsx";
 
 async function alertOpenSettings(title: string, message: string): Promise<void> {
   const buttons = [
     { title: mNow(msg("Cancel")), style: "cancel" as const },
     { title: mNow(msg("Open Settings")) },
   ];
-  if ((await showAlert(title, message, buttons)) === 1) t3Platform().openAppSettings();
+  if ((await showAlert(title, message, buttons)) === 1) harpiaPlatform().openAppSettings();
 }
 
 function isAndroidLiveUpdateSettingsSupported(): boolean {
   if (Platform.OS !== "android") return false;
   try {
-    const version = t3Platform().getAppBuild().systemVersion;
+    const version = harpiaPlatform().getAppBuild().systemVersion;
     const major = Number.parseInt(version.split(".")[0] ?? "", 10);
     return Number.isFinite(major) && major >= 36;
   } catch {
@@ -332,7 +332,7 @@ export function NotificationsScreen() {
             icon="bolt.circle"
             title={m(msg("Live Update Settings"))}
             onPress={() => {
-              if (!t3Platform().openAndroidLiveUpdateSettings()) {
+              if (!harpiaPlatform().openAndroidLiveUpdateSettings()) {
                 void showAlert(
                   mNow(msg("Couldn't open Settings")),
                   mNow(

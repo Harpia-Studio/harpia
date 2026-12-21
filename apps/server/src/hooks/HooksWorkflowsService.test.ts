@@ -39,7 +39,7 @@ describe("HooksWorkflowsService", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-hooks-agy-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-hooks-agy-" });
           const fakeHome = path.join(tempDir, "home");
           const agyConfigDir = path.join(fakeHome, ".gemini", "config");
           yield* fs.makeDirectory(agyConfigDir, { recursive: true });
@@ -135,7 +135,7 @@ describe("HooksWorkflowsService", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-hooks-claude-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-hooks-claude-" });
           const fakeHome = path.join(tempDir, "home");
           const claudeDir = path.join(fakeHome, ".claude");
           yield* fs.makeDirectory(claudeDir, { recursive: true });
@@ -226,7 +226,7 @@ describe("HooksWorkflowsService", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-hooks-toggle-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-hooks-toggle-" });
           const fakeHome = path.join(tempDir, "home");
           const agyConfigDir = path.join(fakeHome, ".gemini", "config");
           yield* fs.makeDirectory(agyConfigDir, { recursive: true });
@@ -310,7 +310,7 @@ describe("HooksWorkflowsService", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-hooks-wf-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-hooks-wf-" });
           const fakeHome = path.join(tempDir, "home");
           const wfDir = path.join(fakeHome, ".agents", "workflows");
           yield* fs.makeDirectory(wfDir, { recursive: true });
@@ -383,7 +383,7 @@ describe("HooksWorkflowsService", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-hooks-claude-args-" });
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-hooks-claude-args-" });
         const fakeHome = path.join(tempDir, "home");
         const claudeDir = path.join(fakeHome, ".claude");
         yield* fs.makeDirectory(claudeDir, { recursive: true });
@@ -480,7 +480,7 @@ describe("HooksWorkflowsService", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-hooks-agy-edge-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-hooks-agy-edge-" });
           const fakeHome = path.join(tempDir, "home");
           const agyConfigDir = path.join(fakeHome, ".gemini", "config");
           yield* fs.makeDirectory(agyConfigDir, { recursive: true });
@@ -624,7 +624,7 @@ describe("HooksWorkflowsService", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-hooks-partial-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-hooks-partial-" });
           const fakeHome = path.join(tempDir, "home");
           const agyConfigDir = path.join(fakeHome, ".gemini", "config");
           const claudeDir = path.join(fakeHome, ".claude");
@@ -798,7 +798,7 @@ describe("HooksWorkflowsService", () => {
 
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-hooks-win-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-hooks-win-" });
           const fakeHome = path.join(tempDir, "home");
           const claudeDir = path.join(fakeHome, ".claude");
           yield* fs.makeDirectory(claudeDir, { recursive: true });

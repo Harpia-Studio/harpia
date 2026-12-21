@@ -100,7 +100,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
   const layerDb = SqlitePersistence.layerMemory;
   const layerConfig = ServerConfig.layerTest(options.workspaceRoot, {
-    prefix: "t3-launch-test-",
+    prefix: "harpia-launch-test-",
   }).pipe(Layer.provide(layerNode));
   const layerGit = GitVcsDriver.layer.pipe(
     Layer.provideMerge(layerConfig),
@@ -554,7 +554,7 @@ it.live(
           path.join(repo, "harpia.json"),
           JSON.stringify({
             worktreeLayout: {
-              create: `echo create >> "${ran}" && git worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH"`,
+              create: `echo create >> "${ran}" && git worktree add -q -b "$HARPIA_WORKTREE_BRANCH" "$HARPIA_WORKTREE_PROJECT_PATH"`,
             },
           }),
         );
@@ -564,7 +564,7 @@ it.live(
           thread: null,
         };
         const layerGit = GitVcsDriver.layer.pipe(
-          Layer.provideMerge(ServerConfig.layerTest(repo, { prefix: "t3-launch-layout-" })),
+          Layer.provideMerge(ServerConfig.layerTest(repo, { prefix: "harpia-launch-layout-" })),
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         );
         const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(

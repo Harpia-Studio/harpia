@@ -2,13 +2,13 @@ import { expect } from "e2e";
 
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "Opening the branch picker offline keeps branches available after reload",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("local-demo");
+  async ({ harpia, app, browser, screen }) => {
+    await harpia.project("local-demo");
     const second = makeState(SECOND_HOME);
     // Read in a readwrite transaction so earlier app writes to the store have committed.
     const topicSaved = () =>
@@ -27,7 +27,7 @@ test(
       const project = await second.state.project("remote-demo");
       await runPromise(run("git", ["branch", "topic"], { cwd: project }));
 
-      await t3.open("/settings/connections");
+      await harpia.open("/settings/connections");
       await screen.getByRole("button", "Add environment").tap();
       const dialog = screen.getByRole("dialog");
       await dialog.getByPlaceholder("backend.example.com").fill(host);

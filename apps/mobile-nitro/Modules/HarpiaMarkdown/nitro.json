@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "harpiamarkdown"],
+  "apple": {
+    "moduleName": "HarpiaMarkdown"
+  },
+  "android": {
+    "namespace": ["app", "harpiamarkdown"],
+    "cxxLibName": "HarpiaMarkdown"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/vendor"]
+}

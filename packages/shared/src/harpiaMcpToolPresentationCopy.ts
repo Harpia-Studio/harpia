@@ -2,8 +2,8 @@ import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
-  resolveT3McpToolDefinition,
-  type T3McpToolPresentation,
+  resolveHarpiaMcpToolDefinition,
+  type HarpiaMcpToolPresentation,
 } from "./harpiaMcpToolPresentation.ts";
 
 // Same English as each tool's displayName; a name missing here shows as authored.
@@ -44,15 +44,15 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Update a scheduled task", msg("Update a scheduled task")],
   ["Delete a scheduled task", msg("Delete a scheduled task")],
   ["Ask for a secret", msg("Ask for a secret")],
-  ["Create T3 threads", msg("Create T3 threads")],
-  ["Start a T3 thread", msg("Start a T3 thread")],
-  ["List T3 threads", msg("List T3 threads")],
-  ["Read a T3 thread", msg("Read a T3 thread")],
-  ["Send to a T3 thread", msg("Send to a T3 thread")],
-  ["Wait for a T3 thread", msg("Wait for a T3 thread")],
+  ["Create Harpia threads", msg("Create Harpia threads")],
+  ["Start a Harpia thread", msg("Start a Harpia thread")],
+  ["List Harpia threads", msg("List Harpia threads")],
+  ["Read a Harpia thread", msg("Read a Harpia thread")],
+  ["Send to a Harpia thread", msg("Send to a Harpia thread")],
+  ["Wait for a Harpia thread", msg("Wait for a Harpia thread")],
   ["Stop a workflow", msg("Stop a workflow")],
   ["Update background waits", msg("Update background waits")],
-  ["Interrupt a T3 thread", msg("Interrupt a T3 thread")],
+  ["Interrupt a Harpia thread", msg("Interrupt a Harpia thread")],
   ["Hand off thread to a git worktree", msg("Hand off thread to a git worktree")],
   ["Get thread worktree status", msg("Get thread worktree status")],
   ["Get preview browser status", msg("Get preview browser status")],
@@ -99,7 +99,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Search thread content", msg("Search thread content")],
   ["Read thread transfers", msg("Read thread transfers")],
   ["Organize a thread", msg("Organize a thread")],
-  ["Update T3 thread metadata", msg("Update T3 thread metadata")],
+  ["Update Harpia thread metadata", msg("Update Harpia thread metadata")],
   ["List workspace branches", msg("List workspace branches")],
   ["List preview tabs", msg("List preview tabs")],
   ["Close a preview tab", msg("Close a preview tab")],
@@ -133,12 +133,12 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** @public */
-export function resolveT3McpToolPresentation(
+export function resolveHarpiaMcpToolPresentation(
   toolName: string | null | undefined,
   input?: unknown,
   resolve: M = mFallback,
-): T3McpToolPresentation | null {
-  const definition = resolveT3McpToolDefinition(toolName, input);
+): HarpiaMcpToolPresentation | null {
+  const definition = resolveHarpiaMcpToolDefinition(toolName, input);
   if (definition === null) return null;
   const displayName = DISPLAY_NAMES.get(definition.displayName);
   return {

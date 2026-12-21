@@ -8,7 +8,7 @@ You need at least one installed, authenticated coding agent (provider) before st
 
 ## Command line
 
-Install the `t3` command to `~/.local/bin`:
+Install the `harpia` command to `~/.local/bin`:
 
 ```bash
 # macOS / Linux
@@ -20,23 +20,23 @@ curl -fsSL https://getharpia.dev/install.sh | sh
 irm https://getharpia.dev/install.ps1 | iex
 ```
 
-Set `HARPIA_CHANNEL=nightly` for nightly builds or `HARPIA_VERSION=<ver>` to pin a version. To try once without installing, run `npx t3@latest` (requires Node.js; always runs the latest stable release).
+Set `HARPIA_CHANNEL=nightly` for nightly builds or `HARPIA_VERSION=<ver>` to pin a version. To try once without installing, run `npx harpia@latest` (requires Node.js; always runs the latest stable release).
 
-| Task                          | Command                                                                 |
-| ----------------------------- | ----------------------------------------------------------------------- |
-| Start server and open web app | `t3` (or `t3 ./my-project`)                                             |
-| Start server without browser  | `t3 serve`                                                              |
-| Set up remote access          | `t3 up` ([Remote access](./remote-access.md))                           |
-| Run in the background         | `t3 service install` ([Background service](./background-service.md))    |
-| Update                        | `t3 update`                                                             |
-| Reclaim database space        | `t3 doctor` ([Details](./background-service.md#reclaim-database-space)) |
-| Uninstall                     | `t3 uninstall`                                                          |
+| Task                          | Command                                                                     |
+| ----------------------------- | --------------------------------------------------------------------------- |
+| Start server and open web app | `harpia` (or `harpia ./my-project`)                                         |
+| Start server without browser  | `harpia serve`                                                              |
+| Set up remote access          | `harpia up` ([Remote access](./remote-access.md))                           |
+| Run in the background         | `harpia service install` ([Background service](./background-service.md))    |
+| Update                        | `harpia update`                                                             |
+| Reclaim database space        | `harpia doctor` ([Details](./background-service.md#reclaim-database-space)) |
+| Uninstall                     | `harpia uninstall`                                                          |
 
-If `t3` reports a server is already running, connect with `t3 pair` or pass a separate `--base-dir`. Run `t3 --help` for all commands.
+If `harpia` reports a server is already running, connect with `harpia pair` or pass a separate `--base-dir`. Run `harpia --help` for all commands.
 
 ### Intel Macs
 
-There is no standalone `t3` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/Harpia-Studio/harpia/blob/main/docs/operations/00_development.md#first-checkout)):
+There is no standalone `harpia` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/Harpia-Studio/harpia/blob/main/docs/operations/00_development.md#first-checkout)):
 
 ```bash
 git clone https://github.com/Harpia-Studio/harpia
@@ -61,13 +61,13 @@ If you haven't added the Extras bucket, run `scoop bucket add extras` before ins
 - **Ubuntu and Debian**: Install the `.deb` package. Harpia asks for your password when it installs an update.
 - **Linux AppImage**: Make the file executable and run it directly (`chmod +x ./Harpia-*.AppImage && ./Harpia-*.AppImage`). Extracted copies cannot update themselves. If you already extracted the app, point your shortcut to the original AppImage. On Ubuntu or Debian, you can also install the `.deb` and use its launcher.
 - **Arch Linux**: Update AUR packages with your AUR helper (`yay -Syu`).
-- **NixOS / Home Manager**: Add `pkgs.harpia` to `environment.systemPackages` or `home.packages` (`harpia-desktop` launches the app; `t3` is included). Update via Nix rather than the in-app updater.
+- **NixOS / Home Manager**: Add `pkgs.harpia` to `environment.systemPackages` or `home.packages` (`harpia-desktop` launches the app; `harpia` is included). Update via Nix rather than the in-app updater.
 
-### The `t3` command
+### The `harpia` command
 
-The desktop app bundles `t3` and sets it up on first launch (manage anytime under **Settings → About → t3 command**). Use **Add to PATH** if needed, then open a new terminal.
+The desktop app bundles `harpia` and sets it up on first launch (manage anytime under **Settings → About → harpia command**). Use **Add to PATH** if needed, then open a new terminal.
 
-- **Open a folder in the running desktop app**: Run `t3 app` (or `t3 app ../my-project`) from a terminal, or drag folders from your file manager onto the desktop sidebar.
+- **Open a folder in the running desktop app**: Run `harpia app` (or `harpia app ../my-project`) from a terminal, or drag folders from your file manager onto the desktop sidebar.
 
 ### Windows Subsystem for Linux
 
@@ -75,7 +75,7 @@ Select a WSL distro in **Settings → Sharing & access** to run agents and proje
 
 ## Mobile app
 
-Install from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=dev.getharpia.t3code) (QR codes are also in **Settings → About → Mobile app**). The mobile app connects to a server on another machine via [remote access](./remote-access.md).
+Install from the [App Store](https://apps.apple.com/us/app/harpia-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=dev.getharpia.harpia) (QR codes are also in **Settings → About → Mobile app**). The mobile app connects to a server on another machine via [remote access](./remote-access.md).
 
 - Store builds work with both Stable and Nightly servers. Optional Android beta APKs are under [Android beta releases](https://github.com/Harpia-Studio/harpia/releases?q=android-beta-).
 - If the mobile app crashes on launch, open **Settings → Diagnostics** on the next launch to copy recent startup crash reports.
@@ -106,7 +106,7 @@ Open **Settings → Providers** (web or desktop), select the environment, and en
 If a working CLI times out during Harpia's readiness check, increase its probe deadline (in milliseconds) in the server's environment (or systemd override / `service.env`) and restart:
 
 ```bash
-HARPIA_CODEX_PROBE_TIMEOUT_MS=60000 HARPIA_CLAUDE_PROBE_TIMEOUT_MS=60000 t3 serve
+HARPIA_CODEX_PROBE_TIMEOUT_MS=60000 HARPIA_CLAUDE_PROBE_TIMEOUT_MS=60000 harpia serve
 ```
 
 | Provider     | Environment variable                   |

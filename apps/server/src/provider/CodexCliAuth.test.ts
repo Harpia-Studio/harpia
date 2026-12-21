@@ -29,7 +29,7 @@ const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-codex-login-" });
+  const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-codex-login-" });
   const log = path.join(dir, "requests.jsonl");
   const binaryPath = path.join(dir, "codex");
   const peer = path.join(import.meta.dirname, "testFixtures", "codexLoginMockPeer.mjs");
@@ -45,7 +45,7 @@ const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
     launch: {
       binaryPath: options.missingBinary ? path.join(dir, "missing-codex") : binaryPath,
       homePath: dir,
-      environment: { T3_CODEX_LOGIN_LOG: log, T3_CODEX_LOGIN_SCENARIO: scenario },
+      environment: { HARPIA_CODEX_LOGIN_LOG: log, HARPIA_CODEX_LOGIN_SCENARIO: scenario },
     },
     onChanged: Effect.sync(() => {
       changed += 1;

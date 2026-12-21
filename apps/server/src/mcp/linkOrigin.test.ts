@@ -63,7 +63,7 @@ import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts
 import * as PeerLinks from "../peer/PeerLinks.ts";
 
 // A linked environment's session drives this one's real orchestrator through
-// its real T3 tools. What the link starts carries its origin, and the link
+// its real Harpia tools. What the link starts carries its origin, and the link
 // changes only that.
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -211,13 +211,13 @@ const layerTools = Layer.mergeAll(
       cloneRepository: (input) =>
         Effect.succeed({
           cwd: input.destinationPath,
-          remoteUrl: "https://github.com/pingdotgg/t3code.git",
+          remoteUrl: "https://github.com/Harpia-Studio/harpia.git",
           repository: null,
         }),
     }),
   ),
   Layer.provide(
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-link-origin-" }).pipe(
+    ServerConfig.layerTest(process.cwd(), { prefix: "harpia-link-origin-" }).pipe(
       Layer.provide(NodeServices.layer),
     ),
   ),

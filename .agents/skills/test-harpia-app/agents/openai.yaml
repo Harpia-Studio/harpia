@@ -1,0 +1,4 @@
+interface:
+  display_name: "Harpia App Testing"
+  short_description: "Test web and desktop in Harpia's Browser panel"
+  default_prompt: "Use $test-harpia-app to verify the affected web or desktop flow through Harpia's Browser panel."

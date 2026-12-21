@@ -99,7 +99,7 @@ export class TanStackSourceCredentials extends Context.Service<
   }
 >()("@harpia/source-control-tanstack-source/server/TanStackSourceCredentials") {}
 
-/** `src` sends SRC_TOKEN only to SRC_HOST (default source.tanstack.com); so does T3. */
+/** `src` sends SRC_TOKEN only to SRC_HOST (default source.tanstack.com); so does Harpia. */
 export function environmentToken(
   host: string,
   env: Readonly<Record<string, string | undefined>>,

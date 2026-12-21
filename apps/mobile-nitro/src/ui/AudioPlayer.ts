@@ -1,4 +1,4 @@
-import { AudioPlayer, type AudioPlayerStatus } from "app-t3uikit";
+import { AudioPlayer, type AudioPlayerStatus } from "app-harpiauikit";
 
 export type { AudioPlayerStatus };
 

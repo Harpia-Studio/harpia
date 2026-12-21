@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["HarpiaTerminalModule"],
+    "podspecPath": "HarpiaTerminalNative.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.harpiaterminal.HarpiaTerminalModule"]
+  }
+}

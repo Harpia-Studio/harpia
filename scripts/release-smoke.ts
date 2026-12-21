@@ -17,19 +17,19 @@ const workspaceFiles = [
   "apps/desktop/package.json",
   "apps/web/package.json",
   "apps/mobile/package.json",
-  "apps/mobile/modules/t3-highlights/package.json",
-  "apps/mobile/modules/t3-source-text/package.json",
-  "apps/mobile/modules/t3-review-diff/package.json",
-  "apps/mobile/modules/t3-terminal/package.json",
+  "apps/mobile/modules/harpia-highlights/package.json",
+  "apps/mobile/modules/harpia-source-text/package.json",
+  "apps/mobile/modules/harpia-review-diff/package.json",
+  "apps/mobile/modules/harpia-terminal/package.json",
   "apps/mobile-nitro/package.json",
-  "apps/mobile-nitro/Modules/T3Clerk/package.json",
-  "apps/mobile-nitro/Modules/T3Highlights/package.json",
-  "apps/mobile-nitro/Modules/T3Markdown/package.json",
-  "apps/mobile-nitro/Modules/T3Platform/package.json",
-  "apps/mobile-nitro/Modules/T3ReviewDiff/package.json",
-  "apps/mobile-nitro/Modules/T3Terminal/package.json",
-  "apps/mobile-nitro/Modules/T3UIKit/package.json",
-  "apps/mobile-nitro/Modules/T3Voice/package.json",
+  "apps/mobile-nitro/Modules/HarpiaClerk/package.json",
+  "apps/mobile-nitro/Modules/HarpiaHighlights/package.json",
+  "apps/mobile-nitro/Modules/HarpiaMarkdown/package.json",
+  "apps/mobile-nitro/Modules/HarpiaPlatform/package.json",
+  "apps/mobile-nitro/Modules/HarpiaReviewDiff/package.json",
+  "apps/mobile-nitro/Modules/HarpiaTerminal/package.json",
+  "apps/mobile-nitro/Modules/HarpiaUIKit/package.json",
+  "apps/mobile-nitro/Modules/HarpiaVoice/package.json",
   "infra/relay/package.json",
   "oxlint-plugin-harpia/package.json",
   "packages/audio-cpp/package.json",
@@ -229,7 +229,7 @@ function assertMissing(path: string, message: string): void {
   }
 }
 
-const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-release-smoke-"));
+const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "harpia-release-smoke-"));
 
 try {
   NodeChildProcess.execFileSync(

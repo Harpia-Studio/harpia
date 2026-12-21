@@ -39,7 +39,7 @@ it.effect("checks bundle ownership before looking up the upload", () =>
       Layer.merge(HandoffImport.layer, PendingUploadOwners.layer).pipe(
         Layer.provide(Layer.mock(HandoffGit.HandoffGit)({})),
         Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-import-" })),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "harpia-handoff-import-" })),
         Layer.provide(NodeServices.layer),
       ),
     ),

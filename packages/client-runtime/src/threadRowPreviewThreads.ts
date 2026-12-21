@@ -65,7 +65,7 @@ const TITLES = [
 ] as const;
 
 const BRANCHES = [
-  "t3/mobile-workflows",
+  "harpia/mobile-workflows",
   "fix/deploy-check",
   "feature/settings-rename",
   "perf/build-cache",
@@ -240,7 +240,7 @@ function previewProjects(
       updatedAt: "2026-01-01T00:00:00.000Z",
     }) satisfies EnvironmentProject;
   return [
-    project("preview-project-app", "harpia", "T3", "blue"),
+    project("preview-project-app", "harpia", "Harpia", "blue"),
     project("preview-project-site", "website", "WS", "emerald"),
   ];
 }
@@ -321,9 +321,9 @@ function previewThread(
       ? [
           {
             host: "github.com",
-            repository: "pingdotgg/t3code",
+            repository: "Harpia-Studio/harpia",
             number: spec.pullRequest.number,
-            url: `https://github.com/pingdotgg/harpia/pull/${spec.pullRequest.number}`,
+            url: `https://github.com/Harpia-Studio/harpia/pull/${spec.pullRequest.number}`,
             source: "manual",
             linkedAt: iso(now, spec.minutesAgo),
             snapshot: {
@@ -342,10 +342,10 @@ function previewThread(
     issues: Array.from({ length: spec.issues }, (_, issue) => ({
       tracker: IssueTrackerKind.make("github"),
       host: "github.com",
-      scope: "pingdotgg/t3code",
+      scope: "Harpia-Studio/harpia",
       key: String(41 + issue),
       projectId: project.id,
-      url: `https://github.com/pingdotgg/harpia/issues/${41 + issue}`,
+      url: `https://github.com/Harpia-Studio/harpia/issues/${41 + issue}`,
       source: "manual" as const,
       linkedAt: iso(now, spec.minutesAgo),
       displayKey: `#${41 + issue}`,

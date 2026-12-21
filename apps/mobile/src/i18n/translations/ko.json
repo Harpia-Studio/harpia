@@ -2472,7 +2472,7 @@
   "4453bd64f3953ed4": ["구성 폴더, 예: ", ["path"]],
   "200b118f02777c45": "추가",
   "a7ddc2e3231f2462": "환경 새로 고침",
-  "b7a9f45c51f95881": [["product"], "을(를) 설정하려면 T3 계정에 로그인하세요."],
+  "dabd07190870bd36": ["Sign in to your Harpia account to set up ", ["product"], "."],
   "ec88a8212d95fe67": "다시 표시하지 않음",
   "f340e3b7ed882d90": [
     ["connect"],
@@ -2569,8 +2569,53 @@
   "8a8ff278f0e01f14": "클라우드 환경 새로 고침",
   "27c4ea0622dd8d08": "아직 연결된 환경이 없습니다.",
   "20fb17df3ae85930": "+를 탭하여 추가하세요.",
+  "e6c774f715d65012": "연결 날짜를 알 수 없음",
+  "94faa9bf76c95da8": [["date"], "에 연결됨"],
+  "d72c13c30407b66f": "관리형 터널",
+  "e05efae41456075d": "활동 게시 전용",
+  "f86e7e678621647e": "컴퓨터를 추가할 수 없음",
+  "8b883c038d6b98a6": "컴퓨터를 거부할 수 없음",
+  "c8b8bfa02ce2575d": "참여 대기 중인 컴퓨터",
+  "9a4c4e1a10272353": [
+    "보고됨: ",
+    ["platform"],
+    " ",
+    ["arch"],
+    ", ",
+    ["product"],
+    " ",
+    ["version"]
+  ],
+  "e126665a344fb619": ["접속 위치: ", ["observed"]],
+  "ae12614ead202764": ["요청 ", ["time"]],
+  "7edc09b5a4d33940": "컴퓨터에 이 코드가 표시될 때만 추가하세요.",
+  "e302302d2510a1fc": "컴퓨터 연결을 기다리는 중",
+  "b62ac288a6997417": "이 요청의 키가 일치하지 않습니다. 거부하세요.",
+  "f574e91662aef3a8": "거부",
+  "01a419e11bbdf6df": "컴퓨터 추가",
+  "899d14ca4313cbfc": "서버를 등록 해제할 수 없습니다.",
+  "c99e8d1021a90ea8": "서버를 등록 해제할 수 없습니다",
+  "6f56ff5d7cff7b06": [["message"], "\n\n추적 ID: ", ["traceId"]],
+  "69ab232e17f6e4b2": "등록 해제",
+  "9c8411f7f834de25": "서버 등록을 해제할까요?",
+  "b6156f7ff674672f": [
+    "“",
+    ["environment"],
+    "”이(가) 이 계정에서 제거됩니다. ",
+    ["product"],
+    " 액세스가 취소되고, 관리형 터널이 제거되며, 호스트 공간 하나가 확보됩니다. 기기의 로컬 연결은 변경되지 않습니다."
+  ],
+  "5bd53cc3c8ecec50": "환경 불러오는 중",
+  "4c233923f48b1abf": "등록된 서버 없음",
+  "a82f6e5f21e1a8d8": [
+    ["product"],
+    "을(를) 통해 서버에 접속하려면 서버의 로컬 설정에서 연결하세요."
+  ],
+  "531e92cd18322177": "등록 해제 중…",
+  "ccea560ea29dcb76": "등록된 서버",
+  "42ab8bd084473b95": "이 기기의 연결은 설정에서 관리합니다.",
   "30744965b7824336": "끔",
-  "a0027242afc82925": "에이전트가 T3 팀에 피드백을 보내지 않습니다.",
+  "cbe29670d6b95c78": "Agents send no feedback to the Harpia team.",
   "67b629d0f2dcabdb": "내가 요청할 때",
   "0c642bfe7530bfda": "요청하면 짧은 보고서가 표시되며, 승인하면 보냅니다.",
   "7649181bd2173f19": "자동",
@@ -2590,9 +2635,9 @@
   "2f50aa20dc2b1bf0": "스레드 그룹",
   "45fa5f7cada5d246": "웹이나 데스크톱 사이드바에서 ‘그룹에 추가…’ 또는 ‘그룹으로 이동…’을 선택하세요. ‘그룹 및 프로젝트’가 있으면 그 안에 있습니다. 포크와 에이전트가 시작한 스레드는 자동으로 추가됩니다. 서브에이전트는 별도로 유지됩니다.",
   "eaa192350a5a77de": "빠른 워크트리 체크아웃",
-  "852caba091be79ab": "Mac에서 모든 파일을 쓰는 대신 T3 홈 폴더에 캐시된 체크아웃에서 새 워크트리를 복제합니다. 불가능하면 Git의 일반 체크아웃을 사용합니다. 끄면 캐시가 삭제됩니다.",
+  "5431b94c9dc1c88a": "On a Mac, clone new worktrees from a checkout cached in the Harpia home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "bfe8496c33b2169d": "백그라운드 압축",
-  "6bcab932555ed08c": "보고서는 T3 팀에 전송됩니다. 요청한 보고서는 최근 턴의 개요와 함께 먼저 카드로 표시됩니다. 보고서와 관련된 턴의 메시지 본문을 추가하려면 카드에서 '대화 포함'을 켜세요.",
+  "59e550fc9b080213": "Reports go to the Harpia team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "e16a9dad2a2b646f": "베타 기능을 사용해 보려면 환경을 연결하세요.",
   "115808deb6cce3ae": "베타: 에이전트 피드백",
   "0679c5c182b11ff5": ["베타: 에이전트 피드백 · ", ["label"]],
@@ -3314,51 +3359,6 @@
     ["scope"],
     "에 새 이슈를 만듭니다."
   ],
-  "e6c774f715d65012": "연결 날짜를 알 수 없음",
-  "94faa9bf76c95da8": [["date"], "에 연결됨"],
-  "d72c13c30407b66f": "관리형 터널",
-  "e05efae41456075d": "활동 게시 전용",
-  "f86e7e678621647e": "컴퓨터를 추가할 수 없음",
-  "8b883c038d6b98a6": "컴퓨터를 거부할 수 없음",
-  "c8b8bfa02ce2575d": "참여 대기 중인 컴퓨터",
-  "9a4c4e1a10272353": [
-    "보고됨: ",
-    ["platform"],
-    " ",
-    ["arch"],
-    ", ",
-    ["product"],
-    " ",
-    ["version"]
-  ],
-  "e126665a344fb619": ["접속 위치: ", ["observed"]],
-  "ae12614ead202764": ["요청 ", ["time"]],
-  "7edc09b5a4d33940": "컴퓨터에 이 코드가 표시될 때만 추가하세요.",
-  "e302302d2510a1fc": "컴퓨터 연결을 기다리는 중",
-  "b62ac288a6997417": "이 요청의 키가 일치하지 않습니다. 거부하세요.",
-  "f574e91662aef3a8": "거부",
-  "01a419e11bbdf6df": "컴퓨터 추가",
-  "899d14ca4313cbfc": "서버를 등록 해제할 수 없습니다.",
-  "c99e8d1021a90ea8": "서버를 등록 해제할 수 없습니다",
-  "6f56ff5d7cff7b06": [["message"], "\n\n추적 ID: ", ["traceId"]],
-  "69ab232e17f6e4b2": "등록 해제",
-  "9c8411f7f834de25": "서버 등록을 해제할까요?",
-  "b6156f7ff674672f": [
-    "“",
-    ["environment"],
-    "”이(가) 이 계정에서 제거됩니다. ",
-    ["product"],
-    " 액세스가 취소되고, 관리형 터널이 제거되며, 호스트 공간 하나가 확보됩니다. 기기의 로컬 연결은 변경되지 않습니다."
-  ],
-  "5bd53cc3c8ecec50": "환경 불러오는 중",
-  "4c233923f48b1abf": "등록된 서버 없음",
-  "a82f6e5f21e1a8d8": [
-    ["product"],
-    "을(를) 통해 서버에 접속하려면 서버의 로컬 설정에서 연결하세요."
-  ],
-  "531e92cd18322177": "등록 해제 중…",
-  "ccea560ea29dcb76": "등록된 서버",
-  "42ab8bd084473b95": "이 기기의 연결은 설정에서 관리합니다.",
   "a7a73f7a39f6790a": "One line",
   "68a4c492229c25be": "Wrap to two lines",
   "410063bc7b926619": "아이콘과 이름",
@@ -3798,8 +3798,8 @@
   "334d39ccc4da3883": "값을 안전하게 입력",
   "60bdf5a1798475b3": "안전하게 입력",
   "11635de46626cc0f": "거절",
-  "40a7e6fe2f6fce24": "T3 팀에 보내는 피드백",
-  "04c01f2b2fd9f85e": "이 보고서를 T3 팀에 보낼까요?",
+  "d13e82fbbc4c3897": "Feedback for the Harpia team",
+  "c9af68f320f20395": "Send this report to the Harpia team?",
   "b8cf226928423636": "이 내용만 이 컴퓨터에서 전송됩니다. 보내기를 탭하기 전에는 아무것도 전송되지 않습니다.",
   "840a2c62208b6191": "대화 포함",
   "3edaf4f782a485b3": "이 컴퓨터에서 에이전트를 실행할 수 있는 사람만 보고서를 보내거나 거절할 수 있습니다.",
@@ -7415,7 +7415,7 @@
   "a5d0450a81e31cfa": "시크릿 붙여 넣기",
   "5b9acf8a434c232e": "안전하게 저장되어 비공개로 유지됩니다",
   "383ec0d25615ca90": [["example"], "과(와) 같은 1Password 참조를 사용하세요."],
-  "13a7535846656262": ["Use a T3 Local Vault reference like ", ["example"], "."],
+  "61427d273c112b14": ["Use a Harpia Local Vault reference like ", ["example"], "."],
   "6e0ac92f285866e9": ["이 서버에서 사용할 수 없음: ", ["hint"]],
   "a033a865a7861bfe": [["account"], "(으)로 인증됨 · ", ["detail"]],
   "c0012a8eed24d513": [["account"], "(으)로 인증됨"],
@@ -7535,9 +7535,10 @@
   "99764ff16fb386f2": ["이 기기에는 ", ["host"], "에 액세스할 권한이 없습니다"],
   "995871ff74237430": ["Harpia on ", ["host"], " did not accept this device"],
   "875080db94a7cb76": ["Harpia on ", ["host"], " did not answer"],
-  "bb54c41bcdcd711b": [
+  "40bb4dabe5e45e2b": [
+    "On ",
     ["host"],
-    "에서 설정 > 공유 및 액세스를 확인하거나 `t3 connect status`를 실행하세요."
+    ", check Settings > Sharing & access or run `harpia connect status`."
   ],
   "e30e2c61e4201d31": "Connect this device to the internet. Harpia reconnects on its own.",
   "8b01d29c4e679fe9": "Wait a moment. Harpia retries on its own.",
@@ -7552,12 +7553,12 @@
     ["host"],
     "에 이미 연결된 기기에서 설정 > 공유 및 액세스를 열고 이 기기를 승인하세요."
   ],
-  "f3e316ff9ac84c8f": [
-    "또는 ",
-    ["host"],
-    "에서 `t3 auth connect-device approve ",
+  "adec9e4228e3c2f2": [
+    "Or run `harpia auth connect-device approve ",
     ["code"],
-    "`를 실행하세요."
+    "` on ",
+    ["host"],
+    "."
   ],
   "575ae0d83b8d7f7b": ["Update Harpia on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
@@ -7814,15 +7815,6 @@
     "."
   ],
   "0eb6b4d6d8d550e8": ["릴레이가 관리형 엔드포인트를 프로비저닝할 수 없습니다(", ["reason"], ")."],
-  "0d0fd8d741a8cd4f": [
-    "Relay refused the link: this account already has its maximum of ",
-    ["maxTunnels"],
-    " managed tunnels. Unlink an environment, or link a paid T3 Chat account in your Harpia Connect account settings on web or desktop. Pro raises the default limit to ",
-    ["pro"],
-    " and Premier to ",
-    ["premier"],
-    "."
-  ],
   "393dd3ea657c1ffd": [
     "릴레이가 연결을 거부했습니다. 이 계정은 이미 관리형 터널 최대 개수(",
     ["maxTunnels"],
@@ -7853,9 +7845,6 @@
   "fb761922741fe1c4": "릴레이 모바일 기기 등록 해제 시간이 초과되었습니다.",
   "3f2f592f75954336": "릴레이 실시간 현황 등록 시간이 초과되었습니다.",
   "0cf612f686bb2491": "릴레이 에이전트 활동 스냅샷 시간이 초과되었습니다.",
-  "aac81e62cf8cd19b": "릴레이 T3 Chat 연결 조회 시간이 초과되었습니다.",
-  "fd16edb8e14be650": "릴레이 T3 Chat 연결 요청 시간이 초과되었습니다.",
-  "3757a7e7e6614061": "릴레이 T3 Chat 연결 해제 시간이 초과되었습니다.",
   "ee5ae0984a30bebf": "컴퓨터 요청을 불러오는 시간이 초과되었습니다.",
   "d9496b9763a7f3b3": "컴퓨터 추가 시간이 초과되었습니다.",
   "54466884913fc9fd": "컴퓨터 거부 시간이 초과되었습니다.",
@@ -7884,12 +7873,6 @@
   "ec24a20f52d9a3a9": "릴레이 실시간 현황를 등록할 수 없습니다:",
   "3b970dd08cd01ad7": "릴레이 에이전트 활동 스냅샷을 읽을 수 없습니다.",
   "07e22f29bc10acdc": "릴레이 에이전트 활동 스냅샷을 읽을 수 없습니다:",
-  "63e5559bcec057a3": "연결된 T3 Chat 계정을 읽을 수 없습니다.",
-  "023665709a4a8cce": "연결된 T3 Chat 계정을 읽을 수 없습니다:",
-  "95d4efeeb910db27": "T3 Chat 연결을 시작할 수 없습니다.",
-  "2a84feba2a5a0f50": "T3 Chat 연결을 시작할 수 없습니다:",
-  "2574c185a04794cc": "T3 Chat 계정 연결을 해제할 수 없습니다.",
-  "9aede2e3f482a399": "T3 Chat 계정 연결을 해제할 수 없습니다:",
   "3fee85a44fb6e14e": "컴퓨터 요청을 불러올 수 없습니다.",
   "56aab9a5adf8bd92": "컴퓨터 요청을 불러올 수 없습니다:",
   "64d07c90396d11ae": "컴퓨터를 추가할 수 없습니다.",
@@ -7903,8 +7886,6 @@
   "a93b964c5e6b0d16": "Timed out obtaining the Harpia Connect session token.",
   "5bd398463b531a83": "The Harpia Connect session token is unavailable.",
   "5f6edbc067cda85c": "Sign in to Harpia Connect before deregistering an environment.",
-  "4bbf22d1a2446592": "Sign in to Harpia Connect before linking T3 Chat.",
-  "5de37c6f895d7e48": "Sign in to Harpia Connect before unlinking T3 Chat.",
   "025fff937e1fcc34": "Sign in to Harpia Connect before adding or rejecting a machine.",
   "c824795427a9618b": "Sign in to Harpia Connect before loading relay data.",
   "ff3234e4ab42df74": "Could not load Harpia Connect data.",
@@ -7976,7 +7957,7 @@
   "805d4132c9755233": "버전을 아직 확인하지 않았습니다. 호스트를 다시 연결하고 버전을 확인하세요.",
   "ee8f10f9673d9aa2": "업데이트 대기 중입니다. 필요한 도구는 다음에 사용할 때 자동으로 설치됩니다. 호스트에 네트워크 액세스가 필요하며, 이전 설치는 대체용으로 사용되지 않습니다.",
   "97ecf466ac79272d": "필요한 도구는 필요할 때 자동으로 설치됩니다. 버전 확인은 아무것도 설치하거나 시작하지 않습니다.",
-  "6f99299bcc321604": "이 환경의 T3 서버가 자신과 SSH 호스트에 사용할 기기 도구 버전을 결정합니다. 최신 도구 버전을 받으려면 해당 서버를 업데이트하세요. 브라우저나 모바일 앱만 업데이트해서는 원격 서버가 업데이트되지 않습니다.",
+  "7f26d494ee8d118c": "This environment's Harpia server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "환경 요청을 인증할 DPoP 서명자가 없습니다.",
   "1cc3606699b32265": "환경 요청 인증 증명을 만들 수 없습니다.",
   "b99d23b1147d1483": "환경 요청에 사용할 릴레이 인증 서비스가 없습니다.",
@@ -8252,20 +8233,20 @@
   "bc5b3e98befaf0e5": ["환경 ", ["environmentId"], "이(가) 오프라인입니다."],
   "a73d2c3ed489108b": ["환경 ", ["environmentId"], "이(가) 차단되었습니다."],
   "c1600e511e771dce": ["환경 ", ["environmentId"], "이(가) 연결되어 있지 않습니다."],
-  "90164b8a5bf68c9f": [
-    "서버가 t3@",
+  "f9442073f9f4d251": [
+    "Could not confirm that the server resumed on harpia@",
     ["version"],
-    "(으)로 다시 시작되었는지 확인할 수 없습니다. 업데이트 결과를 확인하려면 다시 연결하세요."
+    ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": [
-    "서버가 다시 시작을 수락하기 전에 t3@",
+  "aaa295ccb31c003b": [
+    "The harpia@",
     ["version"],
-    " 업데이트가 종료되었습니다."
+    " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "준비된 업데이트를 설치하지 않고 데스크톱 앱이 다시 시작되었습니다.",
-  "a39fc2719a7760d6": ["t3@", ["version"], " 업데이트가 적용되었습니다."],
-  "94a4108f41bb9fa7": ["t3@", ["version"], " 업데이트가 롤백되었습니다."],
-  "b0e78051d0f50f7d": ["t3@", ["version"], " 업데이트에 실패했습니다."],
+  "3c6833939712a440": ["The harpia@", ["version"], " update committed."],
+  "69e5b99596067692": ["The harpia@", ["version"], " update rolled-back."],
+  "ea9e358be7b4407d": ["The harpia@", ["version"], " update failed."],
   "271334d88b8554f9": "서버 업데이트에 실패했습니다.",
   "65a0c52354e19a48": [
     "이 ",
@@ -9108,87 +9089,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "e0ba75730d77734e": [
     [
       "status",
       "select",
       {
-        "completed": "T3 스레드 생성 완료",
-        "declined": "T3 스레드 생성 거부됨",
-        "failed": "T3 스레드 생성 실패",
-        "inProgress": "T3 스레드 생성 중",
-        "other": "T3 스레드 생성 중",
-        "stopped": "T3 스레드 생성 중지됨"
+        "completed": "Created Harpia threads",
+        "declined": "Declined to create Harpia threads",
+        "failed": "Failed to create Harpia threads",
+        "inProgress": "Creating Harpia threads",
+        "other": "Creating Harpia threads",
+        "stopped": "Stopped creating Harpia threads"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "4415474432a54f8f": [
     [
       "status",
       "select",
       {
-        "completed": "T3 스레드 시작 완료",
-        "declined": "T3 스레드 시작 거부됨",
-        "failed": "T3 스레드 시작 실패",
-        "inProgress": "T3 스레드 시작 중",
-        "other": "T3 스레드 시작 중",
-        "stopped": "T3 스레드 시작 중지됨"
+        "completed": "Started a Harpia thread",
+        "declined": "Declined to start a Harpia thread",
+        "failed": "Failed to start a Harpia thread",
+        "inProgress": "Starting a Harpia thread",
+        "other": "Starting a Harpia thread",
+        "stopped": "Stopped starting a Harpia thread"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "f7934093a8f2a5bd": [
     [
       "status",
       "select",
       {
-        "completed": "T3 스레드 목록 조회 완료",
-        "declined": "T3 스레드 목록 조회 거부됨",
-        "failed": "T3 스레드 목록 조회 실패",
-        "inProgress": "T3 스레드 목록 조회 중",
-        "other": "T3 스레드 목록 조회 중",
-        "stopped": "T3 스레드 목록 조회 중지됨"
+        "completed": "Listed Harpia threads",
+        "declined": "Declined to list Harpia threads",
+        "failed": "Failed to list Harpia threads",
+        "inProgress": "Listing Harpia threads",
+        "other": "Listing Harpia threads",
+        "stopped": "Stopped listing Harpia threads"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "79918dff4866fb5d": [
     [
       "status",
       "select",
       {
-        "completed": "T3 스레드 읽기 완료",
-        "declined": "T3 스레드 읽기 거부됨",
-        "failed": "T3 스레드 읽기 실패",
-        "inProgress": "T3 스레드 읽기 중",
-        "other": "T3 스레드 읽기 중",
-        "stopped": "T3 스레드 읽기 중지됨"
+        "completed": "Read a Harpia thread",
+        "declined": "Declined to read a Harpia thread",
+        "failed": "Failed to read a Harpia thread",
+        "inProgress": "Reading a Harpia thread",
+        "other": "Reading a Harpia thread",
+        "stopped": "Stopped reading a Harpia thread"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "fe0eec9b1d3f6895": [
     [
       "status",
       "select",
       {
-        "completed": "T3 스레드로 보내기 완료",
-        "declined": "T3 스레드로 보내기 거부됨",
-        "failed": "T3 스레드로 보내기 실패",
-        "inProgress": "T3 스레드로 보내기 중",
-        "other": "T3 스레드로 보내기 중",
-        "stopped": "T3 스레드로 보내기 중지됨"
+        "completed": "Sent to a Harpia thread",
+        "declined": "Declined to send to a Harpia thread",
+        "failed": "Failed to send to a Harpia thread",
+        "inProgress": "Sending to a Harpia thread",
+        "other": "Sending to a Harpia thread",
+        "stopped": "Stopped sending to a Harpia thread"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "1944885a25e468f5": [
     [
       "status",
       "select",
       {
-        "completed": "T3 스레드 대기 완료",
-        "declined": "T3 스레드 대기 거부됨",
-        "failed": "T3 스레드 대기 실패",
-        "inProgress": "T3 스레드 기다리는 중",
-        "other": "T3 스레드 기다리는 중",
-        "stopped": "T3 스레드 대기 중지됨"
+        "completed": "Waited for a Harpia thread",
+        "declined": "Declined to wait for a Harpia thread",
+        "failed": "Failed to wait for a Harpia thread",
+        "inProgress": "Waiting for a Harpia thread",
+        "other": "Waiting for a Harpia thread",
+        "stopped": "Stopped waiting for a Harpia thread"
       }
     ]
   ],
@@ -9220,17 +9201,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "d3e857afac820ed8": [
     [
       "status",
       "select",
       {
-        "completed": "T3 스레드 중단 요청함",
-        "declined": "T3 스레드 중단 거부됨",
-        "failed": "T3 스레드 중단 실패",
-        "inProgress": "T3 스레드 중단 중",
-        "other": "T3 스레드 중단 중",
-        "stopped": "T3 스레드 중단 중지됨"
+        "completed": "Requested an interrupt of a Harpia thread",
+        "declined": "Declined to interrupt a Harpia thread",
+        "failed": "Failed to interrupt a Harpia thread",
+        "inProgress": "Interrupting a Harpia thread",
+        "other": "Interrupting a Harpia thread",
+        "stopped": "Stopped interrupting a Harpia thread"
       }
     ]
   ],
@@ -9920,17 +9901,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "6b5dcb6bbe50f7c3": [
     [
       "status",
       "select",
       {
-        "completed": "T3 스레드 메타데이터 업데이트 완료",
-        "declined": "T3 스레드 메타데이터 업데이트 거부됨",
-        "failed": "T3 스레드 메타데이터 업데이트 실패",
-        "inProgress": "T3 스레드 메타데이터 업데이트 중",
-        "other": "T3 스레드 메타데이터 업데이트 중",
-        "stopped": "T3 스레드 메타데이터 업데이트 중지됨"
+        "completed": "Updated Harpia thread metadata",
+        "declined": "Declined to update Harpia thread metadata",
+        "failed": "Failed to update Harpia thread metadata",
+        "inProgress": "Updating Harpia thread metadata",
+        "other": "Updating Harpia thread metadata",
+        "stopped": "Stopped updating Harpia thread metadata"
       }
     ]
   ],
@@ -10538,15 +10519,15 @@
   "40c8e225eed10ca7": "예약된 작업 업데이트",
   "0e50139ae52e8574": "예약된 작업 삭제",
   "426e688beafeafb5": "시크릿 요청",
-  "65c6ae1b8c479bd9": "T3 스레드 생성",
-  "0bf893cf81f4d690": "T3 스레드 시작",
-  "991645bf3b64de7e": "T3 스레드 목록 조회",
-  "fd3ad10da61be23e": "T3 스레드 읽기",
-  "a4ec28193a956093": "T3 스레드로 보내기",
-  "aff5dac41c1f2c66": "T3 스레드 기다리기",
+  "8b27fa2701e8dc2c": "Create Harpia threads",
+  "be711b255512540e": "Start a Harpia thread",
+  "d0e651ce760da93d": "List Harpia threads",
+  "b5e4238f880f279e": "Read a Harpia thread",
+  "87f02c08893cfc1e": "Send to a Harpia thread",
+  "37ed04959be6dcab": "Wait for a Harpia thread",
   "6c0f36e93d8e8707": "워크플로 중지",
   "ad9eee7524568002": "백그라운드 대기 업데이트",
-  "19b48fcc52328f1a": "T3 스레드 중단",
+  "91730fb95d4f6f1d": "Interrupt a Harpia thread",
   "c2df5bdda884d8bc": "git 워크트리로 스레드 넘기기",
   "d27ed5407327d529": "스레드 워크트리 상태 가져오기",
   "fc504215ae399b8d": "미리 보기 브라우저 상태 가져오기",
@@ -10593,7 +10574,7 @@
   "b8f026420851a65e": "스레드 내용 검색",
   "5f92fd5ae0997594": "스레드 이전 읽기",
   "51dba0dc3fafe4af": "스레드 분류",
-  "aabc7679b1936396": "T3 스레드 메타데이터 업데이트",
+  "51d600289eb86bd0": "Update Harpia thread metadata",
   "bfe15d7f26aa7012": "작업 영역 브랜치 목록 조회",
   "509b376752a0aaac": "미리 보기 탭 목록 조회",
   "289a225a6b746ff3": "미리 보기 탭 닫기",
@@ -10643,10 +10624,10 @@
   "a980ba7a083f3068": "This link names a pull request Harpia cannot read.",
   "7e2a2a42f64ae9aa": "이 링크에는 프롬프트가 없습니다.",
   "b1ff7c4bf0fade76": "This link names a repository Harpia cannot read.",
-  "f6dd82054d2c8b75": [
-    "녹음을 멈추면 ",
+  "290e3f45aca45b16": [
+    "After you stop, ",
     ["environment"],
-    "이(가) 녹음을 OpenRouter로 보냅니다. 모델을 실행할 곳은 OpenRouter가 정합니다. T3는 데이터 보존 안 함을 요청하지만, OpenRouter 계정 설정에 따라 안전 목적 보존이 허용될 수 있습니다."
+    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. Harpia requests zero data retention; your OpenRouter account may allow safety retention."
   ],
   "3dddfb8a85fbfab9": [
     "녹음을 멈추면 ",
@@ -10942,6 +10923,7 @@
   "9fe5d463353fda2c": "생각 복사",
   "a4551afb9f8ca5db": "인용하기",
   "a64fc1719e73c34e": "여기부터 읽기",
+  "08423c29da470aa7": "메시지 보내기",
   "121f65863c7ba81c": "복사",
   "7e1af7e45a4afe12": "코드 복사",
   "d10c9348f818220f": "다이어그램 렌더러를 불러오지 못했습니다.",
@@ -10959,7 +10941,6 @@
   ],
   "53f8c86c48b6c357": "어시스턴트 인용문",
   "6c2de1d96da46394": "인용문 열기",
-  "08423c29da470aa7": "메시지 보내기",
   "a0fc44bac27fef26": "검색",
   "350ec8605ea56527": "이 기기 언어에서는 기기 내 음성 받아쓰기를 사용할 수 없습니다.",
   "8089a2d787dd6276": "기기 내 받아쓰기에 필요한 저장 공간이 부족합니다. 기기 저장 공간을 확보한 뒤 다시 시도하세요.",
@@ -11353,12 +11334,12 @@
     }
   },
   "74f0c74e9a204eb0": "Helps the Harpia team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Harpia > Diagnostics.",
-  "53d86c6c1d6bd54c": "컴퓨터에 이 코드가 표시될 때만 추가하세요.",
-  "ed5a32eddd489a9d": "컴퓨터 연결을 기다리는 중",
-  "60886391b6fa0380": "이 요청의 키가 일치하지 않습니다. 거부하세요.",
   "303f9e0e53a6ce33": [["environment"], " 작업"],
   "380ac33a4ff9f22e": "환경 불러오는 중",
   "5db99c0d6e154509": "이 기기의 연결은 설정에서 관리합니다.",
+  "53d86c6c1d6bd54c": "컴퓨터에 이 코드가 표시될 때만 추가하세요.",
+  "ed5a32eddd489a9d": "컴퓨터 연결을 기다리는 중",
+  "60886391b6fa0380": "이 요청의 키가 일치하지 않습니다. 거부하세요.",
   "b5875c7ea9458719": [
     [
       "count",
@@ -11414,9 +11395,10 @@
   "ce40c21be0818962": "추적 ID를 복사합니다",
   "c084c4ddc415080e": ["추적 ID ", ["traceId"], " 복사"],
   "5cfe84c84ebab779": [["environment"], "에 연결"],
-  "063bcb497a48e505": [
+  "f00509bb15a0c2b8": [
+    "Create a pairing code on ",
     ["environment"],
-    "의 설정 → 공유 및 액세스에서 또는 `t3 auth pairing create`로 페어링 코드를 만든 다음 여기에 입력하세요."
+    ", in its Settings → Sharing & access or with `harpia auth pairing create`, and enter it here."
   ],
   "5aecefdf7630f733": "탭하여 스캔",
   "230a7de3117292db": "또는 관리형 릴레이 사용",
@@ -12555,7 +12537,7 @@
   "c8c52fccfab3ed12": "비활성 일수",
   "bd1801b4c1402c9f": "자동 정리 기본값이 서로 다릅니다",
   "a39859173ceced06": "작업 중이거나 모니터링 중인 스레드를 작업 중 섹션으로 접어 둡니다. 응답이 필요해지면 목록 맨 위로 다시 올라옵니다. 켜져 있는 동안 활성 스레드는 시간순으로 정렬되며 이동할 수 없습니다.",
-  "3a260203f2c67208": "보고서는 T3 팀에 전송됩니다. 요청한 보고서는 최근 턴의 개요와 함께 먼저 카드로 표시됩니다. 보고서와 관련된 턴의 메시지 본문을 추가하려면 카드에서 '대화 포함'을 켜세요.",
+  "7aa2fe7219accf59": "Reports go to the Harpia team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "128317b4dd8a716e": [
     "This session cannot view or manage ",
     ["environment"],
@@ -12806,7 +12788,7 @@
   ],
   "cd33167e7c49cac0": "이 작업에는 저장된 스레드가 필요합니다.",
   "bd011a70a5d3a000": "풀할 수 없습니다",
-  "4e0710d19dfc2e7e": "이 보고서를 T3 팀에 보낼까요?",
+  "70dfee1cc7490f31": "Send this report to the Harpia team?",
   "bddfc683c21e1362": "이 내용만 이 컴퓨터에서 전송됩니다. 보내기를 탭하기 전에는 아무것도 전송되지 않습니다.",
   "bf19826f81484328": "대화 포함",
   "ddb7e6f8ce99e657": "이 컴퓨터에서 에이전트를 실행할 수 있는 사람만 보고서를 보내거나 거절할 수 있습니다.",

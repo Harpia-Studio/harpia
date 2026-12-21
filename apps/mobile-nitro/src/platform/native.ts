@@ -1,10 +1,10 @@
-import { T3Platform } from "app-t3platform";
+import { HarpiaPlatform } from "app-harpiaplatform";
 
-let instance: T3Platform | undefined;
+let instance: HarpiaPlatform | undefined;
 
 /** The app's native platform module, created on first use. */
-export function t3Platform(): T3Platform {
-  instance ??= new T3Platform();
+export function harpiaPlatform(): HarpiaPlatform {
+  instance ??= new HarpiaPlatform();
   return instance;
 }
 
@@ -18,7 +18,7 @@ export function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 
 /** A v4 UUID from the platform CSPRNG. */
 export function randomUUID(): `${string}-${string}-${string}-${string}-${string}` {
-  const bytes = new Uint8Array(t3Platform().randomBytes(16));
+  const bytes = new Uint8Array(harpiaPlatform().randomBytes(16));
   bytes[6] = (bytes[6]! & 0x0f) | 0x40;
   bytes[8] = (bytes[8]! & 0x3f) | 0x80;
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -44,10 +44,10 @@ export function notifyClipboardWriteStart(): void {
 /** Copies `text` with a success haptic, like apps/mobile's copyTextWithHaptic. */
 export function copyText(text: string): void {
   notifyClipboardWriteStart();
-  t3Platform().copyText(text);
+  harpiaPlatform().copyText(text);
 }
 
 /** Opens a web link in Safari (or the app that claims it). */
 export function openUrl(url: string): void {
-  void t3Platform().openURL(url);
+  void harpiaPlatform().openURL(url);
 }

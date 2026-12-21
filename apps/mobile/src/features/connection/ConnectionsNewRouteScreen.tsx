@@ -282,7 +282,7 @@ function PairingForm({
           />
 
           <View collapsable={false} className="gap-2">
-            <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
+            <Text className="px-4 text-sm font-harpia-medium text-foreground-muted">
               {gt`Or enter the address and code`}
             </Text>
             <View
@@ -320,12 +320,12 @@ function PairingForm({
             >
               {pairingConnectionError ??
                 (linked
-                  ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
+                  ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`harpia auth pairing create\`, and enter it here.`
                   : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
             </Text>
           </View>
 
-          {account === "signed-in" ? <T3ConnectSection /> : null}
+          {account === "signed-in" ? <HarpiaConnectSection /> : null}
           {!signInFirst ? signIn : null}
         </View>
       </ScrollView>
@@ -346,7 +346,7 @@ function PairingScanCard(props: {
 }) {
   const gt = useGT();
   const light = useAppearancePreferences().themeAppearance === "light";
-  const hint = gt`On desktop, open Sharing & access or run ${{ command: "t3 pair" }}.`;
+  const hint = gt`On desktop, open Sharing & access or run ${{ command: "harpia pair" }}.`;
   if (props.compact && !props.cameraActive) {
     return (
       <View className="overflow-hidden rounded-[26px] border-continuous">
@@ -425,7 +425,10 @@ function PairingScanCard(props: {
                 weight="light"
               />
               <Text
-                className={cn("font-t3-medium text-sm", light ? "text-black/70" : "text-white/80")}
+                className={cn(
+                  "font-harpia-medium text-sm",
+                  light ? "text-black/70" : "text-white/80",
+                )}
               >
                 <T>Tap to scan</T>
               </Text>
@@ -440,7 +443,7 @@ function PairingScanCard(props: {
   );
 }
 
-function T3ConnectSection() {
+function HarpiaConnectSection() {
   const { connectedEnvironments, onSetEnvironmentEnabled, onRemoveEnvironmentPress } =
     useRemoteConnections();
   const { connectedCloudEnvironments } = splitEnvironmentSections({
@@ -450,7 +453,7 @@ function T3ConnectSection() {
 
   return (
     <View collapsable={false} className="gap-2">
-      <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
+      <Text className="px-4 text-sm font-harpia-medium text-foreground-muted">
         <T>Or use the managed relay</T>
       </Text>
       <CloudEnvironmentRows

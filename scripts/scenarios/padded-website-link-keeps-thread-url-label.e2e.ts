@@ -1,20 +1,20 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./harpia.ts";
 
 test(
   "Pasting a padded website link keeps its thread URL label",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const linked = await t3.thread({
+  async ({ harpia, app, browser, screen }) => {
+    const project = await harpia.project("demo");
+    const linked = await harpia.thread({
       project,
       title: "Release checklist",
       messages: ["Draft the checklist"],
     });
-    const target = await t3.thread({ project, title: "Release notes", messages: ["Start"] });
-    await t3.open(target);
+    const target = await harpia.thread({ project, title: "Release notes", messages: ["Start"] });
+    await harpia.open(target);
     const composer = screen.getByRole("textbox");
     await composer.tap();
 
@@ -37,6 +37,6 @@ test(
     await chip.first().waitFor();
     await app.screenshot("pasted-website-link");
     await expect(chip).toHaveCount(1);
-    await expect(composer.getByText(/\[https:\/\/app\.t3\.codes\/threads\//)).toBeVisible();
+    await expect(composer.getByText(/\[https:\/\/app\.harpia\.codes\/threads\//)).toBeVisible();
   },
 );

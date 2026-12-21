@@ -5,12 +5,12 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "A follow-up does not hide a later background setup failure",
   WEB,
-  async ({ t3, app, screen }) => {
+  async ({ harpia, app, screen }) => {
     const gate = NodeNet.createServer({ pauseOnConnect: true });
     const connected = Promise.withResolvers<NodeNet.Socket>();
     gate.once("connection", connected.resolve);
@@ -21,7 +21,7 @@ test(
     using _gate = { [Symbol.dispose]: () => gate.close() };
     const address = gate.address();
     if (!address || typeof address === "string") throw new Error("Missing setup gate port");
-    const project = await t3.project("failing-background-setup", {
+    const project = await harpia.project("failing-background-setup", {
       "setup.cjs": `require('node:net').connect(${address.port}, '127.0.0.1').on('end', () => {
       console.error('Could not prepare the demo');
       process.exitCode = 1;
@@ -82,7 +82,7 @@ test(
     const socket = await connected.promise;
     using _socket = { [Symbol.dispose]: () => socket.destroy() };
     const thread = JSON.parse(stdout) as { threadId: string };
-    await t3.open(thread);
+    await harpia.open(thread);
     await runPromise(cli(["thread", "send", thread.threadId, "Check the demo again", "--wait"]));
     await screen.getByText("Check the demo again", { exact: true }).last().waitFor();
 

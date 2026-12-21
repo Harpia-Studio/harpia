@@ -20,9 +20,9 @@ import {
   type PiAdapterV2Options,
 } from "./adapter.ts";
 import {
-  PI_T3_COMPACTION_POINT_COMMAND,
-  PI_T3_PREPARED_COMPACTION_COMMAND,
-  PI_T3_SERVICE_TIER_COMMAND,
+  PI_HARPIA_COMPACTION_POINT_COMMAND,
+  PI_HARPIA_PREPARED_COMPACTION_COMMAND,
+  PI_HARPIA_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import type { PiRpcRecord } from "./rpc.ts";
 
@@ -216,11 +216,11 @@ export interface FakePiOptions {
   readonly onExtensionUiResponse?: (record: PiRpcRecord, emit: EmitFn) => Effect.Effect<void>;
 }
 
-const SERVICE_TIER_CMD = `/${PI_T3_SERVICE_TIER_COMMAND}`;
+const SERVICE_TIER_CMD = `/${PI_HARPIA_SERVICE_TIER_COMMAND}`;
 const EXTENSION_CMDS = [
   SERVICE_TIER_CMD,
-  `/${PI_T3_PREPARED_COMPACTION_COMMAND}`,
-  `/${PI_T3_COMPACTION_POINT_COMMAND}`,
+  `/${PI_HARPIA_PREPARED_COMPACTION_COMMAND}`,
+  `/${PI_HARPIA_COMPACTION_POINT_COMMAND}`,
 ];
 
 export const makeFakePi = Effect.fn("FakePi.make")(function* (options: FakePiOptions = {}) {

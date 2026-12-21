@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./harpia.ts";
 
 declare global {
   interface Window {
@@ -15,9 +15,11 @@ declare global {
 test(
   "A pending send does not submit text typed while workspace defaults load",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", { "harpia.json": '{"defaultThreadEnvMode":"local"}' });
-    await t3.thread({ project, title: "Earlier work", messages: ["first"] });
+  async ({ harpia, app, browser, screen }) => {
+    const project = await harpia.project("demo", {
+      "harpia.json": '{"defaultThreadEnvMode":"local"}',
+    });
+    await harpia.thread({ project, title: "Earlier work", messages: ["first"] });
 
     await browser.addInitScript(() => {
       const requested = Promise.withResolvers<void>();
@@ -58,7 +60,7 @@ test(
         },
       };
     });
-    await t3.open();
+    await harpia.open();
 
     await browser.evaluate(async () => {
       await window.workspaceDefaultHold.requested;

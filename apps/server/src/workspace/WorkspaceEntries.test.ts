@@ -32,7 +32,7 @@ const layerTest = Layer.empty.pipe(
   Layer.provideMerge(VcsProcess.layer),
   Layer.provide(
     ServerConfig.ServerConfig.layerTest(process.cwd(), {
-      prefix: "t3-workspace-entries-test-",
+      prefix: "harpia-workspace-entries-test-",
     }),
   ),
   Layer.provideMerge(NodeServices.layer),

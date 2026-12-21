@@ -139,7 +139,7 @@ const EnvServerConfig = Config.all({
   ),
   port: Config.Port("HARPIA_PORT").pipe(Config.option, Config.map(Option.getOrUndefined)),
   host: Config.String("HARPIA_HOST").pipe(Config.option, Config.map(Option.getOrUndefined)),
-  t3Home: Config.String("HARPIA_HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  harpiaHome: Config.String("HARPIA_HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
   devUrl: Config.URL("VITE_DEV_SERVER_URL").pipe(Config.option, Config.map(Option.getOrUndefined)),
   devAllowedOrigins: Config.String("HARPIA_DEV_ALLOWED_ORIGINS").pipe(
     Config.withDefault(""),
@@ -331,11 +331,11 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     mode === "web" && devUrl !== undefined ? yield* DevAuthTokenConfig : undefined;
   const explicitBaseDir = resolveOptionPrecedence(
     normalizedFlags.baseDir,
-    Option.fromUndefinedOr(env.t3Home),
+    Option.fromUndefinedOr(env.harpiaHome),
   ).pipe(Option.filter((value) => value.trim().length > 0));
   const baseDir = yield* resolveBaseDir(
     Option.getOrUndefined(
-      resolveOptionPrecedence(explicitBaseDir, Option.fromUndefinedOr(bootstrap?.t3Home)),
+      resolveOptionPrecedence(explicitBaseDir, Option.fromUndefinedOr(bootstrap?.harpiaHome)),
     ),
   );
   const rawCwd = Option.isSome(normalizedFlags.cwd)
@@ -359,7 +359,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
       (runtime.value.ownerId === undefined ||
         isServerOwnershipHeld(derivedPaths.serverRuntimeStatePath))
     ) {
-      // Bare `t3 pair` prefers a linked worktree's `.harpia`, so always name this home.
+      // Bare `harpia pair` prefers a linked worktree's `.harpia`, so always name this home.
       const { command: pairCommand } = yield* resolveHostCliCommand("pair", [
         "--base-dir",
         baseDir,
@@ -445,7 +445,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     }),
   );
   // Private networks only, so clients learn a LAN address and prefer it over
-  // Harpia Connect. `t3 service install` writes HARPIA_LAN=false for a new
+  // Harpia Connect. `harpia service install` writes HARPIA_LAN=false for a new
   // service; one installed before HARPIA_LAN existed keeps listening.
   const lan = resolveOptionPrecedence(normalizedFlags.lan, Option.fromUndefinedOr(env.lan));
   const privateNetworkOnly =

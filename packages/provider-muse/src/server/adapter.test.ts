@@ -141,7 +141,7 @@ describe("MuseAdapterV2", () => {
               url: "http://127.0.0.1:43210/mcp",
               headers: {
                 Authorization: "Bearer thread-scoped-test-token",
-                "t3-tool-exposure": "deferred-proxy",
+                "harpia-tool-exposure": "deferred-proxy",
               },
             },
           },
@@ -164,7 +164,7 @@ describe("MuseAdapterV2", () => {
           agentFeedback: "auto",
         });
         const turnInputJson = JSON.stringify((yield* fake.takeCall("turn/start")).params.input);
-        assert.match(turnInputJson, /t3_feedback/);
+        assert.match(turnInputJson, /harpia_feedback/);
         assert.equal(turnInputJson.includes("## Harpia browser"), browser);
       }
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),

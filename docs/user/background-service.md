@@ -4,42 +4,42 @@ Run Harpia as a background user service on Linux, macOS, or Windows so your host
 
 ## Manage the service
 
-Install the `t3` CLI first ([Command line](./install.md#command-line)), then run these commands on the host machine:
+Install the `harpia` CLI first ([Command line](./install.md#command-line)), then run these commands on the host machine:
 
-| Task                                    | Command                                                       |
-| --------------------------------------- | ------------------------------------------------------------- |
-| Set up access from other devices        | `t3 up`                                                       |
-| Check how other devices reach it        | `t3 status`                                                   |
-| Install and start (or repair)           | `t3 service install`                                          |
-| Check status and log path               | `t3 service status`                                           |
-| Update to a newer release               | `t3 update`                                                   |
-| Restart                                 | `t3 service restart`                                          |
-| Stop and remove from startup            | `t3 service uninstall`                                        |
-| Remove service, launcher, and downloads | `t3 uninstall` (keeps `~/.harpia/userdata` and `service.env`) |
+| Task                                    | Command                                                           |
+| --------------------------------------- | ----------------------------------------------------------------- |
+| Set up access from other devices        | `harpia up`                                                       |
+| Check how other devices reach it        | `harpia status`                                                   |
+| Install and start (or repair)           | `harpia service install`                                          |
+| Check status and log path               | `harpia service status`                                           |
+| Update to a newer release               | `harpia update`                                                   |
+| Restart                                 | `harpia service restart`                                          |
+| Stop and remove from startup            | `harpia service uninstall`                                        |
+| Remove service, launcher, and downloads | `harpia uninstall` (keeps `~/.harpia/userdata` and `service.env`) |
 
-- Pairing codes are never written to logs; run `t3 pair` or `t3 up` on the host to connect a device.
-- `t3 update` asks before restarting (pass `--yes` in scripts). Pin a version with `t3 update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
+- Pairing codes are never written to logs; run `harpia pair` or `harpia up` on the host to connect a device.
+- `harpia update` asks before restarting (pass `--yes` in scripts). Pin a version with `harpia update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
 
 ## Local network access
 
-New services bind to localhost only. Run `t3 up --lan` (sets `HARPIA_LAN=true` in `service.env`) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `t3 up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `HARPIA_HOST` overrides `HARPIA_LAN`. Hosted `app.getharpia.dev` always uses Harpia Connect.
+New services bind to localhost only. Run `harpia up --lan` (sets `HARPIA_LAN=true` in `service.env`) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `harpia up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `HARPIA_HOST` overrides `HARPIA_LAN`. Hosted `app.getharpia.dev` always uses Harpia Connect.
 
 ## Configure the service environment
 
-Add `KEY=VALUE` entries to `service.env` in your T3 home directory (`~/.harpia/service.env` by default). Values are literal (quote spaces or `#`; no shell expansion) and survive installs and updates.
+Add `KEY=VALUE` entries to `service.env` in your Harpia home directory (`~/.harpia/service.env` by default). Values are literal (quote spaces or `#`; no shell expansion) and survive installs and updates.
 
 ```dotenv
 HARPIA_PORT=3773
 HARPIA_HOST=127.0.0.1
 ```
 
-- `PATH`, `HARPIA_HOME`, `T3_BOOT_SERVICE_UNIT`, and `T3_SERVICE_LAUNCHER_CONTEXT` cannot be overridden here.
-- Run `t3 service restart` after editing (and `chmod 600 ~/.harpia/service.env` if it holds secrets).
+- `PATH`, `HARPIA_HOME`, `HARPIA_BOOT_SERVICE_UNIT`, and `HARPIA_SERVICE_LAUNCHER_CONTEXT` cannot be overridden here.
+- Run `harpia service restart` after editing (and `chmod 600 ~/.harpia/service.env` if it holds secrets).
 
 ## Platform support
 
 - **Linux**: Requires systemd user services with lingering enabled so Harpia starts at boot and survives logout.
-- **macOS**: Starts at login, stops at logout. Keep the Mac logged in and awake for unattended access. If agents can't read Desktop/Documents/Downloads, grant Full Disk Access to the `t3` path in `~/Library/LaunchAgents/dev.getharpia.harpia.service.plist`.
+- **macOS**: Starts at login, stops at logout. Keep the Mac logged in and awake for unattended access. If agents can't read Desktop/Documents/Downloads, grant Full Disk Access to the `harpia` path in `~/Library/LaunchAgents/dev.getharpia.harpia.service.plist`.
 - **Windows**: Runs windowless via Task Scheduler (`harpia-<domain>-<user>`) while signed in and auto-restarts on exit. Lock the screen instead of signing out for unattended access.
 
 > Note: Signing out of Harpia Connect does not stop or uninstall the background service.
@@ -49,10 +49,10 @@ HARPIA_HOST=127.0.0.1
 On Linux, agents run at lower priority than the server, but heavy memory use can still trigger the OOM killer. Run as your normal user:
 
 ```sh
-t3 service protect
+harpia service protect
 ```
 
-It previews system changes, asks for confirmation and `sudo`, and optionally protects Tailscale and SSH too. Run `t3 service restart` for OOM-killer protection to take effect, or `t3 service protect --undo` to remove it.
+It previews system changes, asks for confirmation and `sudo`, and optionally protects Tailscale and SSH too. Run `harpia service restart` for OOM-killer protection to take effect, or `harpia service protect --undo` to remove it.
 
 When the host is in trouble, the sidebar (or a pill at the bottom of the thread
 list on mobile) says so: **Low on memory** (this can happen before
@@ -68,23 +68,23 @@ You can hide the notice until the problem clears, for an hour, or until tomorrow
 lasts only on that device, and a different problem always shows. A notice hidden
 until the problem clears also shows again if the problem comes back later, or if
 no device was connected to that machine for a while. The thread warning icons
-stay. A machine running an older T3
+stay. A machine running an older Harpia
 Code can't tell when a problem clears, so there only the timed choices are
 offered and a swipe hides the pill for an hour.
 
 ## Troubleshooting
 
-Run `t3 service status` on the host to see the log path and health checks:
+Run `harpia service status` on the host to see the log path and health checks:
 
 | Status                                 | Fix                                                                                                                                            |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `linger-disabled`                      | Run `sudo loginctl enable-linger "$(id -un)"` (or `ssh -t your-server '...'`), then retry setup as your normal user. Never run Harpia as root. |
 | `linger-unavailable`                   | Check `loginctl show-user "$(id -un)" --property=Linger` and verify `systemd-logind`.                                                          |
 | `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                               |
-| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status harpia.service`, then run `t3 service install`.                                                     |
-| `restart-pending`                      | Run `t3 service restart` to switch to the newly installed version.                                                                             |
+| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status harpia.service`, then run `harpia service install`.                                                 |
+| `restart-pending`                      | Run `harpia service restart` to switch to the newly installed version.                                                                         |
 
-For Harpia Connect issues, see [Harpia Connect troubleshooting](./t3-connect-troubleshooting.md).
+For Harpia Connect issues, see [Harpia Connect troubleshooting](./harpia-connect-troubleshooting.md).
 
 ## Reclaim database space
 
@@ -93,10 +93,10 @@ Harpia automatically prunes old internal history while keeping conversations. Ol
 For manually started servers (or CLI use), stop any hand-started server or desktop app and run:
 
 ```sh
-t3 doctor          # Interactive repair (auto-stops/restarts a background service)
-t3 doctor --dry-run
-t3 doctor --fix    # Non-interactive recommended repairs
+harpia doctor          # Interactive repair (auto-stops/restarts a background service)
+harpia doctor --dry-run
+harpia doctor --fix    # Non-interactive recommended repairs
 ```
 
 - Needs free disk space of ~2× active data size (in `TMPDIR`/`/var/tmp` and beside the database). Large databases can take over an hour.
-- `t3 doctor` optionally offers to remove the legacy pre-0.1.0 `state.sqlite` backup only when all active projects and threads exist in the current database (`--fix` never deletes it automatically).
+- `harpia doctor` optionally offers to remove the legacy pre-0.1.0 `state.sqlite` backup only when all active projects and threads exist in the current database (`--fix` never deletes it automatically).

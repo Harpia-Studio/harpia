@@ -6,13 +6,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "Usage counts Pi history in a session directory ending in an escaped space",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ harpia, app, screen }) => {
+    const project = await harpia.project("demo");
     await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -69,7 +69,7 @@ test(
       }).pipe(Effect.scoped),
     );
 
-    await t3.open("/");
+    await harpia.open("/");
     await screen.getByRole("button", "Usage", { exact: true }).tap();
     const usage = screen.getByRole("dialog", "Usage");
     await usage.getByRole("button", "Tokens", { exact: true }).tap();

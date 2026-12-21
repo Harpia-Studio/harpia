@@ -4,16 +4,16 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
-const DEFINITION = `export default T3.workflow("review-links", { version: 1, payload: Schema.Struct({}) },
+const DEFINITION = `export default Harpia.workflow("review-links", { version: 1, payload: Schema.Struct({}) },
   Effect.fn(function* () {
-    yield* T3.step("Check draft", { returns: Schema.String },
+    yield* Harpia.step("Check draft", { returns: Schema.String },
       Effect.fail("See [Review [draft]](https://example.com/a_(b))."));
   }));
 `;
 
-test("Workflow timeline keeps nested link labels", WEB, async ({ t3, app, screen }) => {
+test("Workflow timeline keeps nested link labels", WEB, async ({ harpia, app, screen }) => {
   const definition = await runPromise(
     Effect.gen(function* () {
       return (yield* Path.Path).join(HARPIA_HOME, "workflows", "review-links.ts");
@@ -36,13 +36,13 @@ test("Workflow timeline keeps nested link labels", WEB, async ({ t3, app, screen
         yield* fs.writeFileString(definition, DEFINITION);
       }),
     );
-    await t3.project("demo");
+    await harpia.project("demo");
     await workflowsOn(true);
     const started = await runPromise(
       makeState(HARPIA_HOME).cli(["workflow", "start", "review-links", "--key", "one", "--json"]),
     );
     const { run } = JSON.parse(started.stdout);
-    await t3.open(`/workflows?run=${run.runId}`);
+    await harpia.open(`/workflows?run=${run.runId}`);
 
     const step = screen.getByRole("button", /^Check draft See/);
     const summary = step.getByText(/^See /);

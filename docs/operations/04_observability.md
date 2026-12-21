@@ -7,13 +7,13 @@ Server observability has three outputs: pretty stdout logs (not persisted locall
 Default trace paths (`server.trace.ndjson`):
 
 - Production / explicit `--home-dir` / `HARPIA_HOME`: `<home>/userdata/logs/server.trace.ndjson`
-- Linked worktree dev run: `<worktree>/.t3/userdata/logs/server.trace.ndjson`
+- Linked worktree dev run: `<worktree>/.harpia/userdata/logs/server.trace.ndjson`
 - Non-worktree dev run: `~/.harpia/dev/logs/server.trace.ndjson`
 
 Summarize counts, rates, and latency percentiles offline (even while a server is stalled or stopped):
 
 ```sh
-t3 trace summary --since 30m --limit 40
+harpia trace summary --since 30m --limit 40
 # Set HARPIA_TRACE_FILE=/path/to/server.trace.ndjson for dev or copied traces
 ```
 
@@ -52,8 +52,8 @@ vp run dev
 On macOS and Linux (not Windows), send `SIGUSR2` to the server PID from `server-runtime.json` (in the server's state dir beside `logs/`) to write `<logsDir>/server-<pid>-<timestamp>.heapsnapshot` for Chrome DevTools Memory tab:
 
 ```sh
-pid="$(jq .pid "${HARPIA_HOME:-$HOME/.t3}/userdata/server-runtime.json")"
-ps -p "$pid" -o command=   # verify it is the T3 server—never signal desktop or launcher
+pid="$(jq .pid "${HARPIA_HOME:-$HOME/.harpia}/userdata/server-runtime.json")"
+ps -p "$pid" -o command=   # verify it is the Harpia server—never signal desktop or launcher
 kill -USR2 "$pid"
 ```
 

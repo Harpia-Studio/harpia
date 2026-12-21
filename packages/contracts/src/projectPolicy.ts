@@ -166,7 +166,7 @@ export type PolicyGuardHookKind = typeof PolicyGuardHookKind.Type;
 export const PolicyGuardHookEntry = Schema.Struct({
   hookPath: Schema.NullOr(Schema.String),
   installed: Schema.Boolean,
-  managedByT3: Schema.Boolean,
+  managedByHarpia: Schema.Boolean,
   upToDate: Schema.Boolean,
 });
 export type PolicyGuardHookEntry = typeof PolicyGuardHookEntry.Type;
@@ -176,7 +176,7 @@ export const PolicyGuardHookRepoStatus = Schema.Struct({
   repoPath: Schema.String,
   hookPath: Schema.NullOr(Schema.String),
   installed: Schema.Boolean,
-  managedByT3: Schema.Boolean,
+  managedByHarpia: Schema.Boolean,
   upToDate: Schema.Boolean,
   hooks: Schema.Record(PolicyGuardHookKind, PolicyGuardHookEntry),
 });
@@ -196,7 +196,7 @@ export const PolicyGuardHookStatus = Schema.Struct({
   isMultiRoot: Schema.optionalKey(Schema.Boolean),
   hookPath: Schema.NullOr(Schema.String),
   installed: Schema.Boolean,
-  managedByT3: Schema.Boolean,
+  managedByHarpia: Schema.Boolean,
   upToDate: Schema.Boolean,
   hooks: Schema.optionalKey(Schema.Record(PolicyGuardHookKind, PolicyGuardHookEntry)),
   repositories: Schema.optionalKey(Schema.Array(PolicyGuardHookRepoStatus)),

@@ -8,8 +8,7 @@
     "directory": "apps/server"
   },
   "bin": {
-    "harpia": "./dist/bin.mjs",
-    "t3": "./dist/bin.mjs"
+    "harpia": "./dist/bin.mjs"
   },
   "files": [
     "dist"

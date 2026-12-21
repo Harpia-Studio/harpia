@@ -349,7 +349,7 @@ describe("compact bounded snapshots", () => {
           parentCheckpointId: null,
           ordinalWithinScope: 1,
           appRunOrdinal: 1,
-          ref: CheckpointRef.make("refs/t3/checkpoints/stream"),
+          ref: CheckpointRef.make("refs/harpia/checkpoints/stream"),
           status: "ready",
           files: checkpointFiles,
           capturedAt: NOW,
@@ -823,7 +823,7 @@ describe("withLiveTextDeltas", () => {
         const initial = emptyProjection();
         const t1 = atMs(50);
         const t2 = atMs(100);
-        const t3 = atMs(150);
+        const harpia = atMs(150);
         const t4 = atMs(200);
         const t5 = atMs(250);
         const batches: Array<ReadonlyArray<OrchestrationV2ThreadStreamItem>> = [
@@ -862,7 +862,7 @@ describe("withLiveTextDeltas", () => {
             }),
             eventItem(6, {
               type: "turn-item.updated",
-              occurredAt: t3,
+              occurredAt: harpia,
               payload: replyItemPayload("Hi there!", { phase: "commentary", updatedAt: t2 }),
             }),
           ],

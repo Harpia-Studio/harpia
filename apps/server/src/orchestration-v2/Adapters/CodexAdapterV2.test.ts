@@ -175,8 +175,8 @@ describe("CodexAdapterV2 assistant message streaming", () => {
 
 describe("CodexAdapterV2 runtime policy", () => {
   it.effect.each([false, true])(
-    "selects native collaboration modes without prompt overrides with hasT3Mcp=%s",
-    (hasT3Mcp) =>
+    "selects native collaboration modes without prompt overrides with hasHarpiaMcp=%s",
+    (hasHarpiaMcp) =>
       Effect.gen(function* () {
         for (const interactionMode of ["plan", "default"] as const) {
           for (const reasoningEffort of [undefined, "high"] as const) {
@@ -191,7 +191,7 @@ describe("CodexAdapterV2 runtime policy", () => {
                   ? {}
                   : { options: [{ id: "reasoningEffort", value: reasoningEffort }] }),
               },
-              ...(hasT3Mcp === undefined ? {} : { hasT3Mcp }),
+              ...(hasHarpiaMcp === undefined ? {} : { hasHarpiaMcp }),
             });
 
             assert.deepEqual(params.collaborationMode, {
@@ -204,13 +204,13 @@ describe("CodexAdapterV2 runtime policy", () => {
             assert.equal(params.effort, reasoningEffort);
             // Some Responses providers reject `detailed`; `auto` is the most detailed a model supports.
             assert.equal(params.summary, "auto");
-            assert.equal(params.additionalContext !== undefined, hasT3Mcp === true);
+            assert.equal(params.additionalContext !== undefined, hasHarpiaMcp === true);
           }
         }
       }),
   );
 
-  it.effect("derives concrete Codex turn policies from every T3 runtime mode", () =>
+  it.effect("derives concrete Codex turn policies from every Harpia runtime mode", () =>
     Effect.gen(function* () {
       const build = (
         runtimeMode: "approval-required" | "auto-accept-edits" | "auto" | "full-access",
@@ -269,7 +269,7 @@ describe("CodexAdapterV2 runtime policy", () => {
           codexInput: [{ type: "text", text: "test" }],
           runtimePolicy: { runtimeMode, interactionMode: "default", cwd: "/work/app", workspace },
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-          hasT3Mcp: false,
+          hasHarpiaMcp: false,
         });
 
       const autoAcceptEdits = yield* build("auto-accept-edits");
@@ -303,19 +303,19 @@ describe("CodexAdapterV2 runtime policy", () => {
       assert.deepEqual(alone.additionalContext, {
         "mcp_app_todos_list_todos_item-1": { kind: "untrusted", value: "Filtered to overdue" },
       });
-      const withT3 = yield* CodexAdapterV2.buildCodexTurnStartParams({
+      const withHarpia = yield* CodexAdapterV2.buildCodexTurnStartParams({
         nativeThreadId: "native-app-context",
         codexInput: [{ type: "text", text: "what's on my list?" }],
         runtimePolicy: policy,
         modelSelection,
-        hasT3Mcp: true,
+        hasHarpiaMcp: true,
         appContext,
       });
-      assert.deepEqual(withT3.additionalContext?.["mcp_app_todos_list_todos_item-1"], {
+      assert.deepEqual(withHarpia.additionalContext?.["mcp_app_todos_list_todos_item-1"], {
         kind: "untrusted",
         value: "Filtered to overdue",
       });
-      assert.isDefined(withT3.additionalContext?.["harpia_runtime"]);
+      assert.isDefined(withHarpia.additionalContext?.["harpia_runtime"]);
     }),
   );
 });
@@ -600,10 +600,11 @@ const CODEX_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterV2RuntimePolicy
   interactionMode: "default",
   cwd: "/workspace",
 });
-const T3_THREAD_ENV_KEY = "shell_environment_policy.set.HARPIA_THREAD_ID";
+const HARPIA_THREAD_ENV_KEY = "shell_environment_policy.set.HARPIA_THREAD_ID";
 const threadEnvOf = (params: unknown) =>
-  Predicate.hasProperty(params, "config") && Predicate.hasProperty(params.config, T3_THREAD_ENV_KEY)
-    ? params.config[T3_THREAD_ENV_KEY]
+  Predicate.hasProperty(params, "config") &&
+  Predicate.hasProperty(params.config, HARPIA_THREAD_ENV_KEY)
+    ? params.config[HARPIA_THREAD_ENV_KEY]
     : undefined;
 
 const makeSourceTurn = (input: {
@@ -1526,7 +1527,7 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
       const startParams = controller.requests().find((request) => request.method === "thread/start")
         ?.params as { readonly config?: Record<string, unknown> };
       const config = startParams?.config ?? {};
-      assert.equal(config[T3_THREAD_ENV_KEY], `thread-${scenario}`);
+      assert.equal(config[HARPIA_THREAD_ENV_KEY], `thread-${scenario}`);
       assert.equal(config["mcp_servers.envprobe.env.HARPIA_THREAD_ID"], `thread-${scenario}`);
       assert.deepEqual(config["mcp_servers.shared"], {
         command: "node",
@@ -1565,7 +1566,7 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
         tool_timeout_sec: 3_900,
         http_headers: {
           Authorization: "Bearer secret-codex-token",
-          "t3-direct-tools": "1",
+          "harpia-direct-tools": "1",
         },
         enabled_tools: ["harpia_thread_wait", "delegate_task"],
         omit_tools_from: ["code_mode", "deferred"],
@@ -2027,12 +2028,12 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
       yield* t2.awaitTerminal();
 
       // Leaving full-access back to approval-required resets session grants.
-      const t3 = yield* thread.startTurn("Review round 3.", {
+      const harpia = yield* thread.startTurn("Review round 3.", {
         runtimePolicy: { runtimeMode: "approval-required" },
       });
       yield* answerNext(3, "command", "accept");
       yield* answerNext(4, "file-change", "accept");
-      yield* t3.awaitTerminal();
+      yield* harpia.awaitTerminal();
 
       assert.lengthOf(harness.requests(), 4);
       assert.deepInclude(decisions, ["second-command", { decision: "acceptForSession" }]);
@@ -2045,7 +2046,7 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
     { userAgent: "Harpia/0.156.1", restores: true },
     { userAgent: "Harpia/0.171.0", restores: false },
   ])(
-    "handles T3 context restoration after compaction on $userAgent (restores=$restores)",
+    "handles Harpia context restoration after compaction on $userAgent (restores=$restores)",
     ({ userAgent, restores }) =>
       Effect.gen(function* () {
         const wireOrder: Array<string> = [];
@@ -3865,7 +3866,7 @@ describe("CodexAdapterV2 retries, failure classification, reasoning & media", ()
                     id: `image-${index}`,
                     status: "completed",
                     result: secretBytes,
-                    revisedPrompt: "A tree shaped like T3",
+                    revisedPrompt: "A tree shaped like Harpia",
                     transparentBackground: true,
                     ...image,
                   },
@@ -5418,9 +5419,9 @@ describe("CodexAdapterV2 subagents, rollback, fork & unconfirmed Stop", () => {
   it.effect.each([
     {
       name: "to thread start keeps imported history",
-      initialNativeTurns: ["imported-turn", "first-t3-turn"],
+      initialNativeTurns: ["imported-turn", "first-harpia-turn"],
       target: "thread_start" as const,
-      turns: [{ id: "first-t3", ordinal: 1, nativeId: "first-t3-turn" }],
+      turns: [{ id: "first-harpia", ordinal: 1, nativeId: "first-harpia-turn" }],
       expected: ["imported-turn"],
     },
     {
@@ -5627,7 +5628,7 @@ describe("CodexAdapterV2 native goals", () => {
             ),
         );
 
-        // If Codex blocks the goal while the first turn starts, T3 must not overwrite it back to active.
+        // If Codex blocks the goal while the first turn starts, Harpia must not overwrite it back to active.
         const blocked = yield* openCodexHarness({
           scenario: "goal-blocked-during-start",
           client: {
@@ -6540,7 +6541,7 @@ describe("CodexAdapterV2 file-change approval paths", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const tempDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-codex-slash-only-",
+          prefix: "harpia-codex-slash-only-",
         });
         const deployPath = path.join(tempDir, "deploy", "SKILL.md");
         const blockedPath = path.join(tempDir, "blocked", "SKILL.md");

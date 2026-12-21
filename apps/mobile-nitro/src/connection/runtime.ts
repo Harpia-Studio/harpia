@@ -13,7 +13,7 @@ import { Platform } from "nitro-ui-core";
 import { RELAY_URL } from "../cloud/config.ts";
 import * as Crypto from "../platform/crypto.ts";
 import { platformFetch } from "../platform/globals.ts";
-import { t3Platform } from "../platform/native.ts";
+import { harpiaPlatform } from "../platform/native.ts";
 import { markStartupPhase, startupTraceIsActive } from "../platform/startupTrace.ts";
 import * as NitroWebSocket from "../platform/webSocket.ts";
 import * as BackgroundActivity from "./backgroundActivity.ts";
@@ -96,11 +96,11 @@ const traceStartupFetch: typeof platformFetch = (input, init) => {
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
   const pending = (() => {
     if (request === "Environment descriptor" && method === "GET") {
-      const ready = t3Platform().takePrefetchedGetSync(endpoint.href);
+      const ready = harpiaPlatform().takePrefetchedGetSync(endpoint.href);
       if (ready !== undefined) {
         return Promise.resolve(makePrefetchedResponse(endpoint.href, ready));
       }
-      return t3Platform()
+      return harpiaPlatform()
         .takePrefetchedGet(endpoint.href)
         .then((prefetched) =>
           prefetched === undefined

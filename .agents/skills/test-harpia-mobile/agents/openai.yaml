@@ -1,0 +1,4 @@
+interface:
+  display_name: "Test Harpia Mobile"
+  short_description: "Test iOS and Android in Harpia's Device panel"
+  default_prompt: "Use $test-harpia-mobile to verify the affected native mobile flow through Harpia's Device panel and AgentDevice."

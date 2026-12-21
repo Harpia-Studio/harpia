@@ -24,7 +24,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
-        const userdata = yield* fs.makeTempDirectoryScoped({ prefix: "t3-legacy-" });
+        const userdata = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-legacy-" });
         const dbPath = path.join(userdata, "statev2.sqlite");
         const legacy = path.join(userdata, "state.sqlite");
         yield* Effect.gen(function* () {
@@ -118,7 +118,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-incompatible-" });
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-incompatible-" });
         const dbPath = path.join(directory, "statev2.sqlite");
         const paths = {
           dbPath,
@@ -158,7 +158,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-requested-reclaim-" });
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-requested-reclaim-" });
         const dbPath = path.join(baseDir, "userdata", "statev2.sqlite");
         const failure = DatabaseMaintenance.reclaimFailurePath(path, dbPath);
         const paths = {
@@ -256,7 +256,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-compact-" });
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-compact-" });
         const dbPath = path.join(baseDir, "userdata", "statev2.sqlite");
         // Opening the database migrates it.
         yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
@@ -348,8 +348,8 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         if ((yield* HostProcess.Platform) === "win32") return;
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-space-home-" });
-        const data = yield* fs.makeTempDirectoryScoped({ prefix: "t3-space-data-" });
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-space-home-" });
+        const data = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-space-data-" });
         yield* fs.writeFileString(path.join(data, "statev2.sqlite"), "");
         const linked = path.join(home, "statev2.sqlite");
         yield* fs.symlink(path.join(data, "statev2.sqlite"), linked);

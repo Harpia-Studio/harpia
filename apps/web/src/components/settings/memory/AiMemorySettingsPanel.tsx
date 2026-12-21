@@ -453,7 +453,7 @@ export function AiMemorySettingsPanel({
             />
             <SettingsRow
               title={gt`Vault secret reference (optional)`}
-              description={gt`Reference a bearer token stored in T3 Secrets Vault (for example vault://AKITA_TOKEN).`}
+              description={gt`Reference a bearer token stored in Harpia Secrets Vault (for example vault://AKITA_TOKEN).`}
               control={
                 <Input
                   value={tokenSecretRefDraft ?? config.tokenSecretRef ?? ""}

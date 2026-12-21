@@ -20,7 +20,7 @@ import {
   resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@harpia/shared/serverSettings";
-import { T3UIKit } from "app-t3uikit";
+import { HarpiaUIKit } from "app-harpiauikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import {
@@ -1033,8 +1033,8 @@ function ModelPickerContent() {
   );
 }
 
-let native: T3UIKit | undefined;
-const uikit = () => (native ??= new T3UIKit());
+let native: HarpiaUIKit | undefined;
+const uikit = () => (native ??= new HarpiaUIKit());
 let sheet: ViewController | undefined;
 
 function presentModelSheet(target: PickerTarget): void {

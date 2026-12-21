@@ -4,13 +4,13 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "The right-panel shortcuts leave issues and pull requests open behind their tab menus",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const workspaceRoot = await t3.project("demo");
+  async ({ harpia, app, browser, screen }) => {
+    const workspaceRoot = await harpia.project("demo");
     const projectId = await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(HARPIA_HOME, app.baseUrl);
@@ -32,7 +32,7 @@ test(
         `/pull-requests?selectedProjectId=${projectId}&repository=example/demo&number=42`,
       ],
     ] as const) {
-      await t3.open(route);
+      await harpia.open(route);
       const tab = browser.locator('[data-active-tab="true"]');
       await tab.waitFor();
       await browser.evaluate(() => {

@@ -7,7 +7,7 @@ import * as Stream from "effect/Stream";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 const decodeThread = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ threadId: ThreadId })),
@@ -16,9 +16,9 @@ const decodeThread = Schema.decodeUnknownSync(
 test(
   "A failed worktree restore identifies the missing repository in a multi-repository thread",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ harpia, app, browser, screen }) => {
     const repositoryName = "inventory-api";
-    const project = await t3.project("shop", { ".gitignore": `/${repositoryName}/\n` });
+    const project = await harpia.project("shop", { ".gitignore": `/${repositoryName}/\n` });
     const repository = `${project}/${repositoryName}`;
     const fs = await runPromise(FileSystem.FileSystem);
     const git = (...args: string[]) => runPromise(run("git", args, { cwd: repository }));
@@ -89,7 +89,7 @@ test(
     await git("worktree", "remove", missingCheckout);
     await git("switch", branch);
 
-    await t3.open(thread);
+    await harpia.open(thread);
     const composer = screen.getByRole("textbox");
     await composer.fill("Continue in the project");
     await composer.press("Enter");

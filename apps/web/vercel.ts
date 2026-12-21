@@ -1,7 +1,7 @@
 import { matchers, routes, type Transform, type VercelConfig } from "@vercel/config/v1";
 
 const ROUTER_HOST = "app.getharpia.dev";
-const HOSTED_WEB_CHANNEL_COOKIE = "t3code_web_channel";
+const HOSTED_WEB_CHANNEL_COOKIE = "harpia_web_channel";
 const LATEST_ORIGIN = "https://latest.app.getharpia.dev";
 const NIGHTLY_ORIGIN = "https://nightly.app.getharpia.dev";
 const CLEAN_CHANNEL_QUERY_TRANSFORMS = [

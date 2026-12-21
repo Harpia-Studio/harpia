@@ -12,14 +12,14 @@ const project = (environmentId: string, id: string, canonicalKey: string) =>
   }) as unknown as EnvironmentProject;
 
 const projects = [
-  project("laptop", "t3", "github.com/pingdotgg/t3code"),
-  project("desktop", "other", "github.com/pingdotgg/other"),
-  project("server", "t3-copy", "github.com/pingdotgg/t3code"),
+  project("laptop", "harpia", "github.com/Harpia-Studio/harpia"),
+  project("desktop", "other", "github.com/Harpia-Studio/other"),
+  project("server", "harpia-copy", "github.com/Harpia-Studio/harpia"),
 ];
 const target = {
   environmentId: "laptop",
-  projectId: "t3",
-  repository: "pingdotgg/t3code",
+  projectId: "harpia",
+  repository: "Harpia-Studio/harpia",
   host: "github.com",
 };
 const environment = (
@@ -35,7 +35,7 @@ describe("pullRequestFallbackEnvironment", () => {
         environment("desktop"),
         environment("server"),
       ]),
-    ).toEqual({ environmentId: "server", projectId: "t3-copy" });
+    ).toEqual({ environmentId: "server", projectId: "harpia-copy" });
   });
 
   it("stays put while the original is connected or nothing else holds the repository", () => {

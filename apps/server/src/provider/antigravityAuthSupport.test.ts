@@ -38,9 +38,9 @@ const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown
 describe("Antigravity process environment", () => {
   const profile: AntigravityProfile = {
     platform: "linux",
-    geminiHome: "/t3/userdata/providers/antigravity/profile",
-    acpDirectory: "/t3/userdata/providers/antigravity/profile/antigravity-acp",
-    tokenPath: "/t3/userdata/providers/antigravity/profile/antigravity-acp/acp_token.json",
+    geminiHome: "/harpia/userdata/providers/antigravity/profile",
+    acpDirectory: "/harpia/userdata/providers/antigravity/profile/antigravity-acp",
+    tokenPath: "/harpia/userdata/providers/antigravity/profile/antigravity-acp/acp_token.json",
     browserCommand: "managed-browser-helper",
   };
 
@@ -478,11 +478,11 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         profileDirectory: path.join(directory, "profile"),
         baseEnv: { PATH: path.dirname(process.execPath) },
       });
-      expect(profile.browserCommand).not.toContain("/packaged/t3");
+      expect(profile.browserCommand).not.toContain("/packaged/harpia");
       expect(yield* fs.exists(profile.acpDirectory)).toBe(true);
     }).pipe(
       Effect.provideService(HostProcess.IsExecutable, true),
-      Effect.provideService(HostProcess.ExecutablePath, "/packaged/t3"),
+      Effect.provideService(HostProcess.ExecutablePath, "/packaged/harpia"),
     ),
   );
 
@@ -684,7 +684,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
 
       // Manifest stores SHA-256 hex digests, never raw plaintext file contents.
       const manifestRaw = yield* fs.readFileString(
-        path.join(profileDirectory, ".t3-rule-copies.json"),
+        path.join(profileDirectory, ".harpia-rule-copies.json"),
       );
       expect(manifestRaw).not.toContain("edited agents rule");
       const manifest = decodeJson(manifestRaw) as Record<string, string>;

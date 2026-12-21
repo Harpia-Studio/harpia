@@ -42,7 +42,7 @@ There are three ways to build one:
      `scripts/fake-claude.mjs` as its CLI, so the video shows Claude's logo, models, thinking
      and tool rows. Each turn is `{ match, steps }`: `think`, `text`, `bash` (+ `output`, `ms`),
      `wait`, `edit` (+ `old`, `new`) and `write` (+ `content`), which change the file for real
-     so diffs and checkpoints show them, and `tool` (+ `input`), which calls that T3 MCP tool
+     so diffs and checkpoints show them, and `tool` (+ `input`), which calls that Harpia MCP tool
      for real, e.g. `delegate_task`; with `server` and `output` it plays another MCP server's
      tool instead. `<var:name>` is filled from the JSON file at `FAKE_CLAUDE_VARS`, for ids
      that change every run. `bash` with `run: true` executes the command in the session's cwd
@@ -53,7 +53,7 @@ There are three ways to build one:
      updated"). A `/btw` side chat's prompt carries the parent's history, so give its turn a
      match only the question has and put it before the parent's turn. A workflow
      `agent` step with `returns` finishes on `submit: { ... }`, which hands it that value
-     through `t3_submit_output`. `fake-claude.log` in the home records the protocol, for debugging.
+     through `harpia_submit_output`. `fake-claude.log` in the home records the protocol, for debugging.
    - Titles, commit messages and branch names come from `claude -p --json-schema`: answer them
      with `{ match, json }` turns, where `match` is tested against the schema plus the prompt
      (`'"title"'`, `'"subject"[\\s\\S]*products\\.ts'`). Unanswered ones fail in the app.
@@ -146,8 +146,8 @@ Steps:
    it in the background. `--reuse` keeps the home and port so paired devices stay paired and
    only rewrites the agent script; without it the home is rebuilt.
 3. **Devices.** Use the device tools (`device_list`, `device_open`); the local iPhone 18 Pro
-   simulator and the `Pixel_Tablet_T3` emulator fit the 3D model and tablet frame. Install
-   and pair with the `test-t3-mobile` skill: `vp run mobile:install`, Metro from
+   simulator and the `Pixel_Tablet_Harpia` emulator fit the 3D model and tablet frame. Install
+   and pair with the `test-harpia-mobile` skill: `vp run mobile:install`, Metro from
    `apps/mobile` (`APP_VARIANT=development npx expo start --dev-client --scheme harpia-dev
    --port <p> --localhost`), then its `pair-client.sh` with `--base-dir <out>/home`. Android
    also needs `adb reverse tcp:<port> tcp:<port>` for the server and Metro. Seed threads the

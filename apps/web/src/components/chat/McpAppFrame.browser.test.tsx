@@ -189,7 +189,7 @@ describe("McpAppFrame", () => {
     );
   });
 
-  it("opens a same-environment thread link in T3 instead of a browser tab", async () => {
+  it("opens a same-environment thread link in Harpia instead of a browser tab", async () => {
     const target = "https://app.getharpia.dev/threads/environment/other-thread";
     setup(
       injectMcpAppDocumentBootstrap(
@@ -256,7 +256,7 @@ describe("McpApp document link", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           source: frame.contentWindow,
-          data: { t3: MCP_APP_DOCUMENT_MESSAGE, proof: "other-document" },
+          data: { harpia: MCP_APP_DOCUMENT_MESSAGE, proof: "other-document" },
           ports: [channel.port1],
         }),
       );

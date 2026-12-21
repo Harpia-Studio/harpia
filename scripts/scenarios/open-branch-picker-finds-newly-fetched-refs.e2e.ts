@@ -2,13 +2,13 @@
 import { expect } from "e2e";
 
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "An open branch picker can find a branch the background fetch downloaded",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", {
+  async ({ harpia, app, browser, screen }) => {
+    const project = await harpia.project("demo", {
       "harpia.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     const upstream = `${project}-upstream.git`;
@@ -57,7 +57,7 @@ test(
       };
     });
 
-    await t3.open();
+    await harpia.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).first().tap();
     await browser.locator('html[data-behind="0"]').waitFor({ state: "attached" });
     await browser

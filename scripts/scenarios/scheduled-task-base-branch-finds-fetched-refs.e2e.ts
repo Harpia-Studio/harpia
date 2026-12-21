@@ -5,13 +5,13 @@ import * as Stream from "effect/Stream";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "An open scheduled-task branch picker finds newly fetched refs",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ harpia, app, screen }) => {
+    const project = await harpia.project("demo");
     const upstream = `${project}-upstream.git`;
     const updater = `${project}-updater`;
     const git = (...args: string[]) => run("git", args, { cwd: project });
@@ -34,7 +34,7 @@ test(
       ),
     );
 
-    await t3.open("/settings/scheduled-tasks");
+    await harpia.open("/settings/scheduled-tasks");
     await screen.getByRole("button", "New task").click();
     await screen.getByRole("combobox", "Base branch").tap();
     const search = screen.getByPlaceholder("Search refs...");

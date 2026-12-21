@@ -12,7 +12,7 @@ import {
   type ThreadId,
   type ThreadPullRequestWatch,
 } from "@harpia/contracts";
-import { unwrapT3McpToolCall } from "@harpia/shared/harpiaMcpToolPresentation";
+import { unwrapHarpiaMcpToolCall } from "@harpia/shared/harpiaMcpToolPresentation";
 import { commandIndicatesFailure, compactDynamicToolOutput } from "@harpia/shared/toolOutput";
 import {
   changeRequestsClosedBy,
@@ -64,7 +64,7 @@ const changeRequestsMergedByTool = (
   toolName: string | null,
   input: unknown,
 ): ReadonlySet<number> | "any" | undefined => {
-  const unwrapped = unwrapT3McpToolCall(toolName, input);
+  const unwrapped = unwrapHarpiaMcpToolCall(toolName, input);
   if (unwrapped.toolName !== "pull_request_merge") return undefined;
   const fields = Predicate.isObject(unwrapped.input)
     ? Predicate.isObject(unwrapped.input.args)

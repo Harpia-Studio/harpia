@@ -214,8 +214,8 @@ function formatCloudStatus(
           : !status.desired
             ? `Run \`${commands.link}\` to enable Harpia Connect.`
             : publishOnly
-              ? "Start T3 to provision the environment link."
-              : "Start T3 to provision the environment link and launch its managed tunnel.";
+              ? "Start Harpia to provision the environment link."
+              : "Start Harpia to provision the environment link and launch its managed tunnel.";
 
   return [
     "Harpia Connect",
@@ -252,7 +252,7 @@ const CLOUD_CLI_LIVE_SERVER_TIMEOUT = Duration.seconds(5);
 const confirmRelayClientInstall = (version: string) =>
   Prompt.run(
     Prompt.Confirm({
-      message: `The T3 relay client is required for Harpia Connect. Download and install version ${version}?`,
+      message: `The Harpia relay client is required for Harpia Connect. Download and install version ${version}?`,
       initial: false,
     }),
   );
@@ -363,7 +363,7 @@ function formatAlertBox(text: string): string {
 }
 
 /**
- * Waits for the server that `t3 connect` just started to prove other devices
+ * Waits for the server that `harpia connect` just started to prove other devices
  * can reach it, so a broken tunnel fails setup instead of looking green.
  */
 export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(function* () {
@@ -383,7 +383,7 @@ export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(
   yield* Console.error(
     formatAlertBox(
       last === null
-        ? "✕ Could not check Harpia Connect\n  The T3 server on this machine did not answer.\n  Fix: run `t3 service status`, then `t3 connect status`."
+        ? "✕ Could not check Harpia Connect\n  The Harpia server on this machine did not answer.\n  Fix: run `harpia service status`, then `harpia connect status`."
         : formatReachabilityFailure(last),
     ),
   );
@@ -476,11 +476,11 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
       yield* Console.warn(
         input.clearAuthorization
           ? "Could not revoke the relay-side environment record before signing out.\nThe stored CLI authorization was still removed locally."
-          : "Could not revoke the relay-side environment record yet.\nRun `t3 connect unlink` again when the relay is reachable, or deregister it from the Harpia Connect page of your T3 account.",
+          : "Could not revoke the relay-side environment record yet.\nRun `harpia connect unlink` again when the relay is reachable, or deregister it from the Harpia Connect page of your Harpia account.",
       );
     } else if (input.relayResult.value.status === "not-authenticated") {
       yield* Console.warn(
-        "The relay-side environment record was not revoked.\nDeregister it from the Harpia Connect page of your T3 account, or run `t3 connect login` and retry.",
+        "The relay-side environment record was not revoked.\nDeregister it from the Harpia Connect page of your Harpia account, or run `harpia connect login` and retry.",
       );
     } else if (input.relayResult.value.status === "revoked") {
       yield* Console.log("Revoked the relay-side environment record.");
@@ -521,7 +521,7 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
 
   if (options.clearAuthorization) {
     yield* Console.log(
-      "Signed out of Harpia Connect locally.\nThe background service is managed separately with `t3 service`.",
+      "Signed out of Harpia Connect locally.\nThe background service is managed separately with `harpia service`.",
     );
   }
   return liveResult;
@@ -588,7 +588,7 @@ function formatRelayClientReady(version: string): string {
 const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(function* (options: {
   readonly headless: boolean;
   readonly publishOnly?: boolean;
-  /** For `t3 up`, where the user already chose Harpia Connect: install it quietly, without asking. */
+  /** For `harpia up`, where the user already chose Harpia Connect: install it quietly, without asking. */
   readonly installRelayClient?: boolean;
 }) {
   const publishOnly = options.publishOnly ?? false;
@@ -671,7 +671,7 @@ const connectLinkCommand = Command.make("link", {
           const next = Option.isSome(running)
             ? `A Harpia server is already running. Restart it to ${purpose}: run \`${yield* resolveHostCliHint("service restart", flags.baseDir)}\` for the background service, or stop the server and start it again.`
             : flags.publishOnly
-              ? `Start T3 to ${purpose}.`
+              ? `Start Harpia to ${purpose}.`
               : `Start the server with \`${yield* resolveHostCliHint("serve", flags.baseDir)}\` to ${purpose}.`;
           yield* Console.log(`✓ Authorized${connectedAs(linked.identity)}\n\nNext\n  ${next}`);
         }
@@ -804,13 +804,13 @@ const connectPublishCommand = Command.make("publish", {
         // A desired managed link already covers publishing and must not be downgraded.
         if (yield* CliState.readCliDesiredCloudLink) {
           yield* Console.log(
-            "A Harpia Connect link is already pending. Start T3 to finish provisioning it; publishing starts once it links.",
+            "A Harpia Connect link is already pending. Start Harpia to finish provisioning it; publishing starts once it links.",
           );
           return;
         }
         yield* CliState.setCliDesiredCloudLink(true, "publish_only");
         yield* Console.log(
-          "Restart T3 to finish authorizing this environment to publish (no managed tunnel is created).",
+          "Restart Harpia to finish authorizing this environment to publish (no managed tunnel is created).",
         );
       }),
     ),
@@ -835,7 +835,7 @@ const connectLogoutCommand = Command.make("logout", {
   ),
 );
 
-// `t3 connect` itself is `t3 up --connect`, in up.ts.
+// `harpia connect` itself is `harpia up --connect`, in up.ts.
 export const connectSubcommands = [
   connectLoginCommand,
   connectLinkCommand,

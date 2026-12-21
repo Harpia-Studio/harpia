@@ -1,7 +1,7 @@
 import { VoiceTranscriptionDestination } from "@harpia/contracts";
 import * as Schema from "effect/Schema";
 
-import { t3Platform } from "../../platform/native.ts";
+import { harpiaPlatform } from "../../platform/native.ts";
 
 const KEY = "harpia.voice.audio-grant.v1";
 // Both Keychain and cache marker must name the same grant; clearing either revokes it on relaunch.
@@ -16,11 +16,11 @@ const decodeGrant = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.NullOr
 
 export async function readVoiceGrant(): Promise<VoiceGrant | null> {
   try {
-    const raw = t3Platform().getSecureItem(KEY);
+    const raw = harpiaPlatform().getSecureItem(KEY);
     if (!raw) return null;
     const grant = decodeGrant(raw);
     if (!grant) return null;
-    const marker = await t3Platform().readCacheFile(MARKER_FILE);
+    const marker = await harpiaPlatform().readCacheFile(MARKER_FILE);
     return marker === grant.id ? grant : null;
   } catch {
     return null;
@@ -29,16 +29,16 @@ export async function readVoiceGrant(): Promise<VoiceGrant | null> {
 
 export async function writeVoiceGrant(grant: VoiceGrant | null): Promise<void> {
   try {
-    await t3Platform().writeCacheFile(MARKER_FILE, grant?.id ?? "");
+    await harpiaPlatform().writeCacheFile(MARKER_FILE, grant?.id ?? "");
   } catch (cause) {
     try {
-      t3Platform().setSecureItem(KEY, "null");
+      harpiaPlatform().setSecureItem(KEY, "null");
     } catch {}
     if (grant) throw cause;
     return;
   }
   try {
-    t3Platform().setSecureItem(KEY, JSON.stringify(grant));
+    harpiaPlatform().setSecureItem(KEY, JSON.stringify(grant));
   } catch (cause) {
     if (grant) throw cause;
   }

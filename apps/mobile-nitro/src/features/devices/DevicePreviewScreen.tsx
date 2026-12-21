@@ -15,7 +15,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { harpiaPlatform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { deviceEnvironment, useDeviceHubAccess } from "../../state/device.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -93,7 +93,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
   useEffect(() => {
     if (!focused || !foreground) return;
     const shaken = createShakeDetector();
-    const platform = t3Platform();
+    const platform = harpiaPlatform();
     platform.setAccelerometerListener((x, y, z, timestamp) => {
       if (!shaken({ x, y, z, timestamp })) return;
       impactHaptic();

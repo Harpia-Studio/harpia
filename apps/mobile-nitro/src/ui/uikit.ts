@@ -1,25 +1,25 @@
-import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
+import { type ImageViewerItem, HarpiaUIKit } from "app-harpiauikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { m } from "../i18n/messages.ts";
-import { copyText as copyPlatformText, t3Platform } from "../platform/native.ts";
+import { copyText as copyPlatformText, harpiaPlatform } from "../platform/native.ts";
 
-let native: T3UIKit | undefined;
+let native: HarpiaUIKit | undefined;
 
 export function dismissKeyboard(): void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   native.dismiss();
 }
 
 export function isListScrolling(): boolean {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   return native.isListScrolling();
 }
 
 export function waitForScrollIdle(): Promise<void> {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   return native.waitForScrollIdle();
 }
 
@@ -28,30 +28,30 @@ export function chooseOption(
   title: string,
   options: ReadonlyArray<{ readonly title: string; readonly selected: boolean }>,
 ): Promise<number> {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   return native.chooseOption(title, [...options]);
 }
 
-/** See T3UIKit.setAlertButtonTitles. */
+/** See HarpiaUIKit.setAlertButtonTitles. */
 export function setAlertButtonTitles(cancel: string, ok: string): void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   native.setAlertButtonTitles(cancel, ok);
 }
 
-/** See T3UIKit.installComposeTab: the compose button that floats beside the tab bar. */
+/** See HarpiaUIKit.installComposeTab: the compose button that floats beside the tab bar. */
 export function installComposeTab(
   title: string,
   systemImage: string,
   selectedSystemImages: ReadonlyArray<string>,
   onPress: () => void,
 ): void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   native.installComposeTab(title, systemImage, [...selectedSystemImages], onPress);
 }
 
-/** See T3UIKit.rasterizeSvg: PNG bytes for SVG source, which Nitro's Image cannot decode. */
+/** See HarpiaUIKit.rasterizeSvg: PNG bytes for SVG source, which Nitro's Image cannot decode. */
 export function rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffer> {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   return native.rasterizeSvg(svg, pixelSize);
 }
 
@@ -61,7 +61,7 @@ export function presentImageViewer(
   selectedIndex: number,
   onDismiss: () => void,
 ): void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   const position = "{position}";
   const total = "{total}";
   native.presentImageViewer(
@@ -84,13 +84,13 @@ export function presentImageViewer(
 
 /** Delivers the open gallery a URL that was still resolving; an empty one marks the page failed. */
 export function updateImageViewer(index: number, url: string): void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   native.updateImageViewer(index, url);
 }
 
 /** A video's first frame as JPEG bytes, for an inline player's poster. */
 export function videoPoster(url: string, maxEdge: number): Promise<ArrayBuffer> {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   return native.videoPoster(url, maxEdge);
 }
 
@@ -105,7 +105,7 @@ export function showAlert(
   message: string,
   actions: ReadonlyArray<AlertAction> = [],
 ): Promise<number> {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   return native.alert(
     title,
     message,
@@ -128,14 +128,14 @@ export async function confirmAlert(input: {
 }
 
 export async function showCameraError(title: string): Promise<void> {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   if (Platform.OS === "ios" && native.cameraPermission() === "denied") {
     const open = await confirmAlert({
       title: m(msg("Camera access needed")),
       message: m(msg("Camera access was denied for this app. Open Settings to enable it.")),
       confirmTitle: m(msg("Open Settings")),
     });
-    if (open) t3Platform().openAppSettings();
+    if (open) harpiaPlatform().openAppSettings();
     return;
   }
   alert(title, m(msg("Could not open the camera.")));
@@ -153,7 +153,7 @@ export function confirm(input: {
   readonly confirmText: string;
   readonly destructive?: boolean;
 }): Promise<boolean> {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   return native.confirm(input.title, input.message, input.confirmText, input.destructive ?? false);
 }
 
@@ -163,12 +163,12 @@ export function prompt(input: {
   readonly initialValue: string;
   readonly confirmText: string;
 }): Promise<string | undefined> {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   return native.prompt(input.title, input.initialValue, input.confirmText);
 }
 
 /**
- * See T3UIKit.promptSecrets: masked fields kept out of autofill and password saving. Resolves the
+ * See HarpiaUIKit.promptSecrets: masked fields kept out of autofill and password saving. Resolves the
  * values in field order, or undefined when cancelled. Send them on and drop them; never store them.
  */
 export async function promptSecrets(input: {
@@ -181,7 +181,7 @@ export async function promptSecrets(input: {
   }>;
   readonly confirmText: string;
 }): Promise<ReadonlyArray<string> | undefined> {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   return native.promptSecrets(input.title, input.message, [...input.fields], input.confirmText);
 }
 
@@ -211,7 +211,7 @@ export function pickDate(input: {
   readonly initial: Date;
   readonly minimum: Date;
 }): Promise<string | undefined> {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   return native.pickDate(
     input.title,
     input.confirmText,
@@ -222,7 +222,7 @@ export function pickDate(input: {
 
 let toastToken = 0;
 
-/** See T3UIKit.showToast. Returns a disposer that hides the toast only if it is still current. */
+/** See HarpiaUIKit.showToast. Returns a disposer that hides the toast only if it is still current. */
 export function showToast(input: {
   readonly message: string;
   readonly actionTitle: string;
@@ -230,7 +230,7 @@ export function showToast(input: {
   readonly onAction: () => void;
   readonly onDismiss: () => void;
 }): () => void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   const token = ++toastToken;
   native.showToast(
     input.message,
@@ -252,58 +252,58 @@ export function showToast(input: {
 
 export function hideToast(): void {
   toastToken += 1;
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   native.hideToast();
 }
 
-/** See T3UIKit.preloadSymbols. */
+/** See HarpiaUIKit.preloadSymbols. */
 export function preloadSymbols(
   symbols: ReadonlyArray<{ readonly name: string; readonly size: number; readonly color: string }>,
 ): void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   native.preloadSymbols([...symbols]);
 }
 
-/** See T3UIKit's frame hitch recording: dropped frames and the list binds inside them. */
+/** See HarpiaUIKit's frame hitch recording: dropped frames and the list binds inside them. */
 export const hitchRecorder = {
-  isOn: (): boolean => (native ??= new T3UIKit()).isHitchRecording(),
-  set: (enabled: boolean): void => (native ??= new T3UIKit()).setHitchRecording(enabled),
-  report: (): string => (native ??= new T3UIKit()).hitchReport(),
-  clear: (): void => (native ??= new T3UIKit()).clearHitches(),
+  isOn: (): boolean => (native ??= new HarpiaUIKit()).isHitchRecording(),
+  set: (enabled: boolean): void => (native ??= new HarpiaUIKit()).setHitchRecording(enabled),
+  report: (): string => (native ??= new HarpiaUIKit()).hitchReport(),
+  clear: (): void => (native ??= new HarpiaUIKit()).clearHitches(),
 };
 
 export function impactHaptic(): void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   native.impactHaptic();
 }
 
-/** See T3UIKit.setFocusedTextSelection: places the focused input's caret after a `setText`. */
+/** See HarpiaUIKit.setFocusedTextSelection: places the focused input's caret after a `setText`. */
 export function setFocusedTextSelection(start: number, end: number = start): void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   native.setFocusedTextSelection(start, end);
 }
 
-/** See T3UIKit.setComposeTabHidden: hides the floating tab bar while a tab has a screen pushed. */
+/** See HarpiaUIKit.setComposeTabHidden: hides the floating tab bar while a tab has a screen pushed. */
 export function setComposeTabHidden(hidden: boolean): void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   native.setComposeTabHidden(hidden);
 }
 
-/** See T3UIKit.setAndroidNavigationStyle: syncs the native chrome palette. */
+/** See HarpiaUIKit.setAndroidNavigationStyle: syncs the native chrome palette. */
 export function setAndroidNavigationStyle(style: string): void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   native.setAndroidNavigationStyle(style);
 }
 
-/** See T3UIKit.chromePosture. */
+/** See HarpiaUIKit.chromePosture. */
 export function getChromePosture(): string {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   return native.chromePosture();
 }
 
-/** See T3UIKit.setOnChromePostureChanged. */
+/** See HarpiaUIKit.setOnChromePostureChanged. */
 export function setOnChromePostureChanged(listener: ((posture: string) => void) | undefined): void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   native.setOnChromePostureChanged(listener);
 }
 
@@ -314,7 +314,7 @@ export function confirmAction(input: {
   readonly actionTitle: string;
   readonly destructive?: boolean;
 }): Promise<boolean> {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   return native.confirm(
     input.title,
     input.message ?? "",
@@ -330,13 +330,13 @@ export function copyText(text: string): void {
 
 /** The system share sheet for a link. */
 export function shareUrl(url: string): void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   native.shareURL(url);
 }
 
 /** The system share sheet for bytes as a file; resolves whether the user shared or saved it. */
 export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean> {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   return native.shareFile(Base64.encode(bytes), fileName);
 }
 
@@ -366,20 +366,20 @@ export function saveToMediaLibrary(
   name: string,
   toastMessage = "",
 ): Promise<void> {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   return native.saveToMediaLibrary(url, baseMimeType(mimeType), name, toastMessage);
 }
 
-/** See T3UIKit.setHardwareKeyboardCommands. */
+/** See HarpiaUIKit.setHardwareKeyboardCommands. */
 export function setHardwareKeyboardCommands(
   enabledCommands: ReadonlyArray<string>,
   onCommand: ((command: string) => void) | undefined,
 ): void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   native.setHardwareKeyboardCommands([...enabledCommands], onCommand);
 }
 
-/** See T3UIKit.showVoicePill. */
+/** See HarpiaUIKit.showVoicePill. */
 export function showVoicePill(input: {
   readonly phase: string;
   readonly label: string;
@@ -390,7 +390,7 @@ export function showVoicePill(input: {
   readonly onStop: () => void;
   readonly onRetry: () => void;
 }): void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   native.showVoicePill(
     input.phase,
     input.label,
@@ -403,8 +403,8 @@ export function showVoicePill(input: {
   );
 }
 
-/** See T3UIKit.hideVoicePill. */
+/** See HarpiaUIKit.hideVoicePill. */
 export function hideVoicePill(): void {
-  native ??= new T3UIKit();
+  native ??= new HarpiaUIKit();
   native.hideVoicePill();
 }

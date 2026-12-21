@@ -64,7 +64,7 @@ const signed = (keys: Keys, typ: string, extra: object) =>
   Effect.map(DateTime.now, (now) => {
     const iat = Math.floor(now.epochMilliseconds / 1_000);
     const base = {
-      iss: `t3-env:${ENV}`,
+      iss: `harpia-env:${ENV}`,
       aud: RELAY,
       sub: ENV,
       jti: NodeCrypto.randomUUID(),
@@ -210,7 +210,7 @@ function makeHarness() {
                 providerKind: "cloudflare_tunnel" as const,
               },
               endpointRuntime: null,
-              environmentCredential: "t3env_secret",
+              environmentCredential: "harpiaenv_secret",
             };
           }),
       });

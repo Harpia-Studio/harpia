@@ -27,8 +27,8 @@ describe("Policy MCP toolkit", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-mcp-" });
-          const configLayer = ServerConfig.layerTest(tempDir, { prefix: "t3-policy-mcp-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-policy-mcp-" });
+          const configLayer = ServerConfig.layerTest(tempDir, { prefix: "harpia-policy-mcp-" });
           const secretStoreLayer = ServerSecretStore.layer.pipe(
             Layer.provide(configLayer),
             Layer.provide(NodeCrypto.layerSecureRandom),

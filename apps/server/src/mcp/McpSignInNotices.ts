@@ -14,8 +14,8 @@ export class McpSignInNotices extends Context.Service<
   McpSignInNotices,
   {
     /**
-     * Shows the thread a Sign in notice for a server T3 holds no usable grant for. The agent's
-     * own client never sees the upstream, so only T3 can ask; once per run, and never for a
+     * Shows the thread a Sign in notice for a server Harpia holds no usable grant for. The agent's
+     * own client never sees the upstream, so only Harpia can ask; once per run, and never for a
      * server whose notice the user turned off. `requested` marks the sign-in that finishes a
      * server an agent just added for the user, which always shows.
      */

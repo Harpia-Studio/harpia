@@ -150,7 +150,7 @@ const BASE_SERVER_CONFIG: ServerConfigType = {
     policy: "loopback-browser",
     bootstrapMethods: ["one-time-token"],
     sessionMethods: ["browser-session-cookie", "bearer-access-token"],
-    sessionCookieName: "t3_session",
+    sessionCookieName: "harpia_session",
   },
   cwd: "/workspace/wire-efficiency",
   keybindingsConfigPath: "/workspace/wire-efficiency/keybindings.json",
@@ -544,7 +544,7 @@ function makeRichCommandProjection(): OrchestrationV2ThreadProjection {
     parentCheckpointId: null,
     ordinalWithinScope: 1,
     appRunOrdinal: 1,
-    ref: CheckpointRef.make("refs/t3/checkpoints/cp-1"),
+    ref: CheckpointRef.make("refs/harpia/checkpoints/cp-1"),
     status: "ready",
     files: Array.from({ length: 12 }, (_, index) => ({
       path: `src/changed-${index}.ts`,
@@ -967,10 +967,10 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
   const makeSummary = (number: number): PullRequestSummary => ({
     provider: SourceControlProviderKind.make("github"),
     projectId: PROJECT_ID,
-    repository: "t3tools/harpia",
+    repository: "harpia/harpia",
     number,
     title: `PR #${number}`,
-    url: `https://github.com/t3tools/harpia/pull/${number}`,
+    url: `https://github.com/harpia/harpia/pull/${number}`,
     state: "open",
     headBranch: `feat/pr-${number}`,
     baseBranch: "main",
@@ -998,7 +998,7 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
   const linkedSummaries = createLinkedPullRequestSummaryAtomFamily(runtime);
   const refs = prNumbers.map((number): PullRequestRef => ({
     projectId: PROJECT_ID,
-    repository: "t3tools/harpia",
+    repository: "harpia/harpia",
     number,
   }));
   const atoms = refs.map((input) => linkedSummaries({ environmentId: ENV_ID, input }));
@@ -1020,7 +1020,7 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
           scope: {
             projectId: PROJECT_ID,
             projectIds: [PROJECT_ID],
-            repositories: [{ host: "github.com", repository: "t3tools/harpia" }],
+            repositories: [{ host: "github.com", repository: "harpia/harpia" }],
             reference: refs[0],
           },
           reason: "mutation",

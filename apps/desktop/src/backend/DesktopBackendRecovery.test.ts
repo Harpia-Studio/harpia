@@ -104,7 +104,7 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
   () => {
     it("skips the recovery worker only for a missing or empty owner-only directory", async () => {
       await using appData = await NodeFSP.mkdtempDisposable(
-        NodePath.join(NodeOS.tmpdir(), "t3-backend-records-"),
+        NodePath.join(NodeOS.tmpdir(), "harpia-backend-records-"),
       );
       const records = recoveryDirectory(appData.path);
       assert.isTrue(await records.hasNoPendingRecords());
@@ -120,7 +120,7 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
     it("releases a frozen orphan's port and leaves a backend with a live launcher running", async () => {
       await using cleanup = new AsyncDisposableStack();
       const appDataDirectory = await NodeFSP.mkdtemp(
-        NodePath.join(NodeOS.tmpdir(), "t3-backend-recovery-"),
+        NodePath.join(NodeOS.tmpdir(), "harpia-backend-recovery-"),
       );
       cleanup.defer(() => NodeFSP.rm(appDataDirectory, { recursive: true, force: true }));
       // The first launcher records ownership before the home exists.

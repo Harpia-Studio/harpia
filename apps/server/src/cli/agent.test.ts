@@ -80,12 +80,12 @@ function createHarness(options?: {
 
 describe("harpia-agent CLI", () => {
   describe("auth resolution", () => {
-    it("prefers HARPIA_AGENT_TOKEN over T3_ACP_MCP_AUTHORIZATION and normalizes Bearer prefix", () => {
+    it("prefers HARPIA_AGENT_TOKEN over HARPIA_ACP_MCP_AUTHORIZATION and normalizes Bearer prefix", () => {
       const resolved = resolveAgentAuth({
         HARPIA_AGENT_ENDPOINT: "http://127.0.0.1:4000/mcp",
         HARPIA_AGENT_TOKEN: "raw-cli-token",
-        T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:5000/mcp",
-        T3_ACP_MCP_AUTHORIZATION: "Bearer acp-token",
+        HARPIA_ACP_MCP_ENDPOINT: "http://127.0.0.1:5000/mcp",
+        HARPIA_ACP_MCP_AUTHORIZATION: "Bearer acp-token",
       });
 
       expect(resolved).toEqual({
@@ -108,16 +108,16 @@ describe("harpia-agent CLI", () => {
       });
     });
 
-    it("falls back to T3_ACP_MCP_ENDPOINT and T3_ACP_MCP_AUTHORIZATION when HARPIA_AGENT_* is absent", () => {
+    it("falls back to HARPIA_ACP_MCP_ENDPOINT and HARPIA_ACP_MCP_AUTHORIZATION when HARPIA_AGENT_* is absent", () => {
       const resolved = resolveAgentAuth({
-        T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:5000/mcp",
-        T3_ACP_MCP_AUTHORIZATION: "Bearer acp-fallback",
+        HARPIA_ACP_MCP_ENDPOINT: "http://127.0.0.1:5000/mcp",
+        HARPIA_ACP_MCP_AUTHORIZATION: "Bearer acp-fallback",
       });
 
       expect(resolved).toEqual({
         endpoint: "http://127.0.0.1:5000/mcp",
         authorization: "Bearer acp-fallback",
-        tokenSource: "T3_ACP_MCP_AUTHORIZATION",
+        tokenSource: "HARPIA_ACP_MCP_AUTHORIZATION",
       });
     });
 

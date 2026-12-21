@@ -297,9 +297,9 @@ describe("ACP Registry probe", () => {
             args: [mockAgentPath],
             env: {
               ...process.env,
-              T3_ACP_SESSION_LIFECYCLE: "1",
-              T3_ACP_AUTH_METHOD_ID: "mock-login",
-              T3_ACP_LIST_ADDITIONAL_DIRECTORY: "/tmp/extra ",
+              HARPIA_ACP_SESSION_LIFECYCLE: "1",
+              HARPIA_ACP_AUTH_METHOD_ID: "mock-login",
+              HARPIA_ACP_LIST_ADDITIONAL_DIRECTORY: "/tmp/extra ",
             },
           },
         }),
@@ -365,9 +365,9 @@ describe("ACP Registry probe", () => {
                 args: [mockAgentPath],
                 env: {
                   ...process.env,
-                  T3_ACP_V2_MANAGEMENT: "1",
-                  T3_ACP_REQUEST_LOG_PATH: requestLogPath,
-                  ...(deleteOutcome === "fails" ? { T3_ACP_FAIL_DELETE_SESSION: "1" } : {}),
+                  HARPIA_ACP_V2_MANAGEMENT: "1",
+                  HARPIA_ACP_REQUEST_LOG_PATH: requestLogPath,
+                  ...(deleteOutcome === "fails" ? { HARPIA_ACP_FAIL_DELETE_SESSION: "1" } : {}),
                 },
               },
             }),
@@ -425,11 +425,11 @@ describe("ACP Registry probe", () => {
                     args: [mockAgentPath],
                     env: {
                       ...process.env,
-                      T3_ACP_SESSION_LIFECYCLE: "1",
-                      T3_ACP_V2_MANAGEMENT: "1",
-                      T3_ACP_REQUEST_LOG_PATH: requestLogPath,
-                      T3_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Migrate Sessions to Postgres"}',
-                      T3_ACP_OMIT_MODEL_OPTIONS: omitModelOptions ? "1" : "0",
+                      HARPIA_ACP_SESSION_LIFECYCLE: "1",
+                      HARPIA_ACP_V2_MANAGEMENT: "1",
+                      HARPIA_ACP_REQUEST_LOG_PATH: requestLogPath,
+                      HARPIA_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Migrate Sessions to Postgres"}',
+                      HARPIA_ACP_OMIT_MODEL_OPTIONS: omitModelOptions ? "1" : "0",
                     },
                   },
                 }),
@@ -493,9 +493,9 @@ describe("ACP Registry probe", () => {
                 args: [mockAgentPath],
                 env: {
                   ...process.env,
-                  T3_ACP_SESSION_LIFECYCLE: "1",
-                  T3_ACP_V2_MANAGEMENT: "1",
-                  T3_ACP_PROMPT_RESPONSE_TEXT: '{"branch":"add-contributing-guide"}',
+                  HARPIA_ACP_SESSION_LIFECYCLE: "1",
+                  HARPIA_ACP_V2_MANAGEMENT: "1",
+                  HARPIA_ACP_PROMPT_RESPONSE_TEXT: '{"branch":"add-contributing-guide"}',
                   ...env,
                 },
               },
@@ -518,10 +518,10 @@ describe("ACP Registry probe", () => {
           ),
         );
 
-      const slowStartup = yield* generateBranchName({ T3_ACP_INITIALIZE_DELAY_MS: "1500" });
+      const slowStartup = yield* generateBranchName({ HARPIA_ACP_INITIALIZE_DELAY_MS: "1500" });
       expect(slowStartup.branch).toBe("add-contributing-guide");
 
-      const slowAnswer = yield* generateBranchName({ T3_ACP_HANG_PROMPT_FOREVER: "1" }).pipe(
+      const slowAnswer = yield* generateBranchName({ HARPIA_ACP_HANG_PROMPT_FOREVER: "1" }).pipe(
         Effect.result,
       );
       expect(slowAnswer).toMatchObject({

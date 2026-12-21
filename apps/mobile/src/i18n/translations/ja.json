@@ -2443,10 +2443,7 @@
   "4453bd64f3953ed4": ["設定フォルダー (例: ", ["path"], ")"],
   "200b118f02777c45": "追加",
   "a7ddc2e3231f2462": "環境を更新",
-  "b7a9f45c51f95881": [
-    ["product"],
-    " をセットアップするには T3 アカウントにサインインしてください。"
-  ],
+  "dabd07190870bd36": ["Sign in to your Harpia account to set up ", ["product"], "."],
   "ec88a8212d95fe67": "今後表示しない",
   "f340e3b7ed882d90": [
     ["connect"],
@@ -2546,8 +2543,44 @@
   "8a8ff278f0e01f14": "クラウド環境を更新",
   "27c4ea0622dd8d08": "まだ接続されている環境はありません。",
   "20fb17df3ae85930": "+ をタップして追加します。",
+  "e6c774f715d65012": "リンク日は不明です",
+  "94faa9bf76c95da8": [["date"], " にリンク"],
+  "d72c13c30407b66f": "マネージドトンネル",
+  "e05efae41456075d": "アクティビティの公開のみ",
+  "f86e7e678621647e": "マシンを追加できませんでした",
+  "8b883c038d6b98a6": "マシンを拒否できませんでした",
+  "c8b8bfa02ce2575d": "参加を待っているマシン",
+  "9a4c4e1a10272353": ["申告: ", ["platform"], " ", ["arch"], "、", ["product"], " ", ["version"]],
+  "e126665a344fb619": ["接続元: ", ["observed"]],
+  "ae12614ead202764": ["リクエスト ", ["time"]],
+  "7edc09b5a4d33940": "マシンにこのコードが表示されている場合のみ追加してください。",
+  "e302302d2510a1fc": "マシンの接続を待っています",
+  "b62ac288a6997417": "このリクエストのキーが一致しません。拒否してください。",
+  "f574e91662aef3a8": "拒否",
+  "01a419e11bbdf6df": "マシンを追加",
+  "899d14ca4313cbfc": "サーバーの登録を解除できませんでした。",
+  "c99e8d1021a90ea8": "サーバーの登録を解除できませんでした",
+  "6f56ff5d7cff7b06": [["message"], "\n\nトレース ID: ", ["traceId"]],
+  "69ab232e17f6e4b2": "登録を解除",
+  "9c8411f7f834de25": "サーバーの登録を解除しますか？",
+  "b6156f7ff674672f": [
+    "「",
+    ["environment"],
+    "」はこのアカウントから削除されます。",
+    ["product"],
+    " のアクセスは取り消され、管理対象のトンネルは削除され、ホストの枠が 1 つ空きます。デバイス上のローカル接続は変更されません。"
+  ],
+  "5bd53cc3c8ecec50": "環境を読み込んでいます",
+  "4c233923f48b1abf": "登録されているサーバーはありません",
+  "a82f6e5f21e1a8d8": [
+    ["product"],
+    " 経由でアクセスするには、サーバーのローカルの設定からリンクしてください。"
+  ],
+  "531e92cd18322177": "登録を解除中…",
+  "ccea560ea29dcb76": "登録済みのサーバー",
+  "42ab8bd084473b95": "このデバイスの接続は設定で管理します。",
   "30744965b7824336": "オフ",
-  "a0027242afc82925": "エージェントは T3 チームにフィードバックを送信しません。",
+  "cbe29670d6b95c78": "Agents send no feedback to the Harpia team.",
   "67b629d0f2dcabdb": "依頼したとき",
   "0c642bfe7530bfda": "依頼すると短いレポートが表示され、承認した場合に送信します。",
   "7649181bd2173f19": "自動",
@@ -2567,9 +2600,9 @@
   "2f50aa20dc2b1bf0": "スレッドグループ",
   "45fa5f7cada5d246": "ウェブ版かデスクトップ版のサイドバーで「グループに追加…」か「グループに移動…」を選びます。「整理」があればその中にあります。フォークとエージェントが開始したスレッドは自動で加わります。サブエージェントは別扱いです。",
   "eaa192350a5a77de": "高速ワークツリーチェックアウト",
-  "852caba091be79ab": "Mac では、すべてのファイルを書き込む代わりに、T3 ホームフォルダーにキャッシュしたチェックアウトから新しいワークツリーを複製します。できない場合は Git の通常のチェックアウトを使います。オフにするとキャッシュは削除されます。",
+  "5431b94c9dc1c88a": "On a Mac, clone new worktrees from a checkout cached in the Harpia home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "bfe8496c33b2169d": "バックグラウンド圧縮",
-  "6bcab932555ed08c": "レポートは T3 チームに送信されます。依頼したレポートは、最近のターンの概要とともに、まずカードで表示されます。レポートの対象となるターンのメッセージ本文を加えるには、そこで「会話を含める」をオンにします。",
+  "59e550fc9b080213": "Reports go to the Harpia team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "e16a9dad2a2b646f": "ベータ機能を試すには環境を接続してください。",
   "115808deb6cce3ae": "ベータ: エージェントのフィードバック",
   "0679c5c182b11ff5": ["ベータ: エージェントのフィードバック · ", ["label"]],
@@ -3302,42 +3335,6 @@
     ["scope"],
     " に新しい Issue を作成します。"
   ],
-  "e6c774f715d65012": "リンク日は不明です",
-  "94faa9bf76c95da8": [["date"], " にリンク"],
-  "d72c13c30407b66f": "マネージドトンネル",
-  "e05efae41456075d": "アクティビティの公開のみ",
-  "f86e7e678621647e": "マシンを追加できませんでした",
-  "8b883c038d6b98a6": "マシンを拒否できませんでした",
-  "c8b8bfa02ce2575d": "参加を待っているマシン",
-  "9a4c4e1a10272353": ["申告: ", ["platform"], " ", ["arch"], "、", ["product"], " ", ["version"]],
-  "e126665a344fb619": ["接続元: ", ["observed"]],
-  "ae12614ead202764": ["リクエスト ", ["time"]],
-  "7edc09b5a4d33940": "マシンにこのコードが表示されている場合のみ追加してください。",
-  "e302302d2510a1fc": "マシンの接続を待っています",
-  "b62ac288a6997417": "このリクエストのキーが一致しません。拒否してください。",
-  "f574e91662aef3a8": "拒否",
-  "01a419e11bbdf6df": "マシンを追加",
-  "899d14ca4313cbfc": "サーバーの登録を解除できませんでした。",
-  "c99e8d1021a90ea8": "サーバーの登録を解除できませんでした",
-  "6f56ff5d7cff7b06": [["message"], "\n\nトレース ID: ", ["traceId"]],
-  "69ab232e17f6e4b2": "登録を解除",
-  "9c8411f7f834de25": "サーバーの登録を解除しますか？",
-  "b6156f7ff674672f": [
-    "「",
-    ["environment"],
-    "」はこのアカウントから削除されます。",
-    ["product"],
-    " のアクセスは取り消され、管理対象のトンネルは削除され、ホストの枠が 1 つ空きます。デバイス上のローカル接続は変更されません。"
-  ],
-  "5bd53cc3c8ecec50": "環境を読み込んでいます",
-  "4c233923f48b1abf": "登録されているサーバーはありません",
-  "a82f6e5f21e1a8d8": [
-    ["product"],
-    " 経由でアクセスするには、サーバーのローカルの設定からリンクしてください。"
-  ],
-  "531e92cd18322177": "登録を解除中…",
-  "ccea560ea29dcb76": "登録済みのサーバー",
-  "42ab8bd084473b95": "このデバイスの接続は設定で管理します。",
   "a7a73f7a39f6790a": "One line",
   "68a4c492229c25be": "Wrap to two lines",
   "410063bc7b926619": "アイコンと名前",
@@ -3775,8 +3772,8 @@
   "334d39ccc4da3883": "値を安全に入力",
   "60bdf5a1798475b3": "安全に入力",
   "11635de46626cc0f": "拒否",
-  "40a7e6fe2f6fce24": "T3 チームへのフィードバック",
-  "04c01f2b2fd9f85e": "このレポートを T3 チームに送信しますか？",
+  "d13e82fbbc4c3897": "Feedback for the Harpia team",
+  "c9af68f320f20395": "Send this report to the Harpia team?",
   "b8cf226928423636": "この内容だけがこのマシンから送信されます。「送信」をタップするまで何も送信されません。",
   "840a2c62208b6191": "会話を含める",
   "3edaf4f782a485b3": "このマシンでエージェントを実行できる人だけが、送信または拒否できます。",
@@ -7441,7 +7438,7 @@
   "a5d0450a81e31cfa": "シークレットを貼り付け",
   "5b9acf8a434c232e": "安全に保存し、非公開にしました",
   "383ec0d25615ca90": [["example"], " のような 1Password の参照を使用してください。"],
-  "13a7535846656262": ["Use a T3 Local Vault reference like ", ["example"], "."],
+  "61427d273c112b14": ["Use a Harpia Local Vault reference like ", ["example"], "."],
   "6e0ac92f285866e9": ["このサーバーでは利用できません: ", ["hint"]],
   "a033a865a7861bfe": [["account"], " として認証済み · ", ["detail"]],
   "c0012a8eed24d513": [["account"], " として認証済み"],
@@ -7561,9 +7558,10 @@
   "99764ff16fb386f2": ["このデバイスには ", ["host"], " にアクセスする権限がありません"],
   "995871ff74237430": ["Harpia on ", ["host"], " did not accept this device"],
   "875080db94a7cb76": ["Harpia on ", ["host"], " did not answer"],
-  "bb54c41bcdcd711b": [
+  "40bb4dabe5e45e2b": [
+    "On ",
     ["host"],
-    " で [設定] > [共有とアクセス] を確認するか、`t3 connect status` を実行してください。"
+    ", check Settings > Sharing & access or run `harpia connect status`."
   ],
   "e30e2c61e4201d31": "Connect this device to the internet. Harpia reconnects on its own.",
   "8b01d29c4e679fe9": "Wait a moment. Harpia retries on its own.",
@@ -7578,12 +7576,12 @@
     ["host"],
     " に接続済みのデバイスで [設定] > [共有とアクセス] を開き、このデバイスを承認してください。"
   ],
-  "f3e316ff9ac84c8f": [
-    "または ",
-    ["host"],
-    " で `t3 auth connect-device approve ",
+  "adec9e4228e3c2f2": [
+    "Or run `harpia auth connect-device approve ",
     ["code"],
-    "` を実行してください。"
+    "` on ",
+    ["host"],
+    "."
   ],
   "575ae0d83b8d7f7b": ["Update Harpia on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
@@ -7858,15 +7856,6 @@
     ["reason"],
     ")。"
   ],
-  "0d0fd8d741a8cd4f": [
-    "Relay refused the link: this account already has its maximum of ",
-    ["maxTunnels"],
-    " managed tunnels. Unlink an environment, or link a paid T3 Chat account in your Harpia Connect account settings on web or desktop. Pro raises the default limit to ",
-    ["pro"],
-    " and Premier to ",
-    ["premier"],
-    "."
-  ],
   "393dd3ea657c1ffd": [
     "リレーがリンクを拒否しました: このアカウントのマネージドトンネルはすでに上限の ",
     ["maxTunnels"],
@@ -7901,9 +7890,6 @@
   "fb761922741fe1c4": "リレーのモバイルデバイス登録解除がタイムアウトしました。",
   "3f2f592f75954336": "リレーのライブアクティビティ登録がタイムアウトしました。",
   "0cf612f686bb2491": "リレーのエージェントアクティビティのスナップショットがタイムアウトしました。",
-  "aac81e62cf8cd19b": "リレーの T3 Chat リンクの検索がタイムアウトしました。",
-  "fd16edb8e14be650": "リレーの T3 Chat リンクのリクエストがタイムアウトしました。",
-  "3757a7e7e6614061": "リレーの T3 Chat リンク解除がタイムアウトしました。",
   "ee5ae0984a30bebf": "マシンリクエストの読み込みがタイムアウトしました。",
   "d9496b9763a7f3b3": "マシンの追加がタイムアウトしました。",
   "54466884913fc9fd": "マシンの拒否がタイムアウトしました。",
@@ -7932,12 +7918,6 @@
   "ec24a20f52d9a3a9": "リレーにライブアクティビティを登録できませんでした:",
   "3b970dd08cd01ad7": "リレーのエージェントアクティビティのスナップショットを読み取れませんでした。",
   "07e22f29bc10acdc": "リレーのエージェントアクティビティのスナップショットを読み取れませんでした:",
-  "63e5559bcec057a3": "リンクされた T3 Chat アカウントを読み取れませんでした。",
-  "023665709a4a8cce": "リンクされた T3 Chat アカウントを読み取れませんでした:",
-  "95d4efeeb910db27": "T3 Chat のリンクを開始できませんでした。",
-  "2a84feba2a5a0f50": "T3 Chat のリンクを開始できませんでした:",
-  "2574c185a04794cc": "T3 Chat アカウントのリンクを解除できませんでした。",
-  "9aede2e3f482a399": "T3 Chat アカウントのリンクを解除できませんでした:",
   "3fee85a44fb6e14e": "マシンリクエストを読み込めませんでした。",
   "56aab9a5adf8bd92": "マシンリクエストを読み込めませんでした:",
   "64d07c90396d11ae": "マシンを追加できませんでした。",
@@ -7951,8 +7931,6 @@
   "a93b964c5e6b0d16": "Timed out obtaining the Harpia Connect session token.",
   "5bd398463b531a83": "The Harpia Connect session token is unavailable.",
   "5f6edbc067cda85c": "Sign in to Harpia Connect before deregistering an environment.",
-  "4bbf22d1a2446592": "Sign in to Harpia Connect before linking T3 Chat.",
-  "5de37c6f895d7e48": "Sign in to Harpia Connect before unlinking T3 Chat.",
   "025fff937e1fcc34": "Sign in to Harpia Connect before adding or rejecting a machine.",
   "c824795427a9618b": "Sign in to Harpia Connect before loading relay data.",
   "ff3234e4ab42df74": "Could not load Harpia Connect data.",
@@ -8035,7 +8013,7 @@
   "805d4132c9755233": "バージョンはまだ確認されていません。ホストに再接続してバージョンを確認してください。",
   "ee8f10f9673d9aa2": "更新を保留中です。必要なツールは次回使用時に自動的にインストールされます。ホストにはネットワーク接続が必要です。古いインストールはフォールバックとして使用されません。",
   "97ecf466ac79272d": "必要なツールは必要に応じて自動的にインストールされます。バージョンの確認では何もインストールや起動はしません。",
-  "6f99299bcc321604": "この環境の T3 サーバーは、自身とその SSH ホストのデバイスツールのバージョンを決定します。新しいツールのバージョンを受け取るには、そのサーバーを更新してください。ブラウザーやモバイルアプリだけを更新しても、リモートサーバーは更新されません。",
+  "7f26d494ee8d118c": "This environment's Harpia server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "環境リクエストを認可するための DPoP 署名者がありません。",
   "1cc3606699b32265": "環境リクエストの認可証明を作成できませんでした。",
   "b99d23b1147d1483": "環境リクエストに使えるリレーの認可サービスがありません。",
@@ -8315,20 +8293,20 @@
   "bc5b3e98befaf0e5": ["環境 ", ["environmentId"], " はオフラインです。"],
   "a73d2c3ed489108b": ["環境 ", ["environmentId"], " はブロックされています。"],
   "c1600e511e771dce": ["環境 ", ["environmentId"], " は接続されていません。"],
-  "90164b8a5bf68c9f": [
-    "サーバーが t3@",
+  "f9442073f9f4d251": [
+    "Could not confirm that the server resumed on harpia@",
     ["version"],
-    " で再開したことを確認できませんでした。更新の結果を確認するには再接続してください。"
+    ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": [
-    "サーバーが再起動を受け付ける前に t3@",
+  "aaa295ccb31c003b": [
+    "The harpia@",
     ["version"],
-    " の更新が終了しました。"
+    " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "デスクトップアプリは準備済みの更新をインストールせずに再開しました。",
-  "a39fc2719a7760d6": ["t3@", ["version"], " の更新が確定しました。"],
-  "94a4108f41bb9fa7": ["t3@", ["version"], " の更新はロールバックされました。"],
-  "b0e78051d0f50f7d": ["t3@", ["version"], " の更新に失敗しました。"],
+  "3c6833939712a440": ["The harpia@", ["version"], " update committed."],
+  "69e5b99596067692": ["The harpia@", ["version"], " update rolled-back."],
+  "ea9e358be7b4407d": ["The harpia@", ["version"], " update failed."],
   "271334d88b8554f9": "サーバーの更新に失敗しました。",
   "65a0c52354e19a48": [
     "この ",
@@ -9179,87 +9157,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "e0ba75730d77734e": [
     [
       "status",
       "select",
       {
-        "completed": "T3 スレッドを作成しました",
-        "declined": "T3 スレッドの作成は拒否されました",
-        "failed": "T3 スレッドを作成できませんでした",
-        "inProgress": "T3 スレッドを作成しています",
-        "other": "T3 スレッドを作成しています",
-        "stopped": "T3 スレッドの作成を中止しました"
+        "completed": "Created Harpia threads",
+        "declined": "Declined to create Harpia threads",
+        "failed": "Failed to create Harpia threads",
+        "inProgress": "Creating Harpia threads",
+        "other": "Creating Harpia threads",
+        "stopped": "Stopped creating Harpia threads"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "4415474432a54f8f": [
     [
       "status",
       "select",
       {
-        "completed": "T3 スレッドを開始しました",
-        "declined": "T3 スレッドの開始は拒否されました",
-        "failed": "T3 スレッドを開始できませんでした",
-        "inProgress": "T3 スレッドを開始しています",
-        "other": "T3 スレッドを開始しています",
-        "stopped": "T3 スレッドの開始を中止しました"
+        "completed": "Started a Harpia thread",
+        "declined": "Declined to start a Harpia thread",
+        "failed": "Failed to start a Harpia thread",
+        "inProgress": "Starting a Harpia thread",
+        "other": "Starting a Harpia thread",
+        "stopped": "Stopped starting a Harpia thread"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "f7934093a8f2a5bd": [
     [
       "status",
       "select",
       {
-        "completed": "T3 スレッドを一覧表示しました",
-        "declined": "T3 スレッドの一覧表示は拒否されました",
-        "failed": "T3 スレッドを一覧表示できませんでした",
-        "inProgress": "T3 スレッドを一覧表示しています",
-        "other": "T3 スレッドを一覧表示しています",
-        "stopped": "T3 スレッドの一覧表示を中止しました"
+        "completed": "Listed Harpia threads",
+        "declined": "Declined to list Harpia threads",
+        "failed": "Failed to list Harpia threads",
+        "inProgress": "Listing Harpia threads",
+        "other": "Listing Harpia threads",
+        "stopped": "Stopped listing Harpia threads"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "79918dff4866fb5d": [
     [
       "status",
       "select",
       {
-        "completed": "T3 スレッドを読み取りました",
-        "declined": "T3 スレッドの読み取りは拒否されました",
-        "failed": "T3 スレッドを読み取れませんでした",
-        "inProgress": "T3 スレッドを読み取っています",
-        "other": "T3 スレッドを読み取っています",
-        "stopped": "T3 スレッドの読み取りを中止しました"
+        "completed": "Read a Harpia thread",
+        "declined": "Declined to read a Harpia thread",
+        "failed": "Failed to read a Harpia thread",
+        "inProgress": "Reading a Harpia thread",
+        "other": "Reading a Harpia thread",
+        "stopped": "Stopped reading a Harpia thread"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "fe0eec9b1d3f6895": [
     [
       "status",
       "select",
       {
-        "completed": "T3 スレッドに送信しました",
-        "declined": "T3 スレッドへの送信は拒否されました",
-        "failed": "T3 スレッドに送信できませんでした",
-        "inProgress": "T3 スレッドに送信しています",
-        "other": "T3 スレッドに送信しています",
-        "stopped": "T3 スレッドへの送信を中止しました"
+        "completed": "Sent to a Harpia thread",
+        "declined": "Declined to send to a Harpia thread",
+        "failed": "Failed to send to a Harpia thread",
+        "inProgress": "Sending to a Harpia thread",
+        "other": "Sending to a Harpia thread",
+        "stopped": "Stopped sending to a Harpia thread"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "1944885a25e468f5": [
     [
       "status",
       "select",
       {
-        "completed": "T3 スレッドを待機しました",
-        "declined": "T3 スレッドの待機は拒否されました",
-        "failed": "T3 スレッドを待機できませんでした",
-        "inProgress": "T3 スレッドを待っています",
-        "other": "T3 スレッドを待っています",
-        "stopped": "T3 スレッドの待機を中止しました"
+        "completed": "Waited for a Harpia thread",
+        "declined": "Declined to wait for a Harpia thread",
+        "failed": "Failed to wait for a Harpia thread",
+        "inProgress": "Waiting for a Harpia thread",
+        "other": "Waiting for a Harpia thread",
+        "stopped": "Stopped waiting for a Harpia thread"
       }
     ]
   ],
@@ -9291,17 +9269,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "d3e857afac820ed8": [
     [
       "status",
       "select",
       {
-        "completed": "T3 スレッドの中断をリクエストしました",
-        "declined": "T3 スレッドの中断は拒否されました",
-        "failed": "T3 スレッドを中断できませんでした",
-        "inProgress": "T3 スレッドを中断しています",
-        "other": "T3 スレッドを中断しています",
-        "stopped": "T3 スレッドの中断を中止しました"
+        "completed": "Requested an interrupt of a Harpia thread",
+        "declined": "Declined to interrupt a Harpia thread",
+        "failed": "Failed to interrupt a Harpia thread",
+        "inProgress": "Interrupting a Harpia thread",
+        "other": "Interrupting a Harpia thread",
+        "stopped": "Stopped interrupting a Harpia thread"
       }
     ]
   ],
@@ -9991,17 +9969,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "6b5dcb6bbe50f7c3": [
     [
       "status",
       "select",
       {
-        "completed": "T3 スレッドのメタデータを更新しました",
-        "declined": "T3 スレッドのメタデータの更新は拒否されました",
-        "failed": "T3 スレッドのメタデータを更新できませんでした",
-        "inProgress": "T3 スレッドのメタデータを更新しています",
-        "other": "T3 スレッドのメタデータを更新しています",
-        "stopped": "T3 スレッドのメタデータの更新を中止しました"
+        "completed": "Updated Harpia thread metadata",
+        "declined": "Declined to update Harpia thread metadata",
+        "failed": "Failed to update Harpia thread metadata",
+        "inProgress": "Updating Harpia thread metadata",
+        "other": "Updating Harpia thread metadata",
+        "stopped": "Stopped updating Harpia thread metadata"
       }
     ]
   ],
@@ -10609,15 +10587,15 @@
   "40c8e225eed10ca7": "スケジュールタスクを更新",
   "0e50139ae52e8574": "スケジュールタスクを削除",
   "426e688beafeafb5": "シークレットを求める",
-  "65c6ae1b8c479bd9": "T3 スレッドを作成",
-  "0bf893cf81f4d690": "T3 スレッドを開始",
-  "991645bf3b64de7e": "T3 スレッドを一覧表示",
-  "fd3ad10da61be23e": "T3 スレッドを読み取る",
-  "a4ec28193a956093": "T3 スレッドに送信",
-  "aff5dac41c1f2c66": "T3 スレッドを待機",
+  "8b27fa2701e8dc2c": "Create Harpia threads",
+  "be711b255512540e": "Start a Harpia thread",
+  "d0e651ce760da93d": "List Harpia threads",
+  "b5e4238f880f279e": "Read a Harpia thread",
+  "87f02c08893cfc1e": "Send to a Harpia thread",
+  "37ed04959be6dcab": "Wait for a Harpia thread",
   "6c0f36e93d8e8707": "ワークフローを停止",
   "ad9eee7524568002": "バックグラウンドの待機を更新",
-  "19b48fcc52328f1a": "T3 スレッドを中断",
+  "91730fb95d4f6f1d": "Interrupt a Harpia thread",
   "c2df5bdda884d8bc": "スレッドを Git ワークツリーに引き継ぐ",
   "d27ed5407327d529": "スレッドのワークツリーの状態を取得",
   "fc504215ae399b8d": "プレビューブラウザーの状態を取得",
@@ -10664,7 +10642,7 @@
   "b8f026420851a65e": "スレッドの内容を検索",
   "5f92fd5ae0997594": "スレッドの移動を読み取る",
   "51dba0dc3fafe4af": "スレッドを整理",
-  "aabc7679b1936396": "T3 スレッドのメタデータを更新",
+  "51d600289eb86bd0": "Update Harpia thread metadata",
   "bfe15d7f26aa7012": "ワークスペースのブランチを一覧表示",
   "509b376752a0aaac": "プレビュータブを一覧表示",
   "289a225a6b746ff3": "プレビュータブを閉じる",
@@ -10714,10 +10692,10 @@
   "a980ba7a083f3068": "This link names a pull request Harpia cannot read.",
   "7e2a2a42f64ae9aa": "このリンクにはプロンプトがありません。",
   "b1ff7c4bf0fade76": "This link names a repository Harpia cannot read.",
-  "f6dd82054d2c8b75": [
-    "停止すると、",
+  "290e3f45aca45b16": [
+    "After you stop, ",
     ["environment"],
-    " が録音を OpenRouter に送信します。モデルを実行する事業者は OpenRouter が選びます。T3 はデータを保持しないよう求めていますが、OpenRouter アカウントの設定によっては安全のための保持が許可されている場合があります。"
+    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. Harpia requests zero data retention; your OpenRouter account may allow safety retention."
   ],
   "3dddfb8a85fbfab9": [
     "停止すると、",
@@ -11020,6 +10998,7 @@
   "9fe5d463353fda2c": "思考をコピー",
   "a4551afb9f8ca5db": "引用",
   "a64fc1719e73c34e": "ここから読み上げ",
+  "08423c29da470aa7": "メッセージを送信",
   "121f65863c7ba81c": "コピー",
   "7e1af7e45a4afe12": "コードをコピー",
   "d10c9348f818220f": "図のレンダラーを読み込めませんでした。",
@@ -11037,7 +11016,6 @@
   ],
   "53f8c86c48b6c357": "アシスタントの引用",
   "6c2de1d96da46394": "引用を開く",
-  "08423c29da470aa7": "メッセージを送信",
   "a0fc44bac27fef26": "検索",
   "350ec8605ea56527": "このデバイスの言語では、デバイス上での音声文字起こしを利用できません。",
   "8089a2d787dd6276": "デバイス上での音声入力に必要なストレージが不足しています。デバイスの空き容量を増やして再試行してください。",
@@ -11429,12 +11407,12 @@
     }
   },
   "74f0c74e9a204eb0": "Helps the Harpia team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Harpia > Diagnostics.",
-  "53d86c6c1d6bd54c": "マシンにこのコードが表示されている場合のみ追加してください。",
-  "ed5a32eddd489a9d": "マシンの接続を待っています",
-  "60886391b6fa0380": "このリクエストのキーが一致しません。拒否してください。",
   "303f9e0e53a6ce33": [["environment"], " の操作"],
   "380ac33a4ff9f22e": "環境を読み込んでいます",
   "5db99c0d6e154509": "このデバイスの接続は設定で管理します。",
+  "53d86c6c1d6bd54c": "マシンにこのコードが表示されている場合のみ追加してください。",
+  "ed5a32eddd489a9d": "マシンの接続を待っています",
+  "60886391b6fa0380": "このリクエストのキーが一致しません。拒否してください。",
   "b5875c7ea9458719": [
     [
       "count",
@@ -11490,9 +11468,10 @@
   "ce40c21be0818962": "トレース ID をコピーします",
   "c084c4ddc415080e": ["トレース ID ", ["traceId"], " をコピー"],
   "5cfe84c84ebab779": [["environment"], " に接続"],
-  "063bcb497a48e505": [
+  "f00509bb15a0c2b8": [
+    "Create a pairing code on ",
     ["environment"],
-    " の設定 → 共有とアクセス、または `t3 auth pairing create` でペアリングコードを作成し、ここに入力してください。"
+    ", in its Settings → Sharing & access or with `harpia auth pairing create`, and enter it here."
   ],
   "5aecefdf7630f733": "タップしてスキャン",
   "230a7de3117292db": "または管理対象のリレーを使用",
@@ -12621,7 +12600,7 @@
   "c8c52fccfab3ed12": "非アクティブ日数",
   "bd1801b4c1402c9f": "自動で対応済みにするデフォルトが異なります",
   "a39859173ceced06": "作業中と監視中のスレッドを「作業中」セクションにまとめます。対応が必要になると一覧の先頭に戻ります。オンの間、アクティブなスレッドは時刻順に並び、移動できません。",
-  "3a260203f2c67208": "レポートは T3 チームに送信されます。依頼したレポートは、最近のターンの概要とともに、まずカードで表示されます。レポートの対象となるターンのメッセージ本文を加えるには、そこで「会話を含める」をオンにします。",
+  "7aa2fe7219accf59": "Reports go to the Harpia team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "128317b4dd8a716e": [
     "This session cannot view or manage ",
     ["environment"],
@@ -12876,7 +12855,7 @@
   ],
   "cd33167e7c49cac0": "この操作には保存済みのスレッドが必要です。",
   "bd011a70a5d3a000": "プルできませんでした",
-  "4e0710d19dfc2e7e": "このレポートを T3 チームに送信しますか？",
+  "70dfee1cc7490f31": "Send this report to the Harpia team?",
   "bddfc683c21e1362": "この内容だけがこのマシンから送信されます。「送信」をタップするまで何も送信されません。",
   "bf19826f81484328": "会話を含める",
   "ddb7e6f8ce99e657": "このマシンでエージェントを実行できる人だけが、送信または拒否できます。",

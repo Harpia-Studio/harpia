@@ -26,7 +26,7 @@ import {
 import * as ModelCatalog from "@harpia/provider-core/server/ModelCatalog";
 
 const MODEL_MANIFEST_URL =
-  "https://raw.githubusercontent.com/pingdotgg/harpia/main/apps/server/src/provider/model-manifest.json";
+  "https://raw.githubusercontent.com/Harpia-Studio/harpia/main/apps/server/src/provider/model-manifest.json";
 
 const MANIFEST_TTL_MS = 60 * 60 * 1000;
 

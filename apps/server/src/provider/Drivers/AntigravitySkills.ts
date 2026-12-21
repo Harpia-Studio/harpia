@@ -46,8 +46,8 @@ const MAX_INHERIT_DEPTH = 10;
 // Typical frontmatter fits in one chunk, so most skills cost about this much of the scan budget.
 const SKILL_READ_CHUNK_BYTES = 1024;
 const FRONTMATTER_STRIP_PATTERN = /^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)??---[ \t]*(?:\r?\n|$)/;
-const CONTEXT_ENVELOPE_START = '\n\n<t3_context version="1">\n';
-const CONTEXT_ENVELOPE_END = "\n</t3_context>";
+const CONTEXT_ENVELOPE_START = '\n\n<harpia_context version="1">\n';
+const CONTEXT_ENVELOPE_END = "\n</harpia_context>";
 
 const SkillFrontmatter = Schema.Struct({
   name: Schema.optional(Schema.NullOr(Schema.String)),

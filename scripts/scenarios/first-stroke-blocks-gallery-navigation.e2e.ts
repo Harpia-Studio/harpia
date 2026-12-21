@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./harpia.ts";
 
 // A complete 120×80 single-frame GIF, large enough for the drawing gesture.
 const GIF =
@@ -10,9 +10,9 @@ const GIF =
 test(
   "Gallery navigation keeps the image open during the first drawing stroke",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("Image work");
-    await t3.open();
+  async ({ harpia, app, browser, screen }) => {
+    await harpia.project("Image work");
+    await harpia.open();
 
     const input = '[data-chat-composer-form] input[type="file"]';
     await browser.locator(input).waitFor({ state: "attached" });

@@ -1,22 +1,22 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./harpia.ts";
 
 test(
   "A long Markdown preview resolves a reference defined after an indented heading",
   WEB,
-  async ({ t3, app, screen }) => {
+  async ({ harpia, app, screen }) => {
     const markdown =
       "[Release notes][release]\n\n" +
       "Background for this release. ".repeat(180) +
       "\n\n## Appendix\n\n  ### References\n[release]: https://example.com/releases\n";
-    const project = await t3.project("documentation", { "release.md": markdown });
-    const thread = await t3.thread({
+    const project = await harpia.project("documentation", { "release.md": markdown });
+    const thread = await harpia.thread({
       project,
       title: "Release",
       messages: ['See :codex-file-citation{path="release.md"}'],
     });
-    await t3.open(thread);
+    await harpia.open(thread);
 
     await screen.getByRole("button", /^Agent See/).tap();
     await screen.getByRole("link", /^release\.md/).tap();

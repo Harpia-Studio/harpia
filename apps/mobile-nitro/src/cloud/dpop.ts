@@ -33,7 +33,7 @@ const encodePrivateJwk = Schema.encodeEffect(DpopPrivateJwkJson);
 /** Same key as the React Native app, so the format stays interchangeable. */
 export const DPOP_PROOF_KEY_STORAGE_KEY = "harpia.cloud.dpop-proof-key";
 
-/** The native surface this port needs; `T3Platform` implements it with CryptoKit / java.security. */
+/** The native surface this port needs; `HarpiaPlatform` implements it with CryptoKit / java.security. */
 export interface DpopNative {
   getSecureItem(key: string): string | undefined;
   setSecureItem(key: string, value: string): void;

@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["HarpiaComposerEditorModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.harpiacomposereditor.HarpiaComposerEditorModule"]
+  }
+}

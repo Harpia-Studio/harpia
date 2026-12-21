@@ -5,13 +5,13 @@ import * as FileSystem from "effect/FileSystem";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "A confirmed push checks for commits on the branch it names",
   WEB,
-  async ({ t3, app, screen, browser }) => {
-    const project = await t3.project("demo");
+  async ({ harpia, app, screen, browser }) => {
+    const project = await harpia.project("demo");
     const remote = `${project}/../remote.git`;
     const realGit = (await runPromise(run("sh", ["-c", "command -v git"]))).stdout.trim();
     const git = async (...args: string[]) =>
@@ -35,12 +35,12 @@ test(
     );
 
     const input = { project, title: "Push work", messages: ["Start"] };
-    const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
+    const thread = await harpia.thread({ ...input, model: "default" }).catch((error: unknown) => {
       if (!String(error).includes("Model default is not advertised by provider devReplay."))
         throw error;
-      return t3.thread(input);
+      return harpia.thread(input);
     });
-    await t3.open(thread);
+    await harpia.open(thread);
     await screen.getByRole("button", "Git action options").tap();
     await screen.getByRole("menuitem", "Push", { exact: true }).tap();
     const confirm = screen.getByRole("button", "Push to main", { exact: true });

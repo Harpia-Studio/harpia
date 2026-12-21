@@ -8,7 +8,7 @@ JOAO PEDRO VIANA FREITAS LTDA (Joao Pster, CNPJ 50.376.827/0001-72) owns the **H
 
 ## Third-party attribution & non-affiliation
 
-Harpia is an independent, **unofficial fork** based on the MIT-licensed T3 Code source code (`Copyright (c) 2026 T3 Tools Inc.`). Harpia Studio is not affiliated with, endorsed by, sponsored by, or maintained by T3 Tools, Inc. "T3 Code", "T3 Connect", and "T3 Tools" are trademarks of T3 Tools, Inc.
+Harpia is an independent, **unofficial fork** based on the MIT-licensed Harpia source code (`Copyright (c) 2026 Harpia Tools Inc.`). Harpia Studio is not affiliated with, endorsed by, sponsored by, or maintained by Harpia Tools, Inc. "Harpia", "Harpia Connect", and "Harpia Tools" are trademarks of Harpia Tools, Inc.
 
 ## Official Harpia channels
 

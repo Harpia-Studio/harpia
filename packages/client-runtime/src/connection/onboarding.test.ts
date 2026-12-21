@@ -158,7 +158,7 @@ function layerPairingHttp(
             policy: "remote-reachable",
             bootstrapMethods: ["one-time-token"],
             sessionMethods: ["bearer-access-token"],
-            sessionCookieName: "t3_session",
+            sessionCookieName: "harpia_session",
           },
           scopes: sessionScopes,
           sessionMethod: "bearer-access-token",
@@ -696,7 +696,7 @@ describe("pairing directly over Harpia Connect", () => {
         httpBaseUrl: "http://192.168.1.10:3773/",
         wsBaseUrl: "ws://192.168.1.10:3773/",
         learned: true,
-        authorization: "t3-connect",
+        authorization: "harpia-connect",
       }),
     ),
   };
@@ -871,7 +871,7 @@ describe("pairing directly over Harpia Connect", () => {
       expect(registered).toHaveLength(1);
       expect(registered[0]).toMatchObject({
         credential: { _tag: "DpopConnectionCredential", accessToken: "direct-token" },
-        profile: { httpBaseUrl: "http://192.168.1.10:3773/", pairedOver: "t3-connect" },
+        profile: { httpBaseUrl: "http://192.168.1.10:3773/", pairedOver: "harpia-connect" },
       });
       const saved = registered[0];
       assert(saved?._tag === "BearerConnectionRegistration");

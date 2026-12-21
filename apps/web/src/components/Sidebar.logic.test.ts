@@ -104,7 +104,7 @@ function makeLatestRun(overrides?: {
 }
 
 describe("withoutRemovedCheckout", () => {
-  const worktree = { branch: "t3/task", worktreePath: "/worktrees/task" };
+  const worktree = { branch: "harpia/task", worktreePath: "/worktrees/task" };
   const removed = { branch: null, worktreePath: null };
 
   it.each([
@@ -1018,7 +1018,7 @@ describe("groupSidebarThreadsByProject", () => {
   it("puts each thread in its project's folder and drops empty projects unless kept", () => {
     const remoteEnvironmentId = EnvironmentId.make("environment-remote");
     const harpia = ProjectId.make("harpia");
-    const t3codeRemote = ProjectId.make("harpia-remote");
+    const harpiaRemote = ProjectId.make("harpia-remote");
     const fleet = ProjectId.make("fleet");
     const thread = (id: string, environmentId: EnvironmentId, projectId: ProjectId) => ({
       id,
@@ -1030,7 +1030,7 @@ describe("groupSidebarThreadsByProject", () => {
         projectKey: "harpia",
         memberProjectRefs: [
           { environmentId: localEnvironmentId, projectId: harpia },
-          { environmentId: remoteEnvironmentId, projectId: t3codeRemote },
+          { environmentId: remoteEnvironmentId, projectId: harpiaRemote },
         ],
       },
       {
@@ -1048,7 +1048,7 @@ describe("groupSidebarThreadsByProject", () => {
     const threads = [
       thread("a", localEnvironmentId, harpia),
       thread("orphan", localEnvironmentId, ProjectId.make("deleted")),
-      thread("b", remoteEnvironmentId, t3codeRemote),
+      thread("b", remoteEnvironmentId, harpiaRemote),
     ];
     const summarize = (keepEmpty: (group: (typeof groups)[number]) => boolean) =>
       groupSidebarThreadsByProject(groups, threads, keepEmpty).map((folder) => ({

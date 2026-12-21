@@ -193,7 +193,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
 
   const layerEnvironment = DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
-    homeDirectory: `/tmp/t3-desktop-updates-home-${process.pid}`,
+    homeDirectory: `/tmp/harpia-desktop-updates-home-${process.pid}`,
     platform: options.platform ?? "darwin",
     processArch: "x64",
     appVersion: options.appVersion ?? "1.2.3",
@@ -206,7 +206,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       Layer.mergeAll(
         NodeServices.layer,
         DesktopConfig.layerTest({
-          HARPIA_HOME: `/tmp/t3-desktop-updates-test-${process.pid}`,
+          HARPIA_HOME: `/tmp/harpia-desktop-updates-test-${process.pid}`,
           HARPIA_DESKTOP_MOCK_UPDATES: "true",
           HARPIA_DESKTOP_MOCK_UPDATE_SERVER_PORT: "4141",
           ...options.env,
@@ -332,7 +332,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     Layer.provideMerge(layerSettings),
     Layer.provideMerge(
       DesktopConfig.layerTest({
-        HARPIA_HOME: `/tmp/t3-desktop-updates-test-${process.pid}`,
+        HARPIA_HOME: `/tmp/harpia-desktop-updates-test-${process.pid}`,
         HARPIA_DESKTOP_MOCK_UPDATES: "true",
         HARPIA_DESKTOP_MOCK_UPDATE_SERVER_PORT: "4141",
         ...options.env,

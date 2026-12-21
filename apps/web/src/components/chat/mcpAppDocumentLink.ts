@@ -36,7 +36,7 @@ export function attachMcpAppDocumentLink(
     if (port === undefined) {
       const candidate = event.ports[0];
       if (
-        event.data?.t3 !== MCP_APP_DOCUMENT_MESSAGE ||
+        event.data?.harpia !== MCP_APP_DOCUMENT_MESSAGE ||
         event.data?.proof !== proof ||
         event.ports.length !== 1 ||
         candidate === undefined

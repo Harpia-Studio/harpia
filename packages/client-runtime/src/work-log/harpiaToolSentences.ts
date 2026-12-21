@@ -1,10 +1,10 @@
 import { msg, select, part, type Msg } from "gt-i18n";
 
 /**
- * Whole sentences for each T3 MCP tool row, keyed by the tool's labels from
+ * Whole sentences for each Harpia MCP tool row, keyed by the tool's labels from
  * `@harpia/shared/harpiaMcpToolPresentation`.
  */
-export interface T3ToolSentence {
+export interface HarpiaToolSentence {
   readonly detail: (values: { status: string }) => string | Msg;
   readonly changeRequest?: (values: {
     status: string;
@@ -13,11 +13,14 @@ export interface T3ToolSentence {
   }) => string | Msg;
 }
 
-export function t3ToolSentence(labels: ReadonlyArray<string>): T3ToolSentence | undefined {
-  return T3_TOOL_SENTENCES.get(labels.join("\n"));
+export function harpiaToolSentence(labels: ReadonlyArray<string>): HarpiaToolSentence | undefined {
+  return HARPIA_TOOL_SENTENCES.get(labels.join("\n"));
 }
 
-const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T3ToolSentence>([
+const HARPIA_TOOL_SENTENCES: ReadonlyMap<string, HarpiaToolSentence> = new Map<
+  string,
+  HarpiaToolSentence
+>([
   [
     "Link\nLinking\nLinked\na pull request",
     {
@@ -598,103 +601,103 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Create\nCreating\nCreated\nT3 threads",
+    "Create\nCreating\nCreated\nHarpia threads",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Creating T3 threads",
-            completed: "Created T3 threads",
-            failed: "Failed to create T3 threads",
-            declined: "Declined to create T3 threads",
-            stopped: "Stopped creating T3 threads",
-            other: "Creating T3 threads",
+            inProgress: "Creating Harpia threads",
+            completed: "Created Harpia threads",
+            failed: "Failed to create Harpia threads",
+            declined: "Declined to create Harpia threads",
+            stopped: "Stopped creating Harpia threads",
+            other: "Creating Harpia threads",
           },
         )}`,
     },
   ],
   [
-    "Start\nStarting\nStarted\na T3 thread",
+    "Start\nStarting\nStarted\na Harpia thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Starting a T3 thread",
-            completed: "Started a T3 thread",
-            failed: "Failed to start a T3 thread",
-            declined: "Declined to start a T3 thread",
-            stopped: "Stopped starting a T3 thread",
-            other: "Starting a T3 thread",
+            inProgress: "Starting a Harpia thread",
+            completed: "Started a Harpia thread",
+            failed: "Failed to start a Harpia thread",
+            declined: "Declined to start a Harpia thread",
+            stopped: "Stopped starting a Harpia thread",
+            other: "Starting a Harpia thread",
           },
         )}`,
     },
   ],
   [
-    "List\nListing\nListed\nT3 threads",
+    "List\nListing\nListed\nHarpia threads",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Listing T3 threads",
-            completed: "Listed T3 threads",
-            failed: "Failed to list T3 threads",
-            declined: "Declined to list T3 threads",
-            stopped: "Stopped listing T3 threads",
-            other: "Listing T3 threads",
+            inProgress: "Listing Harpia threads",
+            completed: "Listed Harpia threads",
+            failed: "Failed to list Harpia threads",
+            declined: "Declined to list Harpia threads",
+            stopped: "Stopped listing Harpia threads",
+            other: "Listing Harpia threads",
           },
         )}`,
     },
   ],
   [
-    "Read\nReading\nRead\na T3 thread",
+    "Read\nReading\nRead\na Harpia thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Reading a T3 thread",
-            completed: "Read a T3 thread",
-            failed: "Failed to read a T3 thread",
-            declined: "Declined to read a T3 thread",
-            stopped: "Stopped reading a T3 thread",
-            other: "Reading a T3 thread",
+            inProgress: "Reading a Harpia thread",
+            completed: "Read a Harpia thread",
+            failed: "Failed to read a Harpia thread",
+            declined: "Declined to read a Harpia thread",
+            stopped: "Stopped reading a Harpia thread",
+            other: "Reading a Harpia thread",
           },
         )}`,
     },
   ],
   [
-    "Send\nSending\nSent\nto a T3 thread",
+    "Send\nSending\nSent\nto a Harpia thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Sending to a T3 thread",
-            completed: "Sent to a T3 thread",
-            failed: "Failed to send to a T3 thread",
-            declined: "Declined to send to a T3 thread",
-            stopped: "Stopped sending to a T3 thread",
-            other: "Sending to a T3 thread",
+            inProgress: "Sending to a Harpia thread",
+            completed: "Sent to a Harpia thread",
+            failed: "Failed to send to a Harpia thread",
+            declined: "Declined to send to a Harpia thread",
+            stopped: "Stopped sending to a Harpia thread",
+            other: "Sending to a Harpia thread",
           },
         )}`,
     },
   ],
   [
-    "Wait\nWaiting\nWaited\nfor a T3 thread",
+    "Wait\nWaiting\nWaited\nfor a Harpia thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Waiting for a T3 thread",
-            completed: "Waited for a T3 thread",
-            failed: "Failed to wait for a T3 thread",
-            declined: "Declined to wait for a T3 thread",
-            stopped: "Stopped waiting for a T3 thread",
-            other: "Waiting for a T3 thread",
+            inProgress: "Waiting for a Harpia thread",
+            completed: "Waited for a Harpia thread",
+            failed: "Failed to wait for a Harpia thread",
+            declined: "Declined to wait for a Harpia thread",
+            stopped: "Stopped waiting for a Harpia thread",
+            other: "Waiting for a Harpia thread",
           },
         )}`,
     },
@@ -734,18 +737,18 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Interrupt\nInterrupting\nRequested an interrupt of\na T3 thread",
+    "Interrupt\nInterrupting\nRequested an interrupt of\na Harpia thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Interrupting a T3 thread",
-            completed: "Requested an interrupt of a T3 thread",
-            failed: "Failed to interrupt a T3 thread",
-            declined: "Declined to interrupt a T3 thread",
-            stopped: "Stopped interrupting a T3 thread",
-            other: "Interrupting a T3 thread",
+            inProgress: "Interrupting a Harpia thread",
+            completed: "Requested an interrupt of a Harpia thread",
+            failed: "Failed to interrupt a Harpia thread",
+            declined: "Declined to interrupt a Harpia thread",
+            stopped: "Stopped interrupting a Harpia thread",
+            other: "Interrupting a Harpia thread",
           },
         )}`,
     },
@@ -1584,18 +1587,18 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Update\nUpdating\nUpdated\nT3 thread metadata",
+    "Update\nUpdating\nUpdated\nHarpia thread metadata",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Updating T3 thread metadata",
-            completed: "Updated T3 thread metadata",
-            failed: "Failed to update T3 thread metadata",
-            declined: "Declined to update T3 thread metadata",
-            stopped: "Stopped updating T3 thread metadata",
-            other: "Updating T3 thread metadata",
+            inProgress: "Updating Harpia thread metadata",
+            completed: "Updated Harpia thread metadata",
+            failed: "Failed to update Harpia thread metadata",
+            declined: "Declined to update Harpia thread metadata",
+            stopped: "Stopped updating Harpia thread metadata",
+            other: "Updating Harpia thread metadata",
           },
         )}`,
     },

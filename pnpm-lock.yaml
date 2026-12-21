@@ -637,17 +637,17 @@ importers:
         specifier: workspace:*
         version: link:../../packages/contracts
       '@harpia/mobile-highlights-native':
-        specifier: file:./modules/t3-highlights
-        version: file:apps/mobile/modules/t3-highlights(react-native-nitro-modules@0.37.2(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))
+        specifier: file:./modules/harpia-highlights
+        version: file:apps/mobile/modules/harpia-highlights(react-native-nitro-modules@0.37.2(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))
       '@harpia/mobile-review-diff-native':
-        specifier: file:./modules/t3-review-diff
-        version: file:apps/mobile/modules/t3-review-diff
+        specifier: file:./modules/harpia-review-diff
+        version: file:apps/mobile/modules/harpia-review-diff
       '@harpia/mobile-source-text':
-        specifier: file:./modules/t3-source-text
-        version: file:apps/mobile/modules/t3-source-text(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        specifier: file:./modules/harpia-source-text
+        version: file:apps/mobile/modules/harpia-source-text(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@harpia/mobile-terminal-native':
-        specifier: file:./modules/t3-terminal
-        version: file:apps/mobile/modules/t3-terminal
+        specifier: file:./modules/harpia-terminal
+        version: file:apps/mobile/modules/harpia-terminal
       '@harpia/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -940,30 +940,30 @@ importers:
       '@pierre/diffs':
         specifier: 1.7.0-beta.4
         version: 1.7.0-beta.4(patch_hash=5eae399aa4f300d5c757e3bb1a3d17bb2425f338aafcd71f21cfe34cb5e63389)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      app-t3clerk:
+      app-harpiaclerk:
         specifier: workspace:*
-        version: link:Modules/T3Clerk
-      app-t3highlights:
+        version: link:Modules/HarpiaClerk
+      app-harpiahighlights:
         specifier: workspace:*
-        version: link:Modules/T3Highlights
-      app-t3markdown:
+        version: link:Modules/HarpiaHighlights
+      app-harpiamarkdown:
         specifier: workspace:*
-        version: link:Modules/T3Markdown
-      app-t3platform:
+        version: link:Modules/HarpiaMarkdown
+      app-harpiaplatform:
         specifier: workspace:*
-        version: link:Modules/T3Platform
-      app-t3reviewdiff:
+        version: link:Modules/HarpiaPlatform
+      app-harpiareviewdiff:
         specifier: workspace:*
-        version: link:Modules/T3ReviewDiff
-      app-t3terminal:
+        version: link:Modules/HarpiaReviewDiff
+      app-harpiaterminal:
         specifier: workspace:*
-        version: link:Modules/T3Terminal
-      app-t3uikit:
+        version: link:Modules/HarpiaTerminal
+      app-harpiauikit:
         specifier: workspace:*
-        version: link:Modules/T3UIKit
-      app-t3voice:
+        version: link:Modules/HarpiaUIKit
+      app-harpiavoice:
         specifier: workspace:*
-        version: link:Modules/T3Voice
+        version: link:Modules/HarpiaVoice
       diff:
         specifier: 8.0.3
         version: 8.0.3
@@ -1008,7 +1008,7 @@ importers:
         specifier: 1.9.0
         version: 1.9.0(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
 
-  apps/mobile-nitro/Modules/T3Clerk:
+  apps/mobile-nitro/Modules/HarpiaClerk:
     dependencies:
       nitro-core:
         specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
@@ -1017,28 +1017,13 @@ importers:
         specifier: 0.4.0
         version: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
 
-  apps/mobile-nitro/Modules/T3Highlights:
+  apps/mobile-nitro/Modules/HarpiaHighlights:
     dependencies:
       nitro-core:
         specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
 
-  apps/mobile-nitro/Modules/T3Markdown:
-    dependencies:
-      nitro-core:
-        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
-        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
-      nitro-ui-renderer:
-        specifier: 0.4.0
-        version: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
-
-  apps/mobile-nitro/Modules/T3Platform:
-    dependencies:
-      nitro-core:
-        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
-        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
-
-  apps/mobile-nitro/Modules/T3ReviewDiff:
+  apps/mobile-nitro/Modules/HarpiaMarkdown:
     dependencies:
       nitro-core:
         specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
@@ -1047,7 +1032,13 @@ importers:
         specifier: 0.4.0
         version: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
 
-  apps/mobile-nitro/Modules/T3Terminal:
+  apps/mobile-nitro/Modules/HarpiaPlatform:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+
+  apps/mobile-nitro/Modules/HarpiaReviewDiff:
     dependencies:
       nitro-core:
         specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
@@ -1056,7 +1047,7 @@ importers:
         specifier: 0.4.0
         version: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
 
-  apps/mobile-nitro/Modules/T3UIKit:
+  apps/mobile-nitro/Modules/HarpiaTerminal:
     dependencies:
       nitro-core:
         specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
@@ -1065,7 +1056,16 @@ importers:
         specifier: 0.4.0
         version: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
 
-  apps/mobile-nitro/Modules/T3Voice:
+  apps/mobile-nitro/Modules/HarpiaUIKit:
+    dependencies:
+      nitro-core:
+        specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+        version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
+      nitro-ui-renderer:
+        specifier: 0.4.0
+        version: 0.4.0(patch_hash=b2aaf7f3af56683f3f07f562290a88d70db452fbccf1b197dbaf826816af4676)(@types/react@19.3.0)
+
+  apps/mobile-nitro/Modules/HarpiaVoice:
     dependencies:
       nitro-core:
         specifier: 1.0.0-alpha.nightly.137.gd4793c40b8b8
@@ -4794,22 +4794,22 @@ packages:
     resolution: {integrity: sha512-EcyPojMY8hG5adDZGR/2h/m9jniqAnSND00gmiAErRLB1BQqMD9jrJaqsfoYF/UfPC8ocKZFUNSkTegoYqjF5w==}
     engines: {node: '>=20.10'}
 
-  '@harpia/mobile-highlights-native@file:apps/mobile/modules/t3-highlights':
-    resolution: {directory: apps/mobile/modules/t3-highlights, type: directory}
+  '@harpia/mobile-highlights-native@file:apps/mobile/modules/harpia-highlights':
+    resolution: {directory: apps/mobile/modules/harpia-highlights, type: directory}
     peerDependencies:
       react-native-nitro-modules: '*'
 
-  '@harpia/mobile-review-diff-native@file:apps/mobile/modules/t3-review-diff':
-    resolution: {directory: apps/mobile/modules/t3-review-diff, type: directory}
+  '@harpia/mobile-review-diff-native@file:apps/mobile/modules/harpia-review-diff':
+    resolution: {directory: apps/mobile/modules/harpia-review-diff, type: directory}
 
-  '@harpia/mobile-source-text@file:apps/mobile/modules/t3-source-text':
-    resolution: {directory: apps/mobile/modules/t3-source-text, type: directory}
+  '@harpia/mobile-source-text@file:apps/mobile/modules/harpia-source-text':
+    resolution: {directory: apps/mobile/modules/harpia-source-text, type: directory}
     peerDependencies:
       react: '*'
       react-native: '*'
 
-  '@harpia/mobile-terminal-native@file:apps/mobile/modules/t3-terminal':
-    resolution: {directory: apps/mobile/modules/t3-terminal, type: directory}
+  '@harpia/mobile-terminal-native@file:apps/mobile/modules/harpia-terminal':
+    resolution: {directory: apps/mobile/modules/harpia-terminal, type: directory}
 
   '@hono/node-server@2.1.6':
     resolution: {integrity: sha512-p/KH9MnfNcsm3sR6x4lNgm5j+QN4Et8srKredl9DZfXiyZ1UQ3aQ2YVpFLbqktYN5JI+DB+VZFKM2PqE5hLKjQ==}
@@ -15271,18 +15271,18 @@ snapshots:
 
   '@handy-computer/models@0.2.3': {}
 
-  '@harpia/mobile-highlights-native@file:apps/mobile/modules/t3-highlights(react-native-nitro-modules@0.37.2(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))':
+  '@harpia/mobile-highlights-native@file:apps/mobile/modules/harpia-highlights(react-native-nitro-modules@0.37.2(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))':
     dependencies:
       react-native-nitro-modules: 0.37.2(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
 
-  '@harpia/mobile-review-diff-native@file:apps/mobile/modules/t3-review-diff': {}
+  '@harpia/mobile-review-diff-native@file:apps/mobile/modules/harpia-review-diff': {}
 
-  '@harpia/mobile-source-text@file:apps/mobile/modules/t3-source-text(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
+  '@harpia/mobile-source-text@file:apps/mobile/modules/harpia-source-text(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
     dependencies:
       react: 19.3.0
       react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
 
-  '@harpia/mobile-terminal-native@file:apps/mobile/modules/t3-terminal': {}
+  '@harpia/mobile-terminal-native@file:apps/mobile/modules/harpia-terminal': {}
 
   '@hono/node-server@2.1.6(hono@4.13.17)':
     dependencies:

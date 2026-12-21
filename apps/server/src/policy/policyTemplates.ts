@@ -182,7 +182,7 @@ const policies = (): ReadonlyArray<Policy> => [
   {
     id: "Settings",
     title: "Managed settings (JSON)",
-    help: 'Defaults and locks for server settings, as the "settings" object of a Harpia policy. Each key is a setting path; each value is {"value": ..., "locked": true|false}.\n\nExample: {"enableAgentBrowserAccess": {"value": false, "locked": true}}\n\nRun "t3 policy check" on a policy file with the same object to validate it first.',
+    help: 'Defaults and locks for server settings, as the "settings" object of a Harpia policy. Each key is a setting path; each value is {"value": ..., "locked": true|false}.\n\nExample: {"enableAgentBrowserAccess": {"value": false, "locked": true}}\n\nRun "harpia policy check" on a policy file with the same object to validate it first.',
     elements: [{ kind: "text", name: "Settings", label: "Settings JSON", json: true }],
   },
   {
@@ -238,7 +238,7 @@ const admxElement = (element: Element) => {
 export function windowsAdmx(): string {
   const body = policies().map((policy) => {
     const head = `<policy name="${policy.id}" class="Machine" displayName="$(string.${policy.id})" explainText="$(string.${policy.id}_Help)" key="${ADMX_KEY}"`;
-    const common = `<parentCategory ref="Harpia" />\n      <supportedOn ref="SUPPORTED_T3Code" />`;
+    const common = `<parentCategory ref="Harpia" />\n      <supportedOn ref="SUPPORTED_Harpia" />`;
     if (policy.toggle !== undefined) {
       return `    ${head} valueName="${policy.toggle}">
       ${common}
@@ -262,7 +262,7 @@ export function windowsAdmx(): string {
   <resources minRequiredRevision="1.0" />
   <supportedOn>
     <definitions>
-      <definition name="SUPPORTED_T3Code" displayName="$(string.SUPPORTED_T3Code)" />
+      <definition name="SUPPORTED_Harpia" displayName="$(string.SUPPORTED_Harpia)" />
     </definitions>
   </supportedOn>
   <categories>
@@ -291,7 +291,7 @@ const presentationElement = (element: Element) => {
 export function windowsAdml(): string {
   const strings: Array<readonly [string, string]> = [
     ["Harpia", "Harpia"],
-    ["SUPPORTED_T3Code", "Harpia with managed policy support"],
+    ["SUPPORTED_Harpia", "Harpia with managed policy support"],
   ];
   const presentations: Array<string> = [];
   for (const policy of policies()) {

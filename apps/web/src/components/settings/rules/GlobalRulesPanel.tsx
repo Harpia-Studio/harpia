@@ -362,7 +362,7 @@ export function GlobalRulesPanel({ environmentId }: { readonly environmentId: En
       <SettingsSection
         {...searchableSetting("global-rules-targets")}
         title={gt`Provider rule targets`}
-        description={gt`Symlinks pointing to ~/.agents/AGENTS.md are preserved automatically. Force syncing a conflicting file always creates a .t3-backup first.`}
+        description={gt`Symlinks pointing to ~/.agents/AGENTS.md are preserved automatically. Force syncing a conflicting file always creates a .harpia-backup first.`}
       >
         {snapshot?.targets.map((target) => {
           const isBusy = syncingTarget === target.id || syncingTarget === "all";

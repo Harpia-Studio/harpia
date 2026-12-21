@@ -18,7 +18,7 @@ import {
   toolOutputImageBlocks,
   toolOutputImages,
 } from "@harpia/shared/toolOutput";
-import { unwrapT3McpToolCall } from "@harpia/shared/harpiaMcpToolPresentation";
+import { unwrapHarpiaMcpToolCall } from "@harpia/shared/harpiaMcpToolPresentation";
 import { replaceThreadLinks, threadLinkCandidates } from "@harpia/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 
@@ -29,7 +29,7 @@ export function threadReadTarget(
   sourceEnvironmentId: EnvironmentId,
 ) {
   if (item?.type !== "dynamic_tool") return null;
-  const unwrapped = unwrapT3McpToolCall(item.toolName, item.input);
+  const unwrapped = unwrapHarpiaMcpToolCall(item.toolName, item.input);
   if (unwrapped.toolName !== "harpia_thread_read") {
     return null;
   }

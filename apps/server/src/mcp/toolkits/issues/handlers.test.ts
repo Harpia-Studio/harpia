@@ -61,7 +61,7 @@ const project: OrchestrationProjectShell = {
   defaultModelSelection: null,
   scripts: [],
   repositoryIdentity: {
-    canonicalKey: "github.com/t3tools/harpia",
+    canonicalKey: "github.com/harpia/harpia",
     locator: {
       source: "git-remote",
       remoteName: "origin",
@@ -102,7 +102,7 @@ function makeThread(issues: ReadonlyArray<ThreadIssueLink>) {
 const detail: IssueDetail = {
   tracker: GITHUB,
   host: "github.com",
-  scope: "t3tools/harpia",
+  scope: "harpia/harpia",
   key: "7",
   displayKey: "#7",
   title: "Seven",
@@ -164,14 +164,14 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
             projectId,
             tracker: GITHUB,
             host: "github.com",
-            scope: "t3tools/harpia",
+            scope: "harpia/harpia",
           }),
         resolveUrl: (url) =>
           Effect.succeed({
             projectId: PROJECT_ID,
             tracker: GITHUB,
             host: "github.com",
-            scope: "t3tools/harpia",
+            scope: "harpia/harpia",
             key: url.split("/").at(-1)!,
             writable: true,
           }),
@@ -382,7 +382,7 @@ describe("issue toolkit handlers", () => {
         projectId: PROJECT_ID,
         tracker: "github",
         host: "github.com",
-        scope: "t3tools/harpia",
+        scope: "harpia/harpia",
         key: "7",
         url: "https://github.com/HarpiaStudio/Harpia/issues/7",
         alreadyLinked: false,
@@ -394,7 +394,7 @@ describe("issue toolkit handlers", () => {
             projectId: PROJECT_ID,
             tracker: "github",
             host: "github.com",
-            scope: "t3tools/harpia",
+            scope: "harpia/harpia",
             key: "7",
           },
           url: "https://github.com/HarpiaStudio/Harpia/issues/7",
@@ -443,7 +443,7 @@ describe("issue toolkit handlers", () => {
         {
           tracker: GITHUB,
           host: "github.com",
-          scope: "t3tools/harpia",
+          scope: "harpia/harpia",
           key: "7",
           projectId: PROJECT_ID,
           url: detail.url,

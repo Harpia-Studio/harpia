@@ -3,7 +3,7 @@ import { expect } from "e2e";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./harpia.ts";
 
 const HOST = "forgejo.scenario.invalid";
 
@@ -62,8 +62,8 @@ send(rows);
 test(
   "Loading older pull requests recovers a repository after a temporary error",
   WEB,
-  async ({ t3, app, screen }) => {
-    const seed = await t3.project("Pagination fixtures");
+  async ({ harpia, app, screen }) => {
+    const seed = await harpia.project("Pagination fixtures");
     writeFakeCli({ directory: `${HARPIA_HOME}/bin`, name: "gt", source: forgejoCli });
     const { cli } = makeState(HARPIA_HOME);
     for (const name of ["steady", "flaky"]) {
@@ -77,9 +77,9 @@ test(
       const added = await runPromise(cli(["project", "add", repository]));
       const id = /Added project (\S+) /.exec(added.stdout)?.[1];
       if (!id) throw new Error("The fixture project was not added.");
-      t3.trackProject(id);
+      harpia.trackProject(id);
     }
-    await t3.open(`/pull-requests?host=${HOST}`);
+    await harpia.open(`/pull-requests?host=${HOST}`);
     await screen.getByText("Flaky change 1", { exact: true }).waitFor();
     await screen.getByText("Steady change 1", { exact: true }).waitFor();
 

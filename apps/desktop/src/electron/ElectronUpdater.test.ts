@@ -53,7 +53,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-appimage-install-" });
+        const dir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "harpia-appimage-install-",
+        });
         const appImagePath = path.join(dir, "Harpia.AppImage");
         const stagedPath = path.join(dir, "Harpia-1.0.1.AppImage");
         const fdReportPath = path.join(dir, "relaunched-fds.txt");

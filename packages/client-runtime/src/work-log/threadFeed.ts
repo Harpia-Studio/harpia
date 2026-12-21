@@ -54,11 +54,11 @@ import {
 } from "@harpia/shared/agentWorkflow";
 import { agentSwarmFromToolItem, type AgentSwarmSnapshot } from "@harpia/shared/agentSwarm";
 import {
-  resolveT3McpToolDefinition,
-  type T3McpToolLogo,
-  type T3McpToolPresentation,
+  resolveHarpiaMcpToolDefinition,
+  type HarpiaMcpToolLogo,
+  type HarpiaMcpToolPresentation,
 } from "@harpia/shared/harpiaMcpToolPresentation";
-import { resolveT3McpToolPresentation } from "@harpia/shared/harpiaMcpToolPresentationCopy";
+import { resolveHarpiaMcpToolPresentation } from "@harpia/shared/harpiaMcpToolPresentationCopy";
 import type {
   ChatAttachment,
   EnvironmentId,
@@ -139,7 +139,7 @@ export interface ThreadFeedActivity {
     | "warning"
     | "wrench"
     | "zap";
-  readonly logo: T3McpToolLogo | null;
+  readonly logo: HarpiaMcpToolLogo | null;
   readonly toolLike: boolean;
   readonly prominent: boolean;
   readonly status: "success" | "failure" | "neutral" | null;
@@ -725,19 +725,19 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
 function itemToolPresentation(
   item: OrchestrationV2TurnItem,
   resolve: M,
-): T3McpToolPresentation | null {
+): HarpiaMcpToolPresentation | null {
   if (item.type !== "dynamic_tool") {
     return null;
   }
   return (
-    resolveT3McpToolPresentation(item.toolName, item.input, resolve) ??
-    resolveT3McpToolPresentation(item.title, item.input, resolve)
+    resolveHarpiaMcpToolPresentation(item.toolName, item.input, resolve) ??
+    resolveHarpiaMcpToolPresentation(item.title, item.input, resolve)
   );
 }
 
 function itemSummary(
   item: OrchestrationV2TurnItem,
-  toolPresentation: T3McpToolPresentation | null,
+  toolPresentation: HarpiaMcpToolPresentation | null,
   resolve: M,
 ): string {
   if (item.type === "notification") return item.summary;
@@ -796,7 +796,7 @@ function itemSummary(
     case "secret_request":
       return item.label;
     case "feedback_request":
-      return resolve(msg("Feedback for the T3 team"));
+      return resolve(msg("Feedback for the Harpia team"));
     case "handoff_request":
       return resolve(msg("Move this thread"));
     case "link_request":
@@ -1298,7 +1298,7 @@ function groupAdjacentActivities(
         item.type === "dynamic_tool" &&
         item.runId !== null &&
         (item.status === "running" || item.status === "completed") &&
-        resolveT3McpToolDefinition(item.toolName, item.input)?.summaryAction === "delegate" &&
+        resolveHarpiaMcpToolDefinition(item.toolName, item.input)?.summaryAction === "delegate" &&
         !workEntryDisplayIndicatesToolFailure(entry.activity.workEntry)
       ) {
         const output = compactDynamicToolOutput(item.output);

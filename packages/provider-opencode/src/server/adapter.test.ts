@@ -159,7 +159,7 @@ const setUserTools = Effect.fn("setUserTools")(function* (
     threadId,
     providerSessionId: `mcp-${threadId}`,
     providerInstanceId: ProviderInstanceId.make("opencode-test"),
-    endpoint: "http://t3.invalid/mcp",
+    endpoint: "http://harpia.invalid/mcp",
     authorizationHeader: "Bearer test",
     browserToolsAvailable: false,
     tools: { ...EMPTY_MCP_PROVIDER_SESSION_TOOLS, ...tools },
@@ -1040,7 +1040,7 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-skill-" });
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-opencode-skill-" });
         const emailPath = path.join(dir, "email-any", "SKILL.md");
         const blockedPath = path.join(dir, "blocked", "SKILL.md");
         yield* fs.makeDirectory(path.dirname(emailPath), { recursive: true });
@@ -1106,12 +1106,14 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
   );
 
   it.effect(
-    "does not scan <t3_context> or injected slash-only skill bodies for app.skills mentions",
+    "does not scan <harpia_context> or injected slash-only skill bodies for app.skills mentions",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-skill-boundary-" });
+        const dir = yield* fs.makeTempDirectoryScoped({
+          prefix: "harpia-opencode-skill-boundary-",
+        });
         const deployPath = path.join(dir, "deploy", "SKILL.md");
         const bodySkillPath = path.join(dir, "body-skill", "SKILL.md");
         const ctxSkillPath = path.join(dir, "ctx-skill", "SKILL.md");
@@ -1153,7 +1155,7 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
           slashOnlySkills: [{ name: "deploy", path: deployPath }],
         });
         yield* thread.startTurn(
-          'Run $deploy and $real-skill now\n\n<t3_context version="1">\n<context kind="terminal" id="t1">\n  $ctx-skill <skill name="real-skill">\n</context>\n</t3_context>',
+          'Run $deploy and $real-skill now\n\n<harpia_context version="1">\n<context kind="terminal" id="t1">\n  $ctx-skill <skill name="real-skill">\n</context>\n</harpia_context>',
         );
         const promptText = sent[0]?.find((part) => part.type === "text")?.text ?? "";
         assert.include(promptText, `<skill name="deploy" location="${deployPath}">`);
@@ -2535,7 +2537,7 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
                 type: "text",
                 text: "since",
                 synthetic: true,
-                metadata: { t3CompactedFrom: { id: head, count: msgs.length, snapshot } },
+                metadata: { harpiaCompactedFrom: { id: head, count: msgs.length, snapshot } },
               },
             ],
           },
@@ -3181,13 +3183,13 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
       idleDuringAdmission: true,
     });
 
-    const [t1, syn, t3] = [
+    const [t1, syn, harpia] = [
       pTurn("turn:1", 1, "msg-user-1"),
       pTurn("turn:2", 2, null),
       pTurn("turn:3", 3, "msg-user-3"),
     ];
-    assert.equal(openCodeBoundaryAfterProviderTurn([t3, t1, syn], t1.id), "msg-user-3");
-    assert.isUndefined(openCodeBoundaryAfterProviderTurn([t1, syn, t3], t3.id));
+    assert.equal(openCodeBoundaryAfterProviderTurn([harpia, t1, syn], t1.id), "msg-user-3");
+    assert.isUndefined(openCodeBoundaryAfterProviderTurn([t1, syn, harpia], harpia.id));
   });
 });
 

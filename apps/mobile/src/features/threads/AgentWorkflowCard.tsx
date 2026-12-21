@@ -159,7 +159,10 @@ function WorkflowAgentRow(props: {
           size={13}
           tintColorClassName={agentIconTintClass(agent.state)}
         />
-        <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-xs text-foreground">
+        <Text
+          numberOfLines={1}
+          className="min-w-0 flex-1 font-harpia-medium text-xs text-foreground"
+        >
           {agent.role}
         </Text>
         <View className="rounded bg-subtle px-1.5 py-0.5">
@@ -167,7 +170,7 @@ function WorkflowAgentRow(props: {
             {agent.agentType}
           </Text>
         </View>
-        <Text className={`text-2xs font-t3-medium ${agentStatusTextClass(agent.state)}`}>
+        <Text className={`text-2xs font-harpia-medium ${agentStatusTextClass(agent.state)}`}>
           {messages(AGENT_STATE_LABELS[agent.state])}
         </Text>
       </View>
@@ -217,14 +220,17 @@ export function AgentWorkflowCard(props: { readonly workflow: AgentWorkflowSnaps
           size={15}
           tintColorClassName="accent-primary-text"
         />
-        <Text numberOfLines={2} className="min-w-0 flex-1 font-t3-semibold text-xs text-foreground">
+        <Text
+          numberOfLines={2}
+          className="min-w-0 flex-1 font-harpia-semibold text-xs text-foreground"
+        >
           {workflow.description}
         </Text>
         {durationLabel ? (
           <Text className="text-2xs tabular-nums text-foreground-muted">{durationLabel}</Text>
         ) : null}
         <View className={`rounded-full px-2 py-0.5 ${badgeClasses.container}`}>
-          <Text className={`font-t3-medium text-2xs ${badgeClasses.text}`}>
+          <Text className={`font-harpia-medium text-2xs ${badgeClasses.text}`}>
             {messages(RUN_STATE_LABELS[workflow.state])}
           </Text>
         </View>
@@ -260,7 +266,7 @@ export function AgentWorkflowCard(props: { readonly workflow: AgentWorkflowSnaps
                 />
                 <Text
                   numberOfLines={1}
-                  className={`font-t3-medium text-2xs ${
+                  className={`font-harpia-medium text-2xs ${
                     isSelected ? "text-primary-foreground" : "text-foreground-secondary"
                   }`}
                 >
@@ -319,7 +325,7 @@ export function AgentWorkflowCard(props: { readonly workflow: AgentWorkflowSnaps
           >
             <View className="flex-row items-center gap-1.5">
               <SymbolView name="terminal" size={12} tintColorClassName="accent-icon-muted" />
-              <Text className="font-t3-medium text-2xs text-foreground-secondary">
+              <Text className="font-harpia-medium text-2xs text-foreground-secondary">
                 {hasLogs && hasOutput ? (
                   <T>Logs & output</T>
                 ) : hasOutput ? (

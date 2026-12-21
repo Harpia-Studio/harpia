@@ -63,14 +63,14 @@ const describePolicy = (
   return `${lines.join("\n")}\n`;
 };
 
-/** Whether the server running from this T3 home loaded the installed policy, which waits for a restart. */
+/** Whether the server running from this Harpia home loaded the installed policy, which waits for a restart. */
 export const describeRunningServer = Effect.fn("cli.policy.describeRunningServer")(function* (
   statePath: string,
   installed: Effect.Success<ReturnType<typeof ManagedPolicy.loadedPolicy>>,
 ) {
   const state = yield* readPersistedServerRuntimeState(statePath);
   if (Option.isNone(state) || !isProcessAlive(state.value.pid)) {
-    return "No Harpia server is running from this T3 home. The installed policy applies when one starts.";
+    return "No Harpia server is running from this Harpia home. The installed policy applies when one starts.";
   }
   const { pid, startedAt, managedPolicy: loaded } = state.value;
   const server = `The running server (pid ${pid}, started ${startedAt})`;
@@ -372,7 +372,7 @@ const formatGuardHookEntries = (
   for (const kind of hookOrder) {
     const entry = hooks?.[kind];
     if (!entry) continue;
-    const state = entry.managedByT3
+    const state = entry.managedByHarpia
       ? entry.upToDate
         ? "active"
         : "update available"
@@ -390,16 +390,16 @@ const formatGuardHookStatus = (status: PolicyGuardHookStatus): string => {
   }
   if (status.isMultiRoot && status.repositories && status.repositories.length > 0) {
     const activeCount = status.repositories.filter(
-      (repo) => repo.managedByT3 && repo.upToDate,
+      (repo) => repo.managedByHarpia && repo.upToDate,
     ).length;
     const lines = [
       `Multi-root workspace: ${status.repoPath} (${activeCount}/${status.repositories.length} active)`,
     ];
     for (const repo of status.repositories) {
       const repoState =
-        repo.managedByT3 && repo.upToDate
+        repo.managedByHarpia && repo.upToDate
           ? "active"
-          : repo.managedByT3
+          : repo.managedByHarpia
             ? "update available"
             : repo.installed
               ? "custom hook present"

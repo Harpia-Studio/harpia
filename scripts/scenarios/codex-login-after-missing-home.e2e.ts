@@ -8,7 +8,7 @@ import * as Path from "effect/Path";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 const peer = `
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -49,8 +49,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "Provider settings show a Codex CLI login after its home is created",
   WEB,
-  async ({ t3, app, screen }) => {
-    await t3.project("demo");
+  async ({ harpia, app, screen }) => {
+    await harpia.project("demo");
     const instanceId = ProviderInstanceId.make("codex-login-demo");
     const binaryPath = await runPromise(
       Effect.gen(function* () {
@@ -87,7 +87,7 @@ test(
     );
 
     try {
-      await t3.open(`/settings/providers?instanceId=${instanceId}`);
+      await harpia.open(`/settings/providers?instanceId=${instanceId}`);
       await screen.getByText("Unavailable", { exact: true }).first().waitFor();
       await runPromise(run(binaryPath, ["login"]));
       try {

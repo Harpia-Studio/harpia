@@ -137,7 +137,7 @@ export const evaluateShieldPath = Effect.fn("VaultShield.evaluateShieldPath")(fu
   return {
     allowed: false,
     matchedRule: matched,
-    reason: `Secret Shield (${input.config.mode}) blocked ${input.operation} on '${input.targetPath}' (matched '${matched}'). Use t3 secrets/cli or grant temporary access in Settings -> Secrets.`,
+    reason: `Secret Shield (${input.config.mode}) blocked ${input.operation} on '${input.targetPath}' (matched '${matched}'). Use harpia secrets/cli or grant temporary access in Settings -> Secrets.`,
     mode: input.config.mode,
   } satisfies VaultCheckShieldPathResult;
 });

@@ -52,7 +52,9 @@ const layerFor = (project?: {
     Layer.provideMerge(TaskFolderStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
     Layer.provideMerge(
       GitVcsDriver.layer.pipe(
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-workspace-folders-" })),
+        Layer.provide(
+          ServerConfig.layerTest(process.cwd(), { prefix: "harpia-workspace-folders-" }),
+        ),
         Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
@@ -572,7 +574,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tmp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-folders-defaults-" });
+      const tmp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-folders-defaults-" });
       const api = path.join(tmp, "api");
       const web = path.join(tmp, "web");
       yield* fileSystem.makeDirectory(path.join(api, ".git"), { recursive: true });

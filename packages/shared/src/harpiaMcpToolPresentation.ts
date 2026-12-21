@@ -1,11 +1,11 @@
-export type T3McpToolLogo = "harpia";
+export type HarpiaMcpToolLogo = "harpia";
 
-export interface T3McpToolPresentation {
+export interface HarpiaMcpToolPresentation {
   readonly displayName: string;
-  readonly logo: T3McpToolLogo;
+  readonly logo: HarpiaMcpToolLogo;
 }
 
-export type T3McpToolSummaryAction =
+export type HarpiaMcpToolSummaryAction =
   | "capabilities"
   | "delegate"
   | "task-status"
@@ -108,32 +108,32 @@ export type T3McpToolSummaryAction =
   | "send-to-user"
   | "external-tool";
 
-export interface T3McpToolDefinition {
+export interface HarpiaMcpToolDefinition {
   readonly displayName: string;
   readonly labels: readonly [action: string, running: string, completed: string, detail: string];
   readonly icon: "harpia" | "browser" | "device" | "pull-request";
-  readonly summaryAction: T3McpToolSummaryAction;
+  readonly summaryAction: HarpiaMcpToolSummaryAction;
 }
 
 function tool(
-  labels: T3McpToolDefinition["labels"],
-  summaryAction: T3McpToolSummaryAction,
-  icon: T3McpToolDefinition["icon"] = "harpia",
+  labels: HarpiaMcpToolDefinition["labels"],
+  summaryAction: HarpiaMcpToolSummaryAction,
+  icon: HarpiaMcpToolDefinition["icon"] = "harpia",
   displayName = `${labels[0]} ${labels[3]}`,
-): T3McpToolDefinition {
+): HarpiaMcpToolDefinition {
   return { displayName, labels, icon, summaryAction };
 }
 
-// Codex registers "harpia-direct" for Harpia tools kept out of Code Mode; Pi and persisted threads also use "t3-code".
-const T3_MCP_SERVER_ALIASES = new Set([
+// Codex registers "harpia-direct" for Harpia tools kept out of Code Mode; Pi and persisted threads also use "harpia".
+const HARPIA_MCP_SERVER_ALIASES = new Set([
   "harpia",
   "harpia-direct",
   "harpia_direct",
-  "t3-code",
-  "t3_code",
+  "harpia",
+  "harpia",
 ]);
 
-const BARE_AMBIGUOUS_T3_TOOLS = new Set(["tool_search", "tool_call"]);
+const BARE_AMBIGUOUS_HARPIA_TOOLS = new Set(["tool_search", "tool_call"]);
 
 // `server: null` removes the server, so that call reads as a removal.
 const MCP_SERVER_REMOVE = tool(
@@ -147,7 +147,7 @@ const PULL_REQUEST_SEARCH = tool(
   "pull-request",
 );
 
-const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
+const HARPIA_MCP_TOOLS: Readonly<Record<string, HarpiaMcpToolDefinition>> = {
   link_pull_request: tool(
     ["Link", "Linking", "Linked", "a pull request"],
     "link-pr",
@@ -499,22 +499,22 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Export", "Exporting", "Exported", "a telemetry snapshot"],
     "environment-update",
   ),
-  create_threads: tool(["Create", "Creating", "Created", "T3 threads"], "thread-create"),
-  harpia_thread_start: tool(["Start", "Starting", "Started", "a T3 thread"], "thread-create"),
-  harpia_thread_list: tool(["List", "Listing", "Listed", "T3 threads"], "thread-list"),
-  harpia_thread_read: tool(["Read", "Reading", "Read", "a T3 thread"], "thread-read"),
-  harpia_thread_send: tool(["Send", "Sending", "Sent", "to a T3 thread"], "thread-send"),
-  harpia_thread_wait: tool(["Wait", "Waiting", "Waited", "for a T3 thread"], "thread-wait"),
+  create_threads: tool(["Create", "Creating", "Created", "Harpia threads"], "thread-create"),
+  harpia_thread_start: tool(["Start", "Starting", "Started", "a Harpia thread"], "thread-create"),
+  harpia_thread_list: tool(["List", "Listing", "Listed", "Harpia threads"], "thread-list"),
+  harpia_thread_read: tool(["Read", "Reading", "Read", "a Harpia thread"], "thread-read"),
+  harpia_thread_send: tool(["Send", "Sending", "Sent", "to a Harpia thread"], "thread-send"),
+  harpia_thread_wait: tool(["Wait", "Waiting", "Waited", "for a Harpia thread"], "thread-wait"),
   harpia_workflow_stop: tool(
     ["Stop", "Stopping", "Requested a stop for", "a workflow"],
     "workflow-stop",
   ),
-  t3_background_wait: tool(
+  harpia_background_wait: tool(
     ["Update", "Updating", "Updated", "background waits"],
     "background-wait",
   ),
   harpia_thread_interrupt: tool(
-    ["Interrupt", "Interrupting", "Requested an interrupt of", "a T3 thread"],
+    ["Interrupt", "Interrupting", "Requested an interrupt of", "a Harpia thread"],
     "thread-interrupt",
   ),
   harpia_worktree_handoff: tool(
@@ -648,7 +648,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "question-respond",
   ),
   harpia_workflow: tool(["Use", "Using", "Used", "workflow runs"], "thread-send"),
-  t3_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
+  harpia_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
   harpia_queue_list: tool(["List", "Listing", "Listed", "queued messages"], "queue-list"),
   harpia_queue_read: tool(["Read", "Reading", "Read", "a queued message"], "queue-read"),
   harpia_queue_edit: tool(["Edit", "Editing", "Edited", "a queued message"], "queue-edit"),
@@ -706,12 +706,12 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "thread-organize",
   ),
   harpia_thread_update: tool(
-    ["Update", "Updating", "Updated", "T3 thread metadata"],
+    ["Update", "Updating", "Updated", "Harpia thread metadata"],
     "thread-update",
   ),
   harpia_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
-  t3_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
-  t3_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
+  harpia_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
+  harpia_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
   harpia_environment_read: tool(
     ["Read", "Reading", "Read", "environment preferences"],
     "environment-read",
@@ -811,14 +811,14 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "thread-interrupt",
   ),
   harpia_thread_group: tool(["Group", "Grouping", "Grouped", "threads"], "thread-organize"),
-  t3_feedback: tool(["Submit", "Submitting", "Submitted", "feedback"], "environment-update"),
+  harpia_feedback: tool(["Submit", "Submitting", "Submitted", "feedback"], "environment-update"),
   tool_search: tool(["Search", "Searching", "Searched", "Harpia tools"], "capabilities"),
   tool_call: tool(["Run", "Running", "Ran", "a Harpia tool"], "capabilities"),
 };
 
-export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(T3_MCP_TOOLS));
+export const HARPIA_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(HARPIA_MCP_TOOLS));
 
-function normalizeT3McpToolLabel(value: string): string {
+function normalizeHarpiaMcpToolLabel(value: string): string {
   return value.replace(/\s+(?:complete|completed)\s*$/i, "").trim();
 }
 
@@ -828,55 +828,56 @@ const toolNameCache = new Map<string, string | null>();
 const TOOL_NAME_CACHE_LIMIT = 10_000;
 const TOOL_NAME_CACHE_MAX_KEY_LENGTH = 256;
 
-function resolveT3McpToolName(value: string): string | null {
-  if (value.length > TOOL_NAME_CACHE_MAX_KEY_LENGTH) return parseT3McpToolName(value);
+function resolveHarpiaMcpToolName(value: string): string | null {
+  if (value.length > TOOL_NAME_CACHE_MAX_KEY_LENGTH) return parseHarpiaMcpToolName(value);
   const cached = toolNameCache.get(value);
   if (cached !== undefined) return cached;
-  const name = parseT3McpToolName(value);
+  const name = parseHarpiaMcpToolName(value);
   if (toolNameCache.size >= TOOL_NAME_CACHE_LIMIT) toolNameCache.clear();
   toolNameCache.set(value, name);
   return name;
 }
 
 // ACP tool prefixes vary; match loosely but require a known display-name entry.
-function parseT3McpToolName(value: string): string | null {
-  const label = normalizeT3McpToolLabel(value);
+function parseHarpiaMcpToolName(value: string): string | null {
+  const label = normalizeHarpiaMcpToolLabel(value);
   const mcpMatch = /^mcp__(?<server>.+?)__(?<tool>.+)$/i.exec(label);
   if (mcpMatch?.groups) {
     const { server, tool } = mcpMatch.groups;
     return server !== undefined &&
       tool !== undefined &&
-      T3_MCP_SERVER_ALIASES.has(server.toLowerCase())
+      HARPIA_MCP_SERVER_ALIASES.has(server.toLowerCase())
       ? tool
       : null;
   }
 
   const namespaceMatch =
-    /^(?<server>harpia[-_]direct|harpia|t3[-_]code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(label);
+    /^(?<server>harpia[-_]direct|harpia|harpia[-_]code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(label);
   if (namespaceMatch?.groups) {
     return namespaceMatch.groups.tool ?? null;
   }
 
   // Never match bare unqualified `tool_search` or `tool_call` (e.g. Pi's built-in `tool_search`).
-  if (!BARE_AMBIGUOUS_T3_TOOLS.has(label) && Object.hasOwn(T3_MCP_TOOLS, label)) return label;
+  if (!BARE_AMBIGUOUS_HARPIA_TOOLS.has(label) && Object.hasOwn(HARPIA_MCP_TOOLS, label))
+    return label;
 
-  const prefixed = /^(?:mcp[-_]{1,2})?(?:harpia|t3[-_]code)(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(
+  const prefixed = /^(?:mcp[-_]{1,2})?(?:harpia|harpia[-_]code)(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(
     label,
   );
   const candidate = prefixed?.groups?.tool;
-  if (candidate !== undefined && Object.hasOwn(T3_MCP_TOOLS, candidate)) return candidate;
+  if (candidate !== undefined && Object.hasOwn(HARPIA_MCP_TOOLS, candidate)) return candidate;
   // OpenCode 2 thread prefixes can contain underscores; choose the longest known tool-name suffix.
-  if (!/^(?:harpia|t3-code)-/i.test(label)) return null;
+  if (!/^(?:harpia|harpia)-/i.test(label)) return null;
   let longest: string | null = null;
-  for (const tool of Object.keys(T3_MCP_TOOLS)) {
+  for (const tool of Object.keys(HARPIA_MCP_TOOLS)) {
     if (label.endsWith(`_${tool}`) && tool.length > (longest?.length ?? 0)) longest = tool;
   }
   return longest;
 }
 
-export function resolveT3McpToolId(toolName: string | null | undefined): string | null {
-  const name = toolName == null ? null : resolveT3McpToolName(toolName);
-  return name !== null && Object.hasOwn(T3_MCP_TOOLS, name) ? name : null;
+export function resolveHarpiaMcpToolId(toolName: string | null | undefined): string | null {
+  const name = toolName == null ? null : resolveHarpiaMcpToolName(toolName);
+  return name !== null && Object.hasOwn(HARPIA_MCP_TOOLS, name) ? name : null;
 }
 
 type SummaryInput = Readonly<Record<string, unknown>>;
@@ -905,11 +906,11 @@ const asSummaryInput = (input: unknown): SummaryInput | undefined => {
  * name and parsed argument object so Cursor, OpenCode, and Muse share identical presentation and
  * output-extraction behavior with ACP.
  */
-export function unwrapT3McpToolCall(
+export function unwrapHarpiaMcpToolCall(
   toolName: string | null | undefined,
   input?: unknown,
 ): { readonly toolName: string | null; readonly input: unknown } {
-  const name = toolName == null ? null : resolveT3McpToolId(toolName);
+  const name = toolName == null ? null : resolveHarpiaMcpToolId(toolName);
   if (name !== "tool_call") return { toolName: name, input };
   const outer = asSummaryInput(input);
   const fields =
@@ -919,7 +920,8 @@ export function unwrapT3McpToolCall(
   if (typeof fields?.name !== "string") return { toolName: name, input };
   const rawTarget = fields.name.trim();
   const target =
-    resolveT3McpToolId(rawTarget) ?? (Object.hasOwn(T3_MCP_TOOLS, rawTarget) ? rawTarget : null);
+    resolveHarpiaMcpToolId(rawTarget) ??
+    (Object.hasOwn(HARPIA_MCP_TOOLS, rawTarget) ? rawTarget : null);
   if (target === null || target === "tool_call" || target === "tool_search") {
     return { toolName: name, input };
   }
@@ -973,7 +975,7 @@ export function unwrapExternalMcpToolCall(
   readonly tool: string;
   readonly input: unknown;
 } | null {
-  const name = toolName == null ? null : resolveT3McpToolId(toolName);
+  const name = toolName == null ? null : resolveHarpiaMcpToolId(toolName);
   if (name !== "tool_call") return null;
   const outer = asSummaryInput(input);
   const fields =
@@ -993,18 +995,18 @@ export function unwrapExternalMcpToolCall(
 }
 
 /** Pass the call's input so an action tool resolves to the labels and summary of its action. */
-export function resolveT3McpToolDefinition(
+export function resolveHarpiaMcpToolDefinition(
   toolName: string | null | undefined,
   input?: unknown,
-): T3McpToolDefinition | null {
+): HarpiaMcpToolDefinition | null {
   const externalCall = unwrapExternalMcpToolCall(toolName, input);
   if (externalCall !== null) {
     const detail = `${externalCall.server} / ${externalCall.tool}`;
     return tool(["Run", "Running", "Ran", detail], "external-tool", "harpia", detail);
   }
-  const unwrapped = unwrapT3McpToolCall(toolName, input);
+  const unwrapped = unwrapHarpiaMcpToolCall(toolName, input);
   const name = unwrapped.toolName;
-  if (name === null || !Object.hasOwn(T3_MCP_TOOLS, name)) return null;
+  if (name === null || !Object.hasOwn(HARPIA_MCP_TOOLS, name)) return null;
   const fields = asSummaryInput(unwrapped.input);
   if (name === "pull_request_list") {
     const query = fields?.query ?? asSummaryInput(fields?.args)?.query;
@@ -1013,14 +1015,14 @@ export function resolveT3McpToolDefinition(
   if (name === "harpia_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
   const action = fields?.action;
   const actionTool = typeof action === "string" ? ACTION_TOOLS[name]?.(action) : undefined;
-  return actionTool !== undefined && Object.hasOwn(T3_MCP_TOOLS, actionTool)
-    ? T3_MCP_TOOLS[actionTool]!
-    : T3_MCP_TOOLS[name]!;
+  return actionTool !== undefined && Object.hasOwn(HARPIA_MCP_TOOLS, actionTool)
+    ? HARPIA_MCP_TOOLS[actionTool]!
+    : HARPIA_MCP_TOOLS[name]!;
 }
 
 /** Tools whose summary depends on which fields a call sets. */
 const ACTION_SUMMARIES: Readonly<
-  Record<string, (input: SummaryInput) => T3McpToolSummaryAction | undefined>
+  Record<string, (input: SummaryInput) => HarpiaMcpToolSummaryAction | undefined>
 > = {
   harpia_thread_configure: ({ modelSelection }) =>
     modelSelection === undefined ? "thread-configuration" : "thread-configure",
@@ -1028,22 +1030,22 @@ const ACTION_SUMMARIES: Readonly<
     scheduledTaskId === undefined ? "schedule-create" : "schedule-update",
 };
 
-export function resolveT3McpSummaryAction(
+export function resolveHarpiaMcpSummaryAction(
   toolName: string | null | undefined,
   input: unknown,
-): T3McpToolSummaryAction | null {
-  const definition = resolveT3McpToolDefinition(toolName, input);
+): HarpiaMcpToolSummaryAction | null {
+  const definition = resolveHarpiaMcpToolDefinition(toolName, input);
   if (definition === null) return null;
-  const unwrapped = unwrapT3McpToolCall(toolName, input);
+  const unwrapped = unwrapHarpiaMcpToolCall(toolName, input);
   const summarize = unwrapped.toolName === null ? undefined : ACTION_SUMMARIES[unwrapped.toolName];
   const fields = asSummaryInput(unwrapped.input);
   return (fields && summarize?.(fields)) ?? definition.summaryAction;
 }
 
-export function resolveT3McpToolPresentation(
+export function resolveHarpiaMcpToolPresentation(
   toolName: string | null | undefined,
   input?: unknown,
-): T3McpToolPresentation | null {
-  const definition = resolveT3McpToolDefinition(toolName, input);
+): HarpiaMcpToolPresentation | null {
+  const definition = resolveHarpiaMcpToolDefinition(toolName, input);
   return definition === null ? null : { displayName: definition.displayName, logo: "harpia" };
 }

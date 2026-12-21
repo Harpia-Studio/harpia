@@ -2,7 +2,7 @@ import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@harpia/s
 
 /**
  * apps/mobile's mcpAppRelayDocument. Android exposes ReactNativeWebView to every frame; only the
- * relay knows the secret and can attest activation. Host messages arrive as `{t3Host}` events this
+ * relay knows the secret and can attest activation. Host messages arrive as `{harpiaHost}` events this
  * window posts to itself, a source no frame can claim.
  */
 export function mcpAppRelayDocument(src: string, allow: string, secret: string, proof: string) {
@@ -20,7 +20,7 @@ var dispose=function(){
   if(port){port.onmessage=null;port.close();port=undefined;}
   unconfirmed.clear();
 };
-var stop=function(reason){dispose();send({t3:reason});};
+var stop=function(reason){dispose();send({harpia:reason});};
 window.addEventListener("pagehide",function(e){if(e.isTrusted&&live)stop(port?"navigated":"unlinked");});
 frame.addEventListener("load",function(){
   if(!live)return;
@@ -31,12 +31,12 @@ frame.addEventListener("load",function(){
 window.addEventListener("message",function(e){
   if(!live)return;
   if(e.source===window){
-    if(port&&e.data&&typeof e.data==="object"&&"t3Host" in e.data)port.postMessage({message:e.data.t3Host,origin:location.origin});
+    if(port&&e.data&&typeof e.data==="object"&&"harpiaHost" in e.data)port.postMessage({message:e.data.harpiaHost,origin:location.origin});
     return;
   }
   if(e.source!==frame.contentWindow)return;
   if(!port){
-    if(!e.data||e.data.t3!==${scriptValue(MCP_APP_DOCUMENT_MESSAGE)}||e.data.proof!==proof||e.ports.length!==1){
+    if(!e.data||e.data.harpia!==${scriptValue(MCP_APP_DOCUMENT_MESSAGE)}||e.data.proof!==proof||e.ports.length!==1){
       for(var candidate of e.ports)candidate.close();
       stop("unlinked");
       return;

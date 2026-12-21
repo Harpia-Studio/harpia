@@ -6,12 +6,12 @@ import * as Path from "effect/Path";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./harpia.ts";
 
 test(
   "The worktree draft can include a tracked repository after its first commit",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ harpia, app, browser, screen }) => {
     const repository = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -27,7 +27,7 @@ test(
         const { stdout } = yield* makeState(HARPIA_HOME).cli(["project", "add", folder]);
         const projectId = /Added project (\S+) /.exec(stdout)?.[1];
         if (!projectId) throw new Error("The fixture project was not added");
-        t3.trackProject(projectId);
+        harpia.trackProject(projectId);
         return repository;
       }),
     );
@@ -59,7 +59,7 @@ test(
       };
     });
 
-    await t3.open();
+    await harpia.open();
     await browser.locator('html[data-worktree-folders-read="true"]').waitFor();
     const workspace = screen.getByRole("combobox", "Workspace", { exact: true });
     await workspace.waitFor();

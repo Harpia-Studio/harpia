@@ -71,7 +71,7 @@ function recoveryHint(error: RelayProtectedError): string {
     case "RelayEnvironmentLinkLimitExceededError":
       return "Unlink an unused environment in Harpia Connect, then restart Harpia on this machine.";
     case "RelayAuthInvalidError":
-      return "Run `t3 connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `t3 connect logout`, then run `t3 connect` again. Restart Harpia after signing in.";
+      return "Run `harpia connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `harpia connect logout`, then run `harpia connect` again. Restart Harpia after signing in.";
     case "RelayEnvironmentLinkProofInvalidError":
       if (error.reason === "environment_key_mismatch") {
         return "Harpia Connect already has this environment linked with a different key. Unlink it in Harpia Connect, then restart Harpia on this machine.";

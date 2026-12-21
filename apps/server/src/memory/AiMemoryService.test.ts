@@ -20,7 +20,7 @@ import {
 import * as AiMemoryService from "./AiMemoryService.ts";
 
 const makeTestLayer = (baseDir: string) => {
-  const configLayer = ServerConfig.layerTest(baseDir, { prefix: "t3-memory-test-" });
+  const configLayer = ServerConfig.layerTest(baseDir, { prefix: "harpia-memory-test-" });
   const secretStoreLayer = ServerSecretStore.layer.pipe(
     Layer.provide(configLayer),
     Layer.provide(NodeCrypto.layer),
@@ -64,9 +64,9 @@ describe("AiMemoryAutoLink", () => {
 [remote "origin"]
   url = git@github.com:J-Pster/harpia.git
 [remote "upstream"]
-  url = https://github.com/pingdotgg/t3code.git
+  url = https://github.com/Harpia-Studio/harpia.git
       `),
-    ).toBe("https://github.com/pingdotgg/t3code.git");
+    ).toBe("https://github.com/Harpia-Studio/harpia.git");
   });
 });
 
@@ -78,7 +78,7 @@ describe("AiMemoryService", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-memory-links-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-memory-links-" });
           const multiRoot = path.join(tempDir, "bidchex-repos");
           const apiDir = path.join(multiRoot, "bidchex-backend");
           const webDir = path.join(multiRoot, "bidchex-frontend");
@@ -163,7 +163,7 @@ describe("AiMemoryService", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
-          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-memory-http-" });
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-memory-http-" });
           let seenAuthHeader: string | undefined;
 
           const port = yield* Effect.acquireRelease(

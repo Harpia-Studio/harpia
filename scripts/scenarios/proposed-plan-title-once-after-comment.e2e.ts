@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 const PLAN = "<!-- generated notes\n--> note\n# Release plan\n\nRun a smoke check.";
 const SettingsJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
@@ -38,8 +38,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "A proposed plan shows its title once after a leading HTML comment",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo", { "plan-agent.mjs": ACP });
+  async ({ harpia, app, screen }) => {
+    const project = await harpia.project("demo", { "plan-agent.mjs": ACP });
     const restoreSettings = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -104,7 +104,7 @@ test(
         ]),
       );
       const { threadId } = JSON.parse(started.stdout) as { threadId: string };
-      await t3.open({ threadId });
+      await harpia.open({ threadId });
       await screen.getByText("Run a smoke check.", { exact: true }).waitFor();
       await app.screenshot("proposed-plan-heading");
       await expect(screen.getByRole("heading", "Release plan", { exact: true })).toHaveCount(1);

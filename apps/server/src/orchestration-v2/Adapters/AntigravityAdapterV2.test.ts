@@ -196,7 +196,7 @@ const tStep = (
   ...extra,
 });
 
-const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-") {
+const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "harpia-agy-") {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix });
@@ -879,8 +879,8 @@ describe("AntigravityAdapterV2 client file system", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const host = yield* ProviderHost.ProviderHost;
-      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-ws-" });
-      const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-out-" });
+      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-ag-ws-" });
+      const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-ag-out-" });
       const outsideFile = path.join(outside, "secret.txt");
       yield* fileSystem.writeFileString(outsideFile, "secret");
       const attachment = path.join(host.paths.attachmentsDir, "pasted.txt");
@@ -951,8 +951,8 @@ describe("AntigravityAdapterV2 workspace changes", () => {
       });
       const documentPath = host.resolveAttachmentPath(document)!;
       yield* fileSystem.writeFileString(documentPath, "%PDF-1.7");
-      const workspaceA = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-a-" });
-      const workspaceB = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-b-" });
+      const workspaceA = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-ag-a-" });
+      const workspaceB = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-ag-b-" });
       yield* fileSystem.writeFileString(path.join(workspaceA, "a.txt"), "from a");
       yield* fileSystem.writeFileString(path.join(workspaceB, "b.txt"), "from b");
 
@@ -1012,7 +1012,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const folderWith = Effect.fn("folderWith")(function* (name: string) {
-        const folder = yield* fileSystem.makeTempDirectoryScoped({ prefix: `t3-ag-${name}-` });
+        const folder = yield* fileSystem.makeTempDirectoryScoped({ prefix: `harpia-ag-${name}-` });
         const file = path.join(folder, "note.txt");
         yield* fileSystem.writeFileString(file, `from ${name}`);
         return { folder, file };
@@ -1025,7 +1025,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
         folderWith("unrelated"),
       ]);
       const linkedFolder = path.join(
-        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-links-" }),
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-ag-links-" }),
         "linked",
       );
       yield* fileSystem.symlink(linkTarget.folder, linkedFolder);
@@ -1082,7 +1082,7 @@ describe("AntigravityAdapterV2 silent prompts", () => {
   // regression: #44286 agy finished the reply but never answered session/prompt
   it.effect("completes a silent prompt whose session log already records the finished reply", () =>
     Effect.gen(function* () {
-      const profile = yield* makeAgyProfile("t3-ag-silent-");
+      const profile = yield* makeAgyProfile("harpia-ag-silent-");
       yield* profile.appendStep(14, 3, "Summarize the README.");
       const replied = yield* Deferred.make<void>();
       const agy = yield* openAgyHarness({
@@ -1201,7 +1201,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
             yield* start(
               "agy-1.5.8",
               { ...telemetry, toolSummary: "Render telemetry" },
-              "Run mcp_t3-code_html_render",
+              "Run mcp_harpia_html_render",
             );
             yield* mcpSessions.recordHtmlRender(threadId, telemetry, page("agy-1.5.8"));
             yield* finish("agy-1.5.8", "completed");
@@ -1209,7 +1209,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
             yield* start(
               "tool-call-proxy",
               { name: "html_render", arguments: proxied, toolSummary: "Render proxied" },
-              "Run mcp_t3-code_tool_call",
+              "Run mcp_harpia_tool_call",
             );
             yield* mcpSessions.recordHtmlRender(threadId, proxied, page("tool-call-proxy"));
             yield* finish("tool-call-proxy", "completed");
@@ -1274,7 +1274,9 @@ describe("AntigravityAdapterV2 html_render pages", () => {
           ? attached.httpMcpServers[0].headers
           : [];
       assert.isTrue(
-        stdioEnv.some((e) => e.name === "T3_ACP_MCP_TOOL_EXPOSURE" && e.value === "deferred-proxy"),
+        stdioEnv.some(
+          (e) => e.name === "HARPIA_ACP_MCP_TOOL_EXPOSURE" && e.value === "deferred-proxy",
+        ),
       );
       assert.isTrue(
         httpHeaders.some(
@@ -1282,7 +1284,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
             typeof e === "object" &&
             e !== null &&
             "name" in e &&
-            e.name === "t3-tool-exposure" &&
+            e.name === "harpia-tool-exposure" &&
             "value" in e &&
             e.value === "deferred-proxy",
         ),
@@ -1291,7 +1293,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
   );
 
   it.effect(
-    "recovers T3 MCP tool results across omitted outputs, replays, errors, and turn boundaries",
+    "recovers Harpia MCP tool results across omitted outputs, replays, errors, and turn boundaries",
     () =>
       Effect.gen(function* () {
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -1317,7 +1319,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                   normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
                 );
               const start = (id: string, name: string, rawInput: Record<string, unknown>) =>
-                emitNorm(u.tc(id, `Run mcp_t3-code_${name}`, "other", "in_progress", rawInput));
+                emitNorm(u.tc(id, `Run mcp_harpia_${name}`, "other", "in_progress", rawInput));
               const upd = (
                 id: string,
                 status: "in_progress" | "completed" | "failed",
@@ -1610,7 +1612,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
 
   it.effect("handles two parallel background commands finishing 500 ms apart", () =>
     Effect.gen(function* () {
-      const profile = yield* makeAgyProfile("t3-agy-race-");
+      const profile = yield* makeAgyProfile("harpia-agy-race-");
       const cmd1 = {
         toolCallId: "call_gates",
         kind: "execute",
@@ -1691,7 +1693,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect("ends the run when t3_background_wait releases a running command", () =>
+  it.effect("ends the run when harpia_background_wait releases a running command", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
       const turn = yield* agy.thread.startTurn("chart");
@@ -1778,7 +1780,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     "keeps a silent coordinator turn open while a woken swarm worker makes progress or runs a background command, and retires once that work ends",
     () =>
       Effect.gen(function* () {
-        const profile = yield* makeAgyProfile("t3-ag-swarm-wd-");
+        const profile = yield* makeAgyProfile("harpia-ag-swarm-wd-");
         const workerId = "11111111-1111-4000-8000-111111111111";
         yield* profile.writeMembers(workerId, "working", "worker");
         yield* profile.writeTranscript(workerId, [tStep(0, "PLANNER_RESPONSE", "Starting work")]);
@@ -2209,7 +2211,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     { reports: "while the prompt runs", duringPrompt: true },
   ])("keeps a detached subagent running until it reports $reports", ({ duringPrompt }) =>
     Effect.gen(function* () {
-      const profile = yield* makeAgyProfile("t3-ag-kids-");
+      const profile = yield* makeAgyProfile("harpia-ag-kids-");
       yield* profile.seedSubagent("child-1");
       const report = profile.writeJson(SESSION_ID, "messages", "report.json", {
         sender: "child-1",
@@ -2244,7 +2246,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     "projects Antigravity subagent transcript thinking, typed tools, and assistant reply live and keeps them when Idle",
     () =>
       Effect.gen(function* () {
-        const profile = yield* makeAgyProfile("t3-ag-sub-live-");
+        const profile = yield* makeAgyProfile("harpia-ag-sub-live-");
         yield* profile.seedSubagent("child-1", {
           role: "Codebase Researcher",
           content: "Read README.md",
@@ -2358,7 +2360,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     "captures a subagent's closing assistant reply written shortly after send_message marks it Idle",
     () =>
       Effect.gen(function* () {
-        const profile = yield* makeAgyProfile("t3-ag-sub-trail-");
+        const profile = yield* makeAgyProfile("harpia-ag-sub-trail-");
         yield* profile.seedSubagent("child-1", {
           role: "Rich Format Tester",
           content: "Format a markdown summary",
@@ -2455,7 +2457,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     () =>
       Effect.gen(function* () {
         const { profile, roundOneSteps, agy, authorFinal } = yield* openSwarmAuthor(
-          "t3-ag-swarm-re-",
+          "harpia-ag-swarm-re-",
           "Fix bug 1",
           "working",
         );
@@ -2563,7 +2565,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     () =>
       Effect.gen(function* () {
         const { profile, roundOneSteps, agy, authorFinal } = yield* openSwarmAuthor(
-          "t3-ag-swarm-park-",
+          "harpia-ag-swarm-park-",
           "Initial task",
           "mentions",
         );
@@ -2633,10 +2635,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
 describe("AntigravityAdapterV2 executed model", () => {
   it.effect("records the model agy's transcript reports on the completed provider turn", () =>
     Effect.gen(function* () {
-      const profile = yield* makeAgyProfile("t3-agy-model-");
+      const profile = yield* makeAgyProfile("harpia-agy-model-");
       yield* profile.writeTranscript(SESSION_ID, [
         tStep(0, "USER_INPUT", undefined, { source: "USER_EXPLICIT" }),
-        tStep(1, "PLANNER_RESPONSE", "T3 READY", { source: "MODEL", model: "gemini-test-high" }),
+        tStep(1, "PLANNER_RESPONSE", "Harpia READY", {
+          source: "MODEL",
+          model: "gemini-test-high",
+        }),
       ]);
       const agy = yield* openRunningCommand(
         {},
@@ -2664,7 +2669,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
       modelSelection: {
         instanceId,
         model: "gemini-test-low",
-        options: [{ id: "_t3/session-mode", value: pickedMode }],
+        options: [{ id: "_harpia/session-mode", value: pickedMode }],
       },
       runtimePolicy: modes,
       runtime: { onSetMode: () => Effect.succeed({}) },
@@ -2854,7 +2859,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
     "completes a silent prompt after usage_update once the native log finishes and recycles the runtime",
     () =>
       Effect.gen(function* () {
-        const profile = yield* makeAgyProfile("t3-agy-silent-");
+        const profile = yield* makeAgyProfile("harpia-agy-silent-");
         let pendingReply = true;
         const resumedSessions: Array<string> = [];
         const usageSent = yield* Deferred.make<void>();
@@ -2916,7 +2921,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
     "detaches a running background command after reply end so queued turns run and its completion wakes",
     () =>
       Effect.gen(function* () {
-        const profile = yield* makeAgyProfile("t3-agy-detach-");
+        const profile = yield* makeAgyProfile("harpia-agy-detach-");
         const turn2UsageSent = yield* Deferred.make<void>();
         const agy = yield* openRunningCommand(
           { WaitMsBeforeAsync: 10000 },
@@ -3024,7 +3029,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
 
   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
     Effect.gen(function* () {
-      const profile = yield* makeAgyProfile("t3-agy-toolcall-");
+      const profile = yield* makeAgyProfile("harpia-agy-toolcall-");
       const agy = yield* openRunningCommand(
         { WaitMsBeforeAsync: 10000 },
         {
@@ -3103,7 +3108,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const profile = yield* makeAgyProfile("t3-agy-resume-");
+      const profile = yield* makeAgyProfile("harpia-agy-resume-");
       if (withDetachedSubagent)
         yield* profile.seedSubagent("child-1", { toolCallId: "call_child" });
       const ops: Array<"cancel" | "prompt"> = [];
@@ -3156,7 +3161,7 @@ describe("AntigravityAdapterV2 live background run_workflow", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const profile = yield* makeAgyProfile("t3-agy-wf-live-");
+        const profile = yield* makeAgyProfile("harpia-agy-wf-live-");
         const tasksDir = profile.brainDir(SESSION_ID, "tasks");
         yield* fileSystem.makeDirectory(tasksDir, { recursive: true });
         const logPath = path.join(tasksDir, "task-5.log");
@@ -3353,7 +3358,7 @@ describe("AntigravityAdapterV2 slash-only skills", () => {
         const path = yield* Path.Path;
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
         const tempDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-agy-slash-only-",
+          prefix: "harpia-agy-slash-only-",
         });
         const deployPath = path.join(tempDir, "deploy", "SKILL.md");
         const secondaryPath = path.join(tempDir, "secondary", "SKILL.md");
@@ -3445,7 +3450,7 @@ describe("AntigravityAdapterV2 skill chip resolution", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-skill-chip-" });
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "harpia-ag-skill-chip-" });
         const workspace = path.join(root, "workspace");
         const userHome = path.join(root, "home");
         const profileDirectory = path.join(root, "profile");

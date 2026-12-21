@@ -77,8 +77,8 @@ export function resolveSlashOnlySkills(
   return [...slashOnly.values()].sort((left, right) => left.localeCompare(right));
 }
 
-/** Whether T3 itself gives agents a server named `name`, on the environment or in any project. */
-export function isT3McpServer(
+/** Whether Harpia itself gives agents a server named `name`, on the environment or in any project. */
+export function isHarpiaMcpServer(
   settings: Pick<ServerSettings, "mcpServers" | "projectSettingsOverrides">,
   name: string,
 ): boolean {
@@ -91,7 +91,7 @@ export function isT3McpServer(
 }
 
 /**
- * Whether T3's agent sessions skip the agent's own server `name`. A server T3 gives agents has its
+ * Whether Harpia's agent sessions skip the agent's own server `name`. A server Harpia gives agents has its
  * own switch in `mcpServers`, so the list never reaches it.
  */
 export function isAgentMcpServerOff(
@@ -101,7 +101,7 @@ export function isAgentMcpServerOff(
   >,
   name: string,
 ): boolean {
-  return settings.disabledAgentMcpServers.includes(name) && !isT3McpServer(settings, name);
+  return settings.disabledAgentMcpServers.includes(name) && !isHarpiaMcpServer(settings, name);
 }
 
 function switchesEqual(

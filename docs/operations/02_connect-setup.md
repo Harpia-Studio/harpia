@@ -1,6 +1,6 @@
 # Harpia Connect setup
 
-Deployment and client configuration for Harpia Connect. See [Harpia Connect](../internals/06_t3-connect.md) for trust boundaries and [infra/relay/README.md](../../infra/relay/README.md#deployment) for relay provisioning.
+Deployment and client configuration for Harpia Connect. See [Harpia Connect](../internals/06_harpia-connect.md) for trust boundaries and [infra/relay/README.md](../../infra/relay/README.md#deployment) for relay provisioning.
 
 ## Public application configuration
 
@@ -28,7 +28,7 @@ Create a public OAuth application in Clerk (authorization code + PKCE):
 
 ### JWT template
 
-Create a Clerk JWT template named `t3-relay` with `{ "aud": "harpia-relay" }`. Set `HARPIA_CLERK_JWT_TEMPLATE=t3-relay` on clients and `CLERK_JWT_AUDIENCE=harpia-relay` on the relay.
+Create a Clerk JWT template named `harpia-relay` with `{ "aud": "harpia-relay" }`. Set `HARPIA_CLERK_JWT_TEMPLATE=harpia-relay` on clients and `CLERK_JWT_AUDIENCE=harpia-relay` on the relay.
 
 ### Desktop OAuth redirects
 

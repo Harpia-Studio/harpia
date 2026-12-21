@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import { expect } from "e2e";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./harpia.ts";
 
 const DRAFT = "Draft summary the agent discarded";
 const REPLY = "Compaction did not finish.";
@@ -44,8 +44,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "A failed ACP compaction does not show the draft summary its agent cleared",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ harpia, app, screen }) => {
+    const project = await harpia.project("demo");
     const script = NodePath.join(project, "compaction-acp.mjs");
     const settingsPath = NodePath.join(HARPIA_HOME, "userdata/settings.json");
     const originalSettings = await NodeFSP.readFile(settingsPath, "utf8");
@@ -95,7 +95,7 @@ test(
       }
       if (threadId === undefined) throw new Error("Could not start the compaction turn.");
 
-      await t3.open({ threadId });
+      await harpia.open({ threadId });
       await screen.getByText(REPLY, { exact: true }).waitFor({ timeout: 60_000 });
       const separator = screen.getByRole("separator", /^Context compaction failed/);
       await separator.waitFor({ timeout: 15_000 });

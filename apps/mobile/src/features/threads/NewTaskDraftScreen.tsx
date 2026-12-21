@@ -799,7 +799,7 @@ export function NewTaskDraftScreen(props: {
   const hero = flow.isScratchDraft ? (
     <View className="items-center gap-3 px-6" testID="new-task-hero">
       <HarpiaWordmark height={44} />
-      <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
+      <Text className="text-center text-2xl font-harpia-medium tracking-tight text-foreground">
         <T>What should we work on?</T>
       </Text>
       <View className="flex-row flex-wrap items-center justify-center gap-x-1">
@@ -822,11 +822,11 @@ export function NewTaskDraftScreen(props: {
         <View className="mb-2">
           <HarpiaWordmark height={44} />
         </View>
-        <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
+        <Text className="text-center text-2xl font-harpia-medium tracking-tight text-foreground">
           {headingFirstLine}
         </Text>
         <View className="max-w-full flex-row items-center justify-center">
-          <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
+          <Text className="text-2xl font-harpia-medium tracking-tight text-foreground">
             {headingLead}
           </Text>
           <Pressable
@@ -841,14 +841,14 @@ export function NewTaskDraftScreen(props: {
               <HarpiaWordmarkLetters height={17} color={themeVariables["--color-foreground"]} />
             ) : (
               <Text
-                className="text-2xl font-t3-medium tracking-tight text-foreground"
+                className="text-2xl font-harpia-medium tracking-tight text-foreground"
                 numberOfLines={1}
               >
                 {selectedProjectLabel ?? selectedProject.title}
               </Text>
             )}
           </Pressable>
-          <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
+          <Text className="text-2xl font-harpia-medium tracking-tight text-foreground">
             {headingAfter}
           </Text>
         </View>

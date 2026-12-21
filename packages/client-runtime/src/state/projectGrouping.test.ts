@@ -67,14 +67,14 @@ describe("load balancing shared project machines", () => {
   });
 });
 const repositoryIdentity = {
-  canonicalKey: "github.com/t3tools/harpia",
+  canonicalKey: "github.com/harpia/harpia",
   locator: {
     source: "git-remote" as const,
     remoteName: "upstream",
-    remoteUrl: "https://github.com/t3tools/harpia.git",
+    remoteUrl: "https://github.com/harpia/harpia.git",
   },
   provider: SourceControlProviderKind.make("github"),
-  owner: "t3tools",
+  owner: "harpia",
   name: "harpia",
   displayName: "Harpia",
 };
@@ -295,7 +295,7 @@ describe("buildProjectGroups", () => {
 
     const groups = buildProjectGroups({ projects, settings: settings("repository") });
     expect(groups.map((group) => group.key)).toEqual([
-      "github.com/t3tools/harpia",
+      "github.com/harpia/harpia",
       "github.com/julius/harpia-fork",
     ]);
     expect(groups[1]?.members.map((member) => member.project.id)).toEqual(["fork", "fork-2"]);

@@ -10,11 +10,10 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { ne } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { DEFAULT_MANAGED_TUNNEL_LIMIT, type RelayT3ChatPlan } from "@harpia/contracts/relay";
+import { DEFAULT_MANAGED_TUNNEL_LIMIT } from "@harpia/contracts/relay";
 
 import * as RelayDb from "../db.ts";
 import { relayManagedEndpointAllocations } from "../persistence/schema.ts";
-import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 import * as ManagedTunnelLimits from "./ManagedTunnelLimits.ts";
 
 const BACKFILL_MIGRATION = "20261028062605_backfill_withdrawn_tunnel_allocations";
@@ -82,27 +81,9 @@ function makeFakeDb(input: FakeDbInput) {
   } as unknown as RelayDb.RelayDb["Service"];
 }
 
-const t3ChatLayer = (plan: RelayT3ChatPlan | "lookup-fails", lookups?: Array<string>) =>
-  Layer.mock(T3ChatAccounts.T3ChatAccounts, {
-    available: true,
-    getLink: ({ userId }) => {
-      lookups?.push(userId);
-      return plan === "lookup-fails"
-        ? Effect.fail(
-            new T3ChatAccounts.T3ChatRequestFailed({
-              operation: "get-link",
-              cause: new Error("down"),
-            }),
-          )
-        : Effect.succeed({ email: "theo@example.com", plan });
-    },
-  });
-
 const reserve = (
   input: Omit<FakeDbInput, "otherSlots"> & {
     readonly activeTunnels: number;
-    readonly plan: RelayT3ChatPlan | "lookup-fails";
-    readonly lookups?: Array<string>;
   },
 ) =>
   Effect.gen(function* () {
@@ -117,7 +98,6 @@ const reserve = (
             makeFakeDb({ ...input, otherSlots: () => input.activeTunnels }),
           ),
         ),
-        Layer.provide(t3ChatLayer(input.plan, input.lookups)),
       ),
     ),
   );
@@ -138,7 +118,6 @@ const getOverride = (override?: number) =>
             }),
           ),
         ),
-        Layer.provide(t3ChatLayer("free")),
       ),
     ),
   );
@@ -175,7 +154,6 @@ describe("ManagedTunnelLimits", () => {
           Layer.provide(
             Layer.succeed(RelayDb.RelayDb, makeFakeDb({ otherSlots: () => reserved.length })),
           ),
-          Layer.provide(t3ChatLayer("free")),
         ),
       ),
     );
@@ -370,31 +348,14 @@ describe("ManagedTunnelLimits", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("raises the cap to the linked T3 Chat plan's limit", () =>
-    Effect.gen(function* () {
-      for (const [plan, limit] of [
-        ["pro", 10],
-        ["premier", 100],
-      ] as const) {
-        yield* reserve({ activeTunnels: limit - 1, plan });
-        const error = yield* Effect.flip(reserve({ activeTunnels: limit, plan }));
-        expect(error).toMatchObject({ _tag: "ManagedTunnelLimitExceeded", maxTunnels: limit });
-      }
-    }),
-  );
-
   it.effect("treats a manual override as the exact cap", () =>
     Effect.gen(function* () {
-      const lookups: Array<string> = [];
       for (const override of [1, 200]) {
-        const error = yield* Effect.flip(
-          reserve({ override, activeTunnels: override, plan: "premier", lookups }),
-        );
+        const error = yield* Effect.flip(reserve({ override, activeTunnels: override }));
         expect(error).toMatchObject({ _tag: "ManagedTunnelLimitExceeded", maxTunnels: override });
         expect(yield* getOverride(override)).toBe(override);
       }
       expect(yield* getOverride()).toBeNull();
-      expect(lookups).toEqual([]);
     }),
   );
 });

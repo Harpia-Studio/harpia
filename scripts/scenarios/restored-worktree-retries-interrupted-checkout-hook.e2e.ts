@@ -9,7 +9,7 @@ import * as Stream from "effect/Stream";
 
 import { HARPIA_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./harpia.ts";
 
 const decodeThread = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ threadId: ThreadId })),
@@ -18,8 +18,8 @@ const decodeThread = Schema.decodeUnknownSync(
 test(
   "Continuing after stopping a recovery checkout hook initializes its submodule",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ harpia, app, screen }) => {
+    const project = await harpia.project("demo");
     const dependency = `${project}/../dependency`;
     const fs = await runPromise(FileSystem.FileSystem);
     const git = (cwd: string, ...args: string[]) => runPromise(run("git", args, { cwd }));
@@ -123,7 +123,7 @@ test(
       `,
     });
     try {
-      await t3.open(thread);
+      await harpia.open(thread);
       const composer = screen.getByRole("textbox");
       await composer.fill("Continue here");
       await composer.press("Enter");

@@ -2,7 +2,7 @@ import type { OrchestrationV2TurnItem } from "@harpia/contracts";
 import { splitsSurrogatePair } from "@harpia/shared/assistantCitations";
 import { parseGrepOutput } from "@harpia/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@harpia/shared/htmlRender";
-import { resolveT3McpToolId } from "@harpia/shared/harpiaMcpToolPresentation";
+import { resolveHarpiaMcpToolId } from "@harpia/shared/harpiaMcpToolPresentation";
 import { formatReadToolLabel, formatSearchToolLabel } from "@harpia/shared/toolActivity";
 import {
   MAX_TOOL_OUTPUT_IMAGES,
@@ -49,7 +49,8 @@ type ToolItemBase = Omit<
 function openCodeToolProjectionKind(
   toolName: string,
 ): "command_execution" | "file_change" | "file_search" | "web_search" | "dynamic_tool" {
-  if (toolName.startsWith("mcp__") || resolveT3McpToolId(toolName) !== null) return "dynamic_tool";
+  if (toolName.startsWith("mcp__") || resolveHarpiaMcpToolId(toolName) !== null)
+    return "dynamic_tool";
   const normalized = toolName.toLowerCase();
   if (normalized === "todowrite") {
     return "dynamic_tool";

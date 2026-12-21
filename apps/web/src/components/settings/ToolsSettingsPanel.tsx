@@ -17,7 +17,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@harpia/client-runtime/environment";
 import { writeAgentMcpServerOff } from "@harpia/client-runtime/state/server";
-import { isAgentMcpServerOff, isT3McpServer } from "@harpia/shared/agentTools";
+import { isAgentMcpServerOff, isHarpiaMcpServer } from "@harpia/shared/agentTools";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -84,7 +84,7 @@ import {
   formatAgentSourcesDetail,
   gatewayOffImpact,
   groupMcpServers,
-  isAgentMcpServerInT3,
+  isAgentMcpServerInHarpia,
   mcpServerNote,
   sortAgentMcpServers,
   type BuiltinMcpOverlap,
@@ -277,7 +277,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                       projectLabel: checkout?.workspaceRoot ?? projectId,
                       transport: projectTransport,
                     }
-                  : definedBy === "agent" && canDisable && !isT3McpServer(settings, name)
+                  : definedBy === "agent" && canDisable && !isHarpiaMcpServer(settings, name)
                     ? ("agent" as const)
                     : null;
               const path =
@@ -1336,7 +1336,7 @@ function AgentMcpServerRows({
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
-  /** The agents' own servers T3's agent sessions skip, by name. */
+  /** The agents' own servers Harpia's agent sessions skip, by name. */
   readonly serversOff: ReadonlyArray<string>;
   readonly projectOverrides: ServerSettings["projectSettingsOverrides"];
   readonly canSwitch: boolean;
@@ -1463,7 +1463,7 @@ function AgentMcpServerRows({
     ),
     configs,
   );
-  // A disabled server may come from a file T3 doesn't read, such as a plugin's.
+  // A disabled server may come from a file Harpia doesn't read, such as a plugin's.
   const found = new Set(query.data.servers.map((server) => server.name));
   const unlisted =
     shown === "all" ? serversOff.filter((name) => isOff(name) && !found.has(name)) : [];
@@ -1479,7 +1479,7 @@ function AgentMcpServerRows({
   }
   const importableServers = servers.filter(
     (server) =>
-      !isAgentMcpServerInT3(server, configs) &&
+      !isAgentMcpServerInHarpia(server, configs) &&
       server.transport !== undefined &&
       !isOff(server.name) &&
       server.valuesToEnter.length === 0,
@@ -1596,7 +1596,7 @@ function AgentMcpServerRows({
           <span />
         </div>
         {servers.map((server, index) => {
-          const added = isAgentMcpServerInT3(server, configs);
+          const added = isAgentMcpServerInHarpia(server, configs);
           const unsupported = server.transport === undefined;
           const off = isOff(server.name);
           const quiet = added || unsupported || off;

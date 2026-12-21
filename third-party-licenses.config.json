@@ -3,15 +3,15 @@
     {
       "bundles": ["desktop", "mobile", "web"],
       "license": "MIT",
-      "name": "T3 Code",
-      "sourceUrl": "https://github.com/pingdotgg/t3code",
+      "name": "Harpia",
+      "sourceUrl": "https://github.com/Harpia-Studio/harpia",
       "generatedNotices": [
         {
           "licenseId": "MIT",
           "preamble": [
-            "Harpia is an independent, unofficial fork derived from the MIT-licensed T3 Code source code and is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. All T3 Code trademarks, logos, wordmarks, icons, and branding have been removed and replaced with Harpia Studio branding."
+            "Harpia is an independent, unofficial fork derived from the MIT-licensed Harpia source code and is not affiliated with, endorsed by, or maintained by Harpia Tools, Inc. All Harpia trademarks, logos, wordmarks, icons, and branding have been removed and replaced with Harpia Studio branding."
           ],
-          "copyrights": ["Copyright (c) 2026 T3 Tools Inc."]
+          "copyrights": ["Copyright (c) 2026 Harpia Tools Inc."]
         }
       ]
     },
@@ -183,7 +183,7 @@
       "bundles": ["mobile"],
       "license": "MIT",
       "name": "react-native-uitextview",
-      "noticeFile": "apps/mobile/modules/t3-source-text/LICENSE",
+      "noticeFile": "apps/mobile/modules/harpia-source-text/LICENSE",
       "sourceUrl": "https://github.com/bluesky-social/react-native-uitextview",
       "version": "2.2.0"
     },
@@ -191,7 +191,7 @@
       "bundles": ["mobile"],
       "license": "MIT",
       "name": "Expo text editor implementation",
-      "noticeFile": "apps/mobile/modules/t3-composer-editor/LICENSE",
+      "noticeFile": "apps/mobile/modules/harpia-composer-editor/LICENSE",
       "sourceUrl": "https://github.com/expo/expo"
     },
     {
@@ -199,7 +199,7 @@
       "license": "Apache-2.0",
       "name": "wasm2c runtime (WABT)",
       "version": "1.0.42",
-      "noticeFile": "apps/mobile/modules/t3-highlights/Vendor/wasm2c/LICENSE",
+      "noticeFile": "apps/mobile/modules/harpia-highlights/Vendor/wasm2c/LICENSE",
       "sourceUrl": "https://github.com/WebAssembly/wabt/tree/1.0.42/wasm2c"
     },
     {
@@ -207,7 +207,7 @@
       "license": "MIT",
       "name": "SIMD Everywhere",
       "version": "0.8.2",
-      "noticeFile": "apps/mobile/modules/t3-highlights/Vendor/simde/LICENSE",
+      "noticeFile": "apps/mobile/modules/harpia-highlights/Vendor/simde/LICENSE",
       "sourceUrl": "https://github.com/simd-everywhere/simde/tree/v0.8.2"
     },
     {
@@ -592,11 +592,11 @@
     },
     {
       "name": "@expo/sdk-runtime-versions",
-      "noticeFile": "apps/mobile/modules/t3-composer-editor/LICENSE"
+      "noticeFile": "apps/mobile/modules/harpia-composer-editor/LICENSE"
     },
     {
       "name": "@expo/ws-tunnel",
-      "noticeFile": "apps/mobile/modules/t3-composer-editor/LICENSE"
+      "noticeFile": "apps/mobile/modules/harpia-composer-editor/LICENSE"
     },
     {
       "name": "stream-buffers",

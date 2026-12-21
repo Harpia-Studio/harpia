@@ -66,17 +66,17 @@ import {
   type LinearTeamLabel,
   type LinearUser,
   type LinearWorkflowState,
-  type T3CustomViews,
-  type T3Cycle,
-  type T3Document,
-  type T3Initiative,
-  type T3Issue,
-  type T3IssueCommentsRich,
-  type T3IssueRich,
-  type T3Notifications,
-  type T3Project,
-  type T3SearchIssues,
-  type T3Team,
+  type HarpiaCustomViews,
+  type HarpiaCycle,
+  type HarpiaDocument,
+  type HarpiaInitiative,
+  type HarpiaIssue,
+  type HarpiaIssueCommentsRich,
+  type HarpiaIssueRich,
+  type HarpiaNotifications,
+  type HarpiaProject,
+  type HarpiaSearchIssues,
+  type HarpiaTeam,
   type Template,
 } from "./LinearApi.graphql.ts";
 
@@ -123,21 +123,23 @@ export type {
   LinearUser,
 } from "./LinearApi.graphql.ts";
 export type { LinearWorkflowState } from "./LinearApi.graphql.ts";
-export type LinearAttachment = NonNullable<T3Issue.Result["issue"]>["attachments"]["nodes"][number];
+export type LinearAttachment = NonNullable<
+  HarpiaIssue.Result["issue"]
+>["attachments"]["nodes"][number];
 export type LinearHistoryEntry = IssueHistory;
-export type LinearRichIssue = Omit<NonNullable<T3IssueRich.Result["issue"]>, "allLabels"> & {
-  readonly labels: NonNullable<T3IssueRich.Result["issue"]>["allLabels"];
+export type LinearRichIssue = Omit<NonNullable<HarpiaIssueRich.Result["issue"]>, "allLabels"> & {
+  readonly labels: NonNullable<HarpiaIssueRich.Result["issue"]>["allLabels"];
 };
 export type LinearRichComment = NonNullable<
-  T3IssueCommentsRich.Result["issue"]
+  HarpiaIssueCommentsRich.Result["issue"]
 >["comments"]["nodes"][number];
-export type LinearSearchIssueNode = T3SearchIssues.Result["searchIssues"]["nodes"][number];
-export type LinearProjectDetail = NonNullable<T3Project.Result["project"]>;
-export type LinearCycleDetail = NonNullable<T3Cycle.Result["cycle"]>;
-export type LinearInitiativeDetail = NonNullable<T3Initiative.Result["initiative"]>;
-export type LinearDocumentDetail = NonNullable<T3Document.Result["document"]>;
-export type LinearCustomViewNode = T3CustomViews.Result["customViews"]["nodes"][number];
-export type LinearNotificationNode = T3Notifications.Result["notifications"]["nodes"][number];
+export type LinearSearchIssueNode = HarpiaSearchIssues.Result["searchIssues"]["nodes"][number];
+export type LinearProjectDetail = NonNullable<HarpiaProject.Result["project"]>;
+export type LinearCycleDetail = NonNullable<HarpiaCycle.Result["cycle"]>;
+export type LinearInitiativeDetail = NonNullable<HarpiaInitiative.Result["initiative"]>;
+export type LinearDocumentDetail = NonNullable<HarpiaDocument.Result["document"]>;
+export type LinearCustomViewNode = HarpiaCustomViews.Result["customViews"]["nodes"][number];
+export type LinearNotificationNode = HarpiaNotifications.Result["notifications"]["nodes"][number];
 export interface LinearPreparedUpload {
   readonly uploadUrl: string;
   readonly assetUrl: string;
@@ -185,8 +187,8 @@ export interface LinearTemplate extends Omit<Template, "templateData"> {
   readonly templateData: LinearTemplateData;
 }
 
-type LinearTeamDetail = T3Team.Result["teams"]["nodes"][number];
-type LinearIssueDetail = Omit<NonNullable<T3Issue.Result["issue"]>, "allLabels">;
+type LinearTeamDetail = HarpiaTeam.Result["teams"]["nodes"][number];
+type LinearIssueDetail = Omit<NonNullable<HarpiaIssue.Result["issue"]>, "allLabels">;
 
 /** The team with the workspace-wide labels that any of its issues may also carry. */
 export interface LinearTeamScope {
@@ -659,7 +661,7 @@ export const make = Effect.gen(function* () {
       : Effect.fail(fail(operation, "failed", "Linear did not apply the change."));
 
   const viewer: LinearApi["Service"]["viewer"] = (token) =>
-    call("viewer", (linear) => linear.T3Viewer(), token).pipe(
+    call("viewer", (linear) => linear.HarpiaViewer(), token).pipe(
       Effect.map((data) => ({
         viewer: data.viewer,
         workspace: data.organization.urlKey,
@@ -669,7 +671,7 @@ export const make = Effect.gen(function* () {
 
   const listIssues: LinearApi["Service"]["listIssues"] = (input) =>
     call("listIssues", (linear) =>
-      linear.T3Issues({
+      linear.HarpiaIssues({
         first: input.first,
         after: input.after ?? null,
         filter: input.filter,
@@ -684,7 +686,7 @@ export const make = Effect.gen(function* () {
     );
 
   const getIssue: LinearApi["Service"]["getIssue"] = (identifier, comments) =>
-    call("getIssue", (linear) => linear.T3Issue({ id: identifier, comments })).pipe(
+    call("getIssue", (linear) => linear.HarpiaIssue({ id: identifier, comments })).pipe(
       // Label edits replace the whole set, so the detail carries every label, not the first 50.
       Effect.map(({ issue: { allLabels, ...issue } }) => ({ ...issue, labels: allLabels })),
       // Linear answers an unknown identifier with an error and no data, not with null.
@@ -696,7 +698,7 @@ export const make = Effect.gen(function* () {
 
   const getComments: LinearApi["Service"]["getComments"] = (input) =>
     call("getComments", (linear) =>
-      linear.T3Comments({ id: input.identifier, first: input.first, after: input.after }),
+      linear.HarpiaComments({ id: input.identifier, first: input.first, after: input.after }),
     ).pipe(
       Effect.flatMap((data) =>
         data.issue === null
@@ -709,7 +711,7 @@ export const make = Effect.gen(function* () {
     );
 
   const getTeam: LinearApi["Service"]["getTeam"] = (key) =>
-    call("getTeam", (linear) => linear.T3Team({ key })).pipe(
+    call("getTeam", (linear) => linear.HarpiaTeam({ key })).pipe(
       Effect.map((data) => {
         const team = data.teams.nodes[0];
         if (team === undefined) return null;
@@ -737,7 +739,7 @@ export const make = Effect.gen(function* () {
     );
 
   const createIssue: LinearApi["Service"]["createIssue"] = (input) =>
-    call("createIssue", (linear) => linear.T3IssueCreate({ input })).pipe(
+    call("createIssue", (linear) => linear.HarpiaIssueCreate({ input })).pipe(
       Effect.flatMap(({ issueCreate }) =>
         issueCreate.success && issueCreate.issue !== null
           ? Effect.succeed(issueCreate.issue)
@@ -746,18 +748,18 @@ export const make = Effect.gen(function* () {
     );
 
   const updateIssue: LinearApi["Service"]["updateIssue"] = (identifier, input) =>
-    call("updateIssue", (linear) => linear.T3IssueUpdate({ id: identifier, input })).pipe(
+    call("updateIssue", (linear) => linear.HarpiaIssueUpdate({ id: identifier, input })).pipe(
       Effect.flatMap(({ issueUpdate }) => applied("updateIssue", issueUpdate)),
     );
 
   const createComment: LinearApi["Service"]["createComment"] = (input) =>
-    call("createComment", (linear) => linear.T3CommentCreate({ input })).pipe(
+    call("createComment", (linear) => linear.HarpiaCommentCreate({ input })).pipe(
       Effect.flatMap(({ commentCreate }) => applied("createComment", commentCreate)),
     );
 
   const createReaction: LinearApi["Service"]["createReaction"] = (input) =>
     call("createReaction", (linear) =>
-      linear.T3ReactionCreate({
+      linear.HarpiaReactionCreate({
         input:
           input.commentId === undefined
             ? { issueId: input.issueId ?? null, emoji: input.emoji }
@@ -766,14 +768,14 @@ export const make = Effect.gen(function* () {
     ).pipe(Effect.flatMap(({ reactionCreate }) => applied("createReaction", reactionCreate)));
 
   const deleteReaction: LinearApi["Service"]["deleteReaction"] = (id) =>
-    call("deleteReaction", (linear) => linear.T3ReactionDelete({ id })).pipe(
+    call("deleteReaction", (linear) => linear.HarpiaReactionDelete({ id })).pipe(
       Effect.flatMap(({ reactionDelete }) => applied("deleteReaction", reactionDelete)),
     );
 
   const listReactions: LinearApi["Service"]["listReactions"] = (input) =>
     input.commentId === undefined
       ? call("listReactions", (linear) =>
-          linear.T3IssueReactions({ id: input.issueId ?? "" }),
+          linear.HarpiaIssueReactions({ id: input.issueId ?? "" }),
         ).pipe(
           Effect.map((data) => ({
             issueId: input.issueId ?? null,
@@ -781,7 +783,7 @@ export const make = Effect.gen(function* () {
           })),
         )
       : call("listReactions", (linear) =>
-          linear.T3CommentReactions({ id: input.commentId ?? "" }),
+          linear.HarpiaCommentReactions({ id: input.commentId ?? "" }),
         ).pipe(
           Effect.map((data) => ({
             issueId: data.comment.issue?.id ?? null,
@@ -790,7 +792,7 @@ export const make = Effect.gen(function* () {
         );
 
   const getIssueRich: LinearApi["Service"]["getIssueRich"] = (identifier, comments = 50) =>
-    call("getIssueRich", (linear) => linear.T3IssueRich({ id: identifier, comments })).pipe(
+    call("getIssueRich", (linear) => linear.HarpiaIssueRich({ id: identifier, comments })).pipe(
       Effect.map(({ issue: { allLabels, ...issue } }) => ({ ...issue, labels: allLabels })),
       Effect.catchIf(
         (error) => error.reason === "failed" && /not found/i.test(error.detail),
@@ -799,17 +801,17 @@ export const make = Effect.gen(function* () {
     );
 
   const archiveIssue: LinearApi["Service"]["archiveIssue"] = (id) =>
-    call("archiveIssue", (linear) => linear.T3IssueArchive({ id })).pipe(
+    call("archiveIssue", (linear) => linear.HarpiaIssueArchive({ id })).pipe(
       Effect.flatMap(({ issueArchive }) => applied("archiveIssue", issueArchive)),
     );
 
   const deleteIssue: LinearApi["Service"]["deleteIssue"] = (id) =>
-    call("deleteIssue", (linear) => linear.T3IssueDelete({ id })).pipe(
+    call("deleteIssue", (linear) => linear.HarpiaIssueDelete({ id })).pipe(
       Effect.flatMap(({ issueDelete }) => applied("deleteIssue", issueDelete)),
     );
 
   const updateComment: LinearApi["Service"]["updateComment"] = (id, input) =>
-    call("updateComment", (linear) => linear.T3CommentUpdate({ id, input })).pipe(
+    call("updateComment", (linear) => linear.HarpiaCommentUpdate({ id, input })).pipe(
       Effect.flatMap(({ commentUpdate }) =>
         commentUpdate.success
           ? Effect.succeed(commentUpdate.comment ?? null)
@@ -818,12 +820,12 @@ export const make = Effect.gen(function* () {
     );
 
   const deleteComment: LinearApi["Service"]["deleteComment"] = (id) =>
-    call("deleteComment", (linear) => linear.T3CommentDelete({ id })).pipe(
+    call("deleteComment", (linear) => linear.HarpiaCommentDelete({ id })).pipe(
       Effect.flatMap(({ commentDelete }) => applied("deleteComment", commentDelete)),
     );
 
   const createIssueRelation: LinearApi["Service"]["createIssueRelation"] = (input) =>
-    call("createIssueRelation", (linear) => linear.T3IssueRelationCreate({ input })).pipe(
+    call("createIssueRelation", (linear) => linear.HarpiaIssueRelationCreate({ input })).pipe(
       Effect.flatMap(({ issueRelationCreate }) =>
         issueRelationCreate.success && issueRelationCreate.issueRelation !== null
           ? Effect.succeed({
@@ -837,14 +839,14 @@ export const make = Effect.gen(function* () {
     );
 
   const deleteIssueRelation: LinearApi["Service"]["deleteIssueRelation"] = (id) =>
-    call("deleteIssueRelation", (linear) => linear.T3IssueRelationDelete({ id })).pipe(
+    call("deleteIssueRelation", (linear) => linear.HarpiaIssueRelationDelete({ id })).pipe(
       Effect.flatMap(({ issueRelationDelete }) =>
         applied("deleteIssueRelation", issueRelationDelete),
       ),
     );
 
   const createAttachment: LinearApi["Service"]["createAttachment"] = (input) =>
-    call("createAttachment", (linear) => linear.T3AttachmentCreate({ input })).pipe(
+    call("createAttachment", (linear) => linear.HarpiaAttachmentCreate({ input })).pipe(
       Effect.flatMap(({ attachmentCreate }) =>
         attachmentCreate.success && attachmentCreate.attachment !== null
           ? Effect.succeed(attachmentCreate.attachment)
@@ -855,12 +857,12 @@ export const make = Effect.gen(function* () {
     );
 
   const deleteAttachment: LinearApi["Service"]["deleteAttachment"] = (id) =>
-    call("deleteAttachment", (linear) => linear.T3AttachmentDelete({ id })).pipe(
+    call("deleteAttachment", (linear) => linear.HarpiaAttachmentDelete({ id })).pipe(
       Effect.flatMap(({ attachmentDelete }) => applied("deleteAttachment", attachmentDelete)),
     );
 
   const createLabel: LinearApi["Service"]["createLabel"] = (input) =>
-    call("createLabel", (linear) => linear.T3LabelCreate({ input })).pipe(
+    call("createLabel", (linear) => linear.HarpiaLabelCreate({ input })).pipe(
       Effect.flatMap(({ issueLabelCreate }) =>
         issueLabelCreate.success && issueLabelCreate.issueLabel !== null
           ? Effect.succeed(issueLabelCreate.issueLabel)
@@ -870,7 +872,7 @@ export const make = Effect.gen(function* () {
 
   const listProjects: LinearApi["Service"]["listProjects"] = (input) =>
     call("listProjects", (linear) =>
-      linear.T3Projects({
+      linear.HarpiaProjects({
         first: input.first ?? 50,
         after: input.after ?? null,
         includeArchived: input.includeArchived ?? false,
@@ -883,7 +885,7 @@ export const make = Effect.gen(function* () {
     );
 
   const getProject: LinearApi["Service"]["getProject"] = (id) =>
-    call("getProject", (linear) => linear.T3Project({ id })).pipe(
+    call("getProject", (linear) => linear.HarpiaProject({ id })).pipe(
       Effect.map((data) => data.project),
       Effect.catchIf(
         (error) => error.reason === "failed" && /not found/i.test(error.detail),
@@ -892,7 +894,7 @@ export const make = Effect.gen(function* () {
     );
 
   const createProject: LinearApi["Service"]["createProject"] = (input) =>
-    call("createProject", (linear) => linear.T3ProjectCreate({ input })).pipe(
+    call("createProject", (linear) => linear.HarpiaProjectCreate({ input })).pipe(
       Effect.flatMap(({ projectCreate }) =>
         projectCreate.success && projectCreate.project !== null
           ? Effect.succeed(projectCreate.project)
@@ -901,7 +903,7 @@ export const make = Effect.gen(function* () {
     );
 
   const updateProject: LinearApi["Service"]["updateProject"] = (id, input) =>
-    call("updateProject", (linear) => linear.T3ProjectUpdate({ id, input })).pipe(
+    call("updateProject", (linear) => linear.HarpiaProjectUpdate({ id, input })).pipe(
       Effect.flatMap(({ projectUpdate }) =>
         projectUpdate.success && projectUpdate.project !== null
           ? Effect.succeed(projectUpdate.project)
@@ -911,7 +913,7 @@ export const make = Effect.gen(function* () {
 
   const listCycles: LinearApi["Service"]["listCycles"] = (input) =>
     call("listCycles", (linear) =>
-      linear.T3Cycles({
+      linear.HarpiaCycles({
         first: input.first ?? 50,
         after: input.after ?? null,
         filter: input.filter ?? null,
@@ -925,7 +927,7 @@ export const make = Effect.gen(function* () {
 
   const listUsers: LinearApi["Service"]["listUsers"] = (input) =>
     call("listUsers", (linear) =>
-      linear.T3Users({
+      linear.HarpiaUsers({
         first: input.first ?? 100,
         after: input.after ?? null,
         includeDisabled: input.includeDisabled ?? false,
@@ -939,7 +941,7 @@ export const make = Effect.gen(function* () {
 
   const listDocuments: LinearApi["Service"]["listDocuments"] = (input) =>
     call("listDocuments", (linear) =>
-      linear.T3Documents({
+      linear.HarpiaDocuments({
         first: input.first ?? 50,
         after: input.after ?? null,
         includeArchived: input.includeArchived ?? false,
@@ -952,7 +954,7 @@ export const make = Effect.gen(function* () {
     );
 
   const getDocument: LinearApi["Service"]["getDocument"] = (id) =>
-    call("getDocument", (linear) => linear.T3Document({ id })).pipe(
+    call("getDocument", (linear) => linear.HarpiaDocument({ id })).pipe(
       Effect.map((data) => data.document),
       Effect.catchIf(
         (error) => error.reason === "failed" && /not found/i.test(error.detail),
@@ -961,7 +963,7 @@ export const make = Effect.gen(function* () {
     );
 
   const createDocument: LinearApi["Service"]["createDocument"] = (input) =>
-    call("createDocument", (linear) => linear.T3DocumentCreate({ input })).pipe(
+    call("createDocument", (linear) => linear.HarpiaDocumentCreate({ input })).pipe(
       Effect.flatMap(({ documentCreate }) =>
         documentCreate.success && documentCreate.document !== null
           ? Effect.succeed(documentCreate.document)
@@ -970,7 +972,7 @@ export const make = Effect.gen(function* () {
     );
 
   const updateDocument: LinearApi["Service"]["updateDocument"] = (id, input) =>
-    call("updateDocument", (linear) => linear.T3DocumentUpdate({ id, input })).pipe(
+    call("updateDocument", (linear) => linear.HarpiaDocumentUpdate({ id, input })).pipe(
       Effect.flatMap(({ documentUpdate }) =>
         documentUpdate.success && documentUpdate.document !== null
           ? Effect.succeed(documentUpdate.document)
@@ -979,18 +981,18 @@ export const make = Effect.gen(function* () {
     );
 
   const deleteDocument: LinearApi["Service"]["deleteDocument"] = (id) =>
-    call("deleteDocument", (linear) => linear.T3DocumentDelete({ id })).pipe(
+    call("deleteDocument", (linear) => linear.HarpiaDocumentDelete({ id })).pipe(
       Effect.flatMap(({ documentDelete }) => applied("deleteDocument", documentDelete)),
     );
 
   const unarchiveDocument: LinearApi["Service"]["unarchiveDocument"] = (id) =>
-    call("unarchiveDocument", (linear) => linear.T3DocumentUnarchive({ id })).pipe(
+    call("unarchiveDocument", (linear) => linear.HarpiaDocumentUnarchive({ id })).pipe(
       Effect.flatMap(({ documentUnarchive }) => applied("unarchiveDocument", documentUnarchive)),
     );
 
   const fileUpload: LinearApi["Service"]["fileUpload"] = (input) =>
     call("fileUpload", (linear) =>
-      linear.T3FileUpload({
+      linear.HarpiaFileUpload({
         contentType: input.contentType,
         filename: input.filename,
         size: input.size,
@@ -1045,7 +1047,7 @@ export const make = Effect.gen(function* () {
   );
 
   const updateAttachment: LinearApi["Service"]["updateAttachment"] = (id, input) =>
-    call("updateAttachment", (linear) => linear.T3AttachmentUpdate({ id, input })).pipe(
+    call("updateAttachment", (linear) => linear.HarpiaAttachmentUpdate({ id, input })).pipe(
       Effect.flatMap(({ attachmentUpdate }) =>
         attachmentUpdate.success
           ? Effect.succeed(attachmentUpdate.attachment)
@@ -1057,7 +1059,7 @@ export const make = Effect.gen(function* () {
 
   const searchIssues: LinearApi["Service"]["searchIssues"] = (input) =>
     call("searchIssues", (linear) =>
-      linear.T3SearchIssues({
+      linear.HarpiaSearchIssues({
         term: input.term,
         first: input.first ?? 50,
         after: input.after ?? null,
@@ -1073,12 +1075,14 @@ export const make = Effect.gen(function* () {
     );
 
   const unarchiveIssue: LinearApi["Service"]["unarchiveIssue"] = (id) =>
-    call("unarchiveIssue", (linear) => linear.T3IssueUnarchive({ id })).pipe(
+    call("unarchiveIssue", (linear) => linear.HarpiaIssueUnarchive({ id })).pipe(
       Effect.flatMap(({ issueUnarchive }) => applied("unarchiveIssue", issueUnarchive)),
     );
 
   const batchUpdateIssues: LinearApi["Service"]["batchUpdateIssues"] = (ids, input) =>
-    call("batchUpdateIssues", (linear) => linear.T3IssueBatchUpdate({ ids: [...ids], input })).pipe(
+    call("batchUpdateIssues", (linear) =>
+      linear.HarpiaIssueBatchUpdate({ ids: [...ids], input }),
+    ).pipe(
       Effect.flatMap(({ issueBatchUpdate }) =>
         issueBatchUpdate.success
           ? Effect.succeed(issueBatchUpdate.issues)
@@ -1087,17 +1091,17 @@ export const make = Effect.gen(function* () {
     );
 
   const subscribeIssue: LinearApi["Service"]["subscribeIssue"] = (id) =>
-    call("subscribeIssue", (linear) => linear.T3IssueSubscribe({ id })).pipe(
+    call("subscribeIssue", (linear) => linear.HarpiaIssueSubscribe({ id })).pipe(
       Effect.flatMap(({ issueSubscribe }) => applied("subscribeIssue", issueSubscribe)),
     );
 
   const unsubscribeIssue: LinearApi["Service"]["unsubscribeIssue"] = (id) =>
-    call("unsubscribeIssue", (linear) => linear.T3IssueUnsubscribe({ id })).pipe(
+    call("unsubscribeIssue", (linear) => linear.HarpiaIssueUnsubscribe({ id })).pipe(
       Effect.flatMap(({ issueUnsubscribe }) => applied("unsubscribeIssue", issueUnsubscribe)),
     );
 
   const createCommentRich: LinearApi["Service"]["createCommentRich"] = (input) =>
-    call("createComment", (linear) => linear.T3CommentCreateRich({ input })).pipe(
+    call("createComment", (linear) => linear.HarpiaCommentCreateRich({ input })).pipe(
       Effect.flatMap(({ commentCreate }) =>
         commentCreate.success
           ? Effect.succeed(commentCreate.comment)
@@ -1107,7 +1111,7 @@ export const make = Effect.gen(function* () {
 
   const listCommentsRich: LinearApi["Service"]["listCommentsRich"] = (input) =>
     call("listComments", (linear) =>
-      linear.T3IssueCommentsRich({
+      linear.HarpiaIssueCommentsRich({
         id: input.identifier,
         first: input.first ?? 50,
         after: input.after ?? null,
@@ -1124,17 +1128,17 @@ export const make = Effect.gen(function* () {
     );
 
   const resolveComment: LinearApi["Service"]["resolveComment"] = (id) =>
-    call("resolveComment", (linear) => linear.T3CommentResolve({ id })).pipe(
+    call("resolveComment", (linear) => linear.HarpiaCommentResolve({ id })).pipe(
       Effect.flatMap(({ commentResolve }) => applied("resolveComment", commentResolve)),
     );
 
   const unresolveComment: LinearApi["Service"]["unresolveComment"] = (id) =>
-    call("unresolveComment", (linear) => linear.T3CommentUnresolve({ id })).pipe(
+    call("unresolveComment", (linear) => linear.HarpiaCommentUnresolve({ id })).pipe(
       Effect.flatMap(({ commentUnresolve }) => applied("unresolveComment", commentUnresolve)),
     );
 
   const updateLabel: LinearApi["Service"]["updateLabel"] = (id, input) =>
-    call("updateLabel", (linear) => linear.T3LabelUpdate({ id, input })).pipe(
+    call("updateLabel", (linear) => linear.HarpiaLabelUpdate({ id, input })).pipe(
       Effect.flatMap(({ issueLabelUpdate }) =>
         issueLabelUpdate.success && issueLabelUpdate.issueLabel !== null
           ? Effect.succeed(issueLabelUpdate.issueLabel)
@@ -1143,12 +1147,12 @@ export const make = Effect.gen(function* () {
     );
 
   const deleteLabel: LinearApi["Service"]["deleteLabel"] = (id) =>
-    call("deleteLabel", (linear) => linear.T3LabelDelete({ id })).pipe(
+    call("deleteLabel", (linear) => linear.HarpiaLabelDelete({ id })).pipe(
       Effect.flatMap(({ issueLabelDelete }) => applied("deleteLabel", issueLabelDelete)),
     );
 
   const createWorkflowState: LinearApi["Service"]["createWorkflowState"] = (input) =>
-    call("createWorkflowState", (linear) => linear.T3WorkflowStateCreate({ input })).pipe(
+    call("createWorkflowState", (linear) => linear.HarpiaWorkflowStateCreate({ input })).pipe(
       Effect.flatMap(({ workflowStateCreate }) =>
         workflowStateCreate.success
           ? Effect.succeed(workflowStateCreate.workflowState)
@@ -1159,7 +1163,7 @@ export const make = Effect.gen(function* () {
     );
 
   const updateWorkflowState: LinearApi["Service"]["updateWorkflowState"] = (id, input) =>
-    call("updateWorkflowState", (linear) => linear.T3WorkflowStateUpdate({ id, input })).pipe(
+    call("updateWorkflowState", (linear) => linear.HarpiaWorkflowStateUpdate({ id, input })).pipe(
       Effect.flatMap(({ workflowStateUpdate }) =>
         workflowStateUpdate.success
           ? Effect.succeed(workflowStateUpdate.workflowState)
@@ -1170,30 +1174,30 @@ export const make = Effect.gen(function* () {
     );
 
   const archiveWorkflowState: LinearApi["Service"]["archiveWorkflowState"] = (id) =>
-    call("archiveWorkflowState", (linear) => linear.T3WorkflowStateArchive({ id })).pipe(
+    call("archiveWorkflowState", (linear) => linear.HarpiaWorkflowStateArchive({ id })).pipe(
       Effect.flatMap(({ workflowStateArchive }) =>
         applied("archiveWorkflowState", workflowStateArchive),
       ),
     );
 
   const archiveProject: LinearApi["Service"]["archiveProject"] = (id) =>
-    call("archiveProject", (linear) => linear.T3ProjectArchive({ id })).pipe(
+    call("archiveProject", (linear) => linear.HarpiaProjectArchive({ id })).pipe(
       Effect.flatMap(({ projectArchive }) => applied("archiveProject", projectArchive)),
     );
 
   const unarchiveProject: LinearApi["Service"]["unarchiveProject"] = (id) =>
-    call("unarchiveProject", (linear) => linear.T3ProjectUnarchive({ id })).pipe(
+    call("unarchiveProject", (linear) => linear.HarpiaProjectUnarchive({ id })).pipe(
       Effect.flatMap(({ projectUnarchive }) => applied("unarchiveProject", projectUnarchive)),
     );
 
   const deleteProject: LinearApi["Service"]["deleteProject"] = (id) =>
-    call("deleteProject", (linear) => linear.T3ProjectDelete({ id })).pipe(
+    call("deleteProject", (linear) => linear.HarpiaProjectDelete({ id })).pipe(
       Effect.flatMap(({ projectDelete }) => applied("deleteProject", projectDelete)),
     );
 
   const listProjectMilestones: LinearApi["Service"]["listProjectMilestones"] = (input) =>
     call("listProjectMilestones", (linear) =>
-      linear.T3ProjectMilestones({
+      linear.HarpiaProjectMilestones({
         first: input.first ?? 50,
         after: input.after ?? null,
         filter: input.filter ?? null,
@@ -1206,7 +1210,7 @@ export const make = Effect.gen(function* () {
     );
 
   const createProjectMilestone: LinearApi["Service"]["createProjectMilestone"] = (input) =>
-    call("createProjectMilestone", (linear) => linear.T3ProjectMilestoneCreate({ input })).pipe(
+    call("createProjectMilestone", (linear) => linear.HarpiaProjectMilestoneCreate({ input })).pipe(
       Effect.flatMap(({ projectMilestoneCreate }) =>
         projectMilestoneCreate.success
           ? Effect.succeed(projectMilestoneCreate.projectMilestone)
@@ -1221,7 +1225,9 @@ export const make = Effect.gen(function* () {
     );
 
   const updateProjectMilestone: LinearApi["Service"]["updateProjectMilestone"] = (id, input) =>
-    call("updateProjectMilestone", (linear) => linear.T3ProjectMilestoneUpdate({ id, input })).pipe(
+    call("updateProjectMilestone", (linear) =>
+      linear.HarpiaProjectMilestoneUpdate({ id, input }),
+    ).pipe(
       Effect.flatMap(({ projectMilestoneUpdate }) =>
         projectMilestoneUpdate.success
           ? Effect.succeed(projectMilestoneUpdate.projectMilestone)
@@ -1236,7 +1242,7 @@ export const make = Effect.gen(function* () {
     );
 
   const deleteProjectMilestone: LinearApi["Service"]["deleteProjectMilestone"] = (id) =>
-    call("deleteProjectMilestone", (linear) => linear.T3ProjectMilestoneDelete({ id })).pipe(
+    call("deleteProjectMilestone", (linear) => linear.HarpiaProjectMilestoneDelete({ id })).pipe(
       Effect.flatMap(({ projectMilestoneDelete }) =>
         applied("deleteProjectMilestone", projectMilestoneDelete),
       ),
@@ -1244,7 +1250,7 @@ export const make = Effect.gen(function* () {
 
   const listProjectUpdates: LinearApi["Service"]["listProjectUpdates"] = (input) =>
     call("listProjectUpdates", (linear) =>
-      linear.T3ProjectUpdates({
+      linear.HarpiaProjectUpdates({
         first: input.first ?? 50,
         after: input.after ?? null,
         filter: input.filter ?? null,
@@ -1257,7 +1263,7 @@ export const make = Effect.gen(function* () {
     );
 
   const createProjectUpdate: LinearApi["Service"]["createProjectUpdate"] = (input) =>
-    call("createProjectUpdate", (linear) => linear.T3ProjectUpdateCreate({ input })).pipe(
+    call("createProjectUpdate", (linear) => linear.HarpiaProjectUpdateCreate({ input })).pipe(
       Effect.flatMap(({ projectUpdateCreate }) =>
         projectUpdateCreate.success
           ? Effect.succeed(projectUpdateCreate.projectUpdate)
@@ -1268,7 +1274,7 @@ export const make = Effect.gen(function* () {
     );
 
   const updateProjectUpdate: LinearApi["Service"]["updateProjectUpdate"] = (id, input) =>
-    call("updateProjectUpdate", (linear) => linear.T3ProjectUpdateUpdate({ id, input })).pipe(
+    call("updateProjectUpdate", (linear) => linear.HarpiaProjectUpdateUpdate({ id, input })).pipe(
       Effect.flatMap(({ projectUpdateUpdate }) =>
         projectUpdateUpdate.success
           ? Effect.succeed(projectUpdateUpdate.projectUpdate)
@@ -1279,14 +1285,14 @@ export const make = Effect.gen(function* () {
     );
 
   const archiveProjectUpdate: LinearApi["Service"]["archiveProjectUpdate"] = (id) =>
-    call("archiveProjectUpdate", (linear) => linear.T3ProjectUpdateArchive({ id })).pipe(
+    call("archiveProjectUpdate", (linear) => linear.HarpiaProjectUpdateArchive({ id })).pipe(
       Effect.flatMap(({ projectUpdateArchive }) =>
         applied("archiveProjectUpdate", projectUpdateArchive),
       ),
     );
 
   const getCycle: LinearApi["Service"]["getCycle"] = (id) =>
-    call("getCycle", (linear) => linear.T3Cycle({ id })).pipe(
+    call("getCycle", (linear) => linear.HarpiaCycle({ id })).pipe(
       Effect.map((data) => data.cycle),
       Effect.catchIf(
         (error) => error.reason === "failed" && /not found/i.test(error.detail),
@@ -1295,7 +1301,7 @@ export const make = Effect.gen(function* () {
     );
 
   const updateCycle: LinearApi["Service"]["updateCycle"] = (id, input) =>
-    call("updateCycle", (linear) => linear.T3CycleUpdate({ id, input })).pipe(
+    call("updateCycle", (linear) => linear.HarpiaCycleUpdate({ id, input })).pipe(
       Effect.flatMap(({ cycleUpdate }) =>
         cycleUpdate.success && cycleUpdate.cycle !== null
           ? Effect.succeed(cycleUpdate.cycle)
@@ -1304,13 +1310,13 @@ export const make = Effect.gen(function* () {
     );
 
   const archiveCycle: LinearApi["Service"]["archiveCycle"] = (id) =>
-    call("archiveCycle", (linear) => linear.T3CycleArchive({ id })).pipe(
+    call("archiveCycle", (linear) => linear.HarpiaCycleArchive({ id })).pipe(
       Effect.flatMap(({ cycleArchive }) => applied("archiveCycle", cycleArchive)),
     );
 
   const listInitiatives: LinearApi["Service"]["listInitiatives"] = (input) =>
     call("listInitiatives", (linear) =>
-      linear.T3Initiatives({
+      linear.HarpiaInitiatives({
         first: input.first ?? 50,
         after: input.after ?? null,
         includeArchived: input.includeArchived ?? false,
@@ -1323,7 +1329,7 @@ export const make = Effect.gen(function* () {
     );
 
   const getInitiative: LinearApi["Service"]["getInitiative"] = (id) =>
-    call("getInitiative", (linear) => linear.T3Initiative({ id })).pipe(
+    call("getInitiative", (linear) => linear.HarpiaInitiative({ id })).pipe(
       Effect.map((data) => data.initiative),
       Effect.catchIf(
         (error) => error.reason === "failed" && /not found/i.test(error.detail),
@@ -1332,7 +1338,7 @@ export const make = Effect.gen(function* () {
     );
 
   const createInitiative: LinearApi["Service"]["createInitiative"] = (input) =>
-    call("createInitiative", (linear) => linear.T3InitiativeCreate({ input })).pipe(
+    call("createInitiative", (linear) => linear.HarpiaInitiativeCreate({ input })).pipe(
       Effect.flatMap(({ initiativeCreate }) =>
         initiativeCreate.success
           ? Effect.succeed(initiativeCreate.initiative)
@@ -1343,7 +1349,7 @@ export const make = Effect.gen(function* () {
     );
 
   const updateInitiative: LinearApi["Service"]["updateInitiative"] = (id, input) =>
-    call("updateInitiative", (linear) => linear.T3InitiativeUpdate({ id, input })).pipe(
+    call("updateInitiative", (linear) => linear.HarpiaInitiativeUpdate({ id, input })).pipe(
       Effect.flatMap(({ initiativeUpdate }) =>
         initiativeUpdate.success
           ? Effect.succeed(initiativeUpdate.initiative)
@@ -1354,13 +1360,13 @@ export const make = Effect.gen(function* () {
     );
 
   const deleteInitiative: LinearApi["Service"]["deleteInitiative"] = (id) =>
-    call("deleteInitiative", (linear) => linear.T3InitiativeDelete({ id })).pipe(
+    call("deleteInitiative", (linear) => linear.HarpiaInitiativeDelete({ id })).pipe(
       Effect.flatMap(({ initiativeDelete }) => applied("deleteInitiative", initiativeDelete)),
     );
 
   const listCustomViews: LinearApi["Service"]["listCustomViews"] = (input) =>
     call("listCustomViews", (linear) =>
-      linear.T3CustomViews({
+      linear.HarpiaCustomViews({
         first: input.first ?? 50,
         after: input.after ?? null,
         includeArchived: input.includeArchived ?? false,
@@ -1374,7 +1380,7 @@ export const make = Effect.gen(function* () {
 
   const listNotifications: LinearApi["Service"]["listNotifications"] = (input) =>
     call("listNotifications", (linear) =>
-      linear.T3Notifications({
+      linear.HarpiaNotifications({
         first: input.first ?? 50,
         after: input.after ?? null,
         includeArchived: input.includeArchived ?? false,
@@ -1387,7 +1393,7 @@ export const make = Effect.gen(function* () {
     );
 
   const updateNotification: LinearApi["Service"]["updateNotification"] = (id, input) =>
-    call("updateNotification", (linear) => linear.T3NotificationUpdate({ id, input })).pipe(
+    call("updateNotification", (linear) => linear.HarpiaNotificationUpdate({ id, input })).pipe(
       Effect.flatMap(({ notificationUpdate }) => applied("updateNotification", notificationUpdate)),
     );
 

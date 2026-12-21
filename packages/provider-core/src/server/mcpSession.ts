@@ -23,12 +23,12 @@ export const AGENT_SESSION_ENV = "HARPIA_AGENT_SESSION";
  * keeps a fixed core set plus `tool_search` (with schemas) and `tool_call` (for clients that
  * freeze their toolbox per turn).
  */
-export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
+export const MCP_TOOL_EXPOSURE_HEADER = "harpia-tool-exposure";
 /** Sent on Codex's direct-only MCP registration so `tools/list` returns only its direct pair. */
-export const MCP_DIRECT_TOOLS_HEADER = "t3-direct-tools";
-export const CODEX_DIRECT_ONLY_T3_TOOLS = ["harpia_thread_wait", "delegate_task"] as const;
-export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(
-  CODEX_DIRECT_ONLY_T3_TOOLS,
+export const MCP_DIRECT_TOOLS_HEADER = "harpia-direct-tools";
+export const CODEX_DIRECT_ONLY_HARPIA_TOOLS = ["harpia_thread_wait", "delegate_task"] as const;
+export const CODEX_DIRECT_ONLY_HARPIA_TOOL_SET: ReadonlySet<string> = new Set(
+  CODEX_DIRECT_ONLY_HARPIA_TOOLS,
 );
 
 export type McpToolExposureMode = "deferred" | "deferred-proxy";
@@ -99,7 +99,7 @@ export interface McpProviderSessionConfig {
     | { readonly id: ProjectId; readonly servers: ReadonlySet<string> }
     | undefined;
   /**
-   * Labs MCP gateway: whether T3 must sign this routed server in again before it can serve it.
+   * Labs MCP gateway: whether Harpia must sign this routed server in again before it can serve it.
    * Only then should Settings offer sign-in for a failed startup.
    */
   readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
@@ -126,7 +126,7 @@ function isInheritedAgentCliEnvKey(key: string): boolean {
   return (
     normalized.startsWith(AGENT_CLI_ENV_PREFIX) ||
     normalized === AGENT_SESSION_ENV ||
-    normalized.startsWith("T3_ACP_MCP_") ||
+    normalized.startsWith("HARPIA_ACP_MCP_") ||
     normalized === "HARPIA_THREAD_ID"
   );
 }
@@ -170,7 +170,7 @@ const SAFE_VAULT_SHIM_BINARY_RE = /^[a-zA-Z0-9._-]+$/;
 const RESERVED_VAULT_SHIM_BINARIES: ReadonlySet<string> = new Set([
   "harpia-agent",
   "harpia",
-  "t3",
+  "harpia",
   "sh",
   "bash",
   "zsh",

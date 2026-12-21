@@ -106,7 +106,7 @@ const restoreCommand = Command.make("restore", {
     ),
   ),
 }).pipe(
-  Command.withDescription("Restore a provider rule file from its .t3-backup snapshot."),
+  Command.withDescription("Restore a provider rule file from its .harpia-backup snapshot."),
   Command.withHandler(
     Effect.fn("cli.rules.restore")(function* (flags) {
       const targetId = GlobalRulesTargetId.literals.find((item) => item === flags.target);
