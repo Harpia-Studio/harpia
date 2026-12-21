@@ -1270,6 +1270,16 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "agent-feedback-log",
+    title: msg("Agent bug reports"),
+    to: "/settings/maintenance",
+    scope: "environment-defaults",
+    agentFeedbackOnly: true,
+    searchTerms: [
+      msg("agent feedback bug report jsonl log local sqlite clear automatic reporting"),
+    ],
+  },
+  {
     id: "agent-feedback",
     title: msg("Agent feedback"),
     to: "/settings/labs",

@@ -655,7 +655,15 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
-import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
+import {
+  AgentFeedbackAnswerInput,
+  AgentFeedbackClearInput,
+  AgentFeedbackClearResult,
+  AgentFeedbackListInput,
+  AgentFeedbackListResult,
+  AgentFeedbackLogError,
+  AgentFeedbackRequestError,
+} from "./agentFeedback.ts";
 import {
   ProjectCloneActionInput,
   ProjectCloneActionResult,
@@ -1070,6 +1078,8 @@ export const WS_METHODS = {
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
   secretsAnswerRequest: "secrets.answerRequest",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
+  agentFeedbackList: "agentFeedback.list",
+  agentFeedbackClear: "agentFeedback.clear",
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
@@ -3878,6 +3888,18 @@ const WsAgentFeedbackAnswerRequestRpc = Rpc.make(WS_METHODS.agentFeedbackAnswerR
   error: Schema.Union([AgentFeedbackRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsAgentFeedbackListRpc = Rpc.make(WS_METHODS.agentFeedbackList, {
+  payload: AgentFeedbackListInput,
+  success: AgentFeedbackListResult,
+  error: Schema.Union([AgentFeedbackLogError, EnvironmentAuthorizationError]),
+});
+
+const WsAgentFeedbackClearRpc = Rpc.make(WS_METHODS.agentFeedbackClear, {
+  payload: AgentFeedbackClearInput,
+  success: AgentFeedbackClearResult,
+  error: Schema.Union([AgentFeedbackLogError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksListWebhookDeliveriesRpc = Rpc.make(
   WS_METHODS.scheduledTasksListWebhookDeliveries,
   {
@@ -4128,6 +4150,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksRotateWebhookTokenRpc,
   WsSecretsAnswerRequestRpc,
   WsAgentFeedbackAnswerRequestRpc,
+  WsAgentFeedbackListRpc,
+  WsAgentFeedbackClearRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsServerReportClientActivityRpc,

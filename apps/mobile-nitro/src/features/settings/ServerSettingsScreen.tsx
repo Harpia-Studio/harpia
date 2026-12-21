@@ -1,5 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@harpia/client-runtime/errors";
 import { supportsSharedSettingsSync } from "@harpia/client-runtime/state/shared-settings";
-import { runAtomCommand, squashAtomCommandFailure } from "@harpia/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@harpia/client-runtime/state/runtime";
 import {
   AuthSettingsWriteScope,
   BranchNamingMode,
@@ -7,6 +13,8 @@ import {
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
+  type AgentFeedbackLogEntry,
+  type AgentFeedbackMode,
   type EnvironmentId,
   type ProjectScopedServerSettingKey,
   type ResponseStreamingMode,
@@ -17,6 +25,7 @@ import {
   type WorktreeIsolation,
   type WorktreeSubmodules,
 } from "@harpia/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -33,8 +42,8 @@ import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { prompt } from "../../ui/uikit.ts";
-import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { confirmAlert, prompt } from "../../ui/uikit.ts";
+import { ChoiceRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
   useSettingsEnvironmentMenu,
@@ -935,6 +944,10 @@ export function ServerSettingsScreen() {
           <MaintenanceSections
             projectSelected={projectSelected}
             toggle={toggle}
+            canWrite={canWrite}
+            agentFeedbackDisabled={disabledFor("agentFeedback")}
+            agentFeedbackManagedReason={managed("agentFeedback")}
+            onWrite={write}
             onOpenEnvironment={(environmentId) => navigation.push("Environment", { environmentId })}
             targets={selectedTargets}
           />
@@ -948,9 +961,35 @@ export function ServerSettingsScreen() {
 
 const footerOf = (footer: string | undefined) => (footer === undefined ? {} : { footer });
 
+const AGENT_FEEDBACK_CHOICES: ReadonlyArray<Choice<AgentFeedbackMode>> = [
+  {
+    value: "off",
+    title: msg("Off"),
+    description: msg("Agents do not record Harpia bug reports."),
+  },
+  {
+    value: "on-request",
+    title: msg("When I ask"),
+    description: msg(
+      "When you ask, agents show an anonymized report and record it locally once you approve.",
+    ),
+  },
+  {
+    value: "auto",
+    title: msg("Automatic"),
+    description: msg(
+      "Agents automatically record anonymized reports to SQLite and the local JSONL log when a Harpia tool or command fails.",
+    ),
+  },
+];
+
 function MaintenanceSections(props: {
   readonly projectSelected: boolean;
   readonly targets: ReadonlyArray<SettingsTarget>;
+  readonly canWrite: boolean;
+  readonly agentFeedbackDisabled: boolean;
+  readonly agentFeedbackManagedReason: string | undefined;
+  readonly onWrite: (patch: ServerSettingsPatch) => void;
   readonly toggle: (
     key:
       | "enableProviderUpdateChecks"
@@ -962,6 +1001,24 @@ function MaintenanceSections(props: {
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
   const m = useMessages();
+  const supportsAgentFeedback =
+    !props.projectSelected &&
+    props.targets.length > 0 &&
+    props.targets.every(
+      (target) => target.serverConfig.environment.capabilities.agentFeedback === true,
+    );
+  const currentFeedbackMode =
+    supportsAgentFeedback &&
+    props.targets.every(
+      (target) =>
+        target.serverConfig.settings.agentFeedback.mode ===
+        props.targets[0]!.serverConfig.settings.agentFeedback.mode,
+    )
+      ? props.targets[0]!.serverConfig.settings.agentFeedback.mode
+      : null;
+  const feedbackFooter =
+    props.agentFeedbackManagedReason ??
+    m(msg("Anonymized reports are stored in SQLite and mirrored to the local JSONL log file."));
   return (
     <>
       {props.projectSelected ? null : (
@@ -1003,6 +1060,224 @@ function MaintenanceSections(props: {
           ),
         )}
       </GroupedSection>
+      {supportsAgentFeedback ? (
+        <>
+          <GroupedSection
+            title={
+              currentFeedbackMode === null
+                ? `${m(msg("Agent bug reports"))} · ${m(msg("Mixed"))}`
+                : m(msg("Agent bug reports"))
+            }
+            footer={feedbackFooter}
+          >
+            {AGENT_FEEDBACK_CHOICES.map((option) => (
+              <ChoiceRow
+                key={option.value}
+                title={m(option.title)}
+                description={m(option.description)}
+                selected={currentFeedbackMode === option.value}
+                disabled={props.agentFeedbackDisabled}
+                onPress={() => props.onWrite({ agentFeedback: { mode: option.value } })}
+              />
+            ))}
+          </GroupedSection>
+          {props.targets.length === 1 ? (
+            <EnvironmentFeedbackLogSection
+              key={props.targets[0]!.environmentId}
+              environmentId={props.targets[0]!.environmentId}
+            />
+          ) : (
+            <GroupedSection title={m(msg("Local report log"))}>
+              <TextBlock
+                lines={[
+                  m(
+                    msg(
+                      "Select a single environment to inspect or clear recorded agent bug reports.",
+                    ),
+                  ),
+                ]}
+              />
+            </GroupedSection>
+          )}
+        </>
+      ) : null}
     </>
+  );
+}
+
+const FEEDBACK_KIND_LABELS: Record<AgentFeedbackLogEntry["kind"], string | Msg> = {
+  bug: msg("Bug"),
+  confusing: msg("Confusing"),
+  missing_capability: msg("Missing capability"),
+  wrong_docs: msg("Wrong docs"),
+  other: msg("Other"),
+};
+
+function EnvironmentFeedbackLogSection(props: { readonly environmentId: EnvironmentId }) {
+  const { environmentId } = props;
+  const m = useMessages();
+  const canList = useAtomValue(serverEnvironment.listFeedbackReports.permissionAtom(environmentId));
+  const canClear = useAtomValue(
+    serverEnvironment.clearFeedbackReports.permissionAtom(environmentId),
+  );
+
+  if (!canList) {
+    return (
+      <GroupedSection title={m(msg("Local report log"))}>
+        <TextBlock
+          lines={[
+            m(
+              msg(
+                "Diagnostics read permission is required to inspect recorded agent bug reports on this environment.",
+              ),
+            ),
+          ]}
+        />
+      </GroupedSection>
+    );
+  }
+
+  return <EnvironmentFeedbackLogContent environmentId={environmentId} canClear={canClear} />;
+}
+
+function EnvironmentFeedbackLogContent(props: {
+  readonly environmentId: EnvironmentId;
+  readonly canClear: boolean;
+}) {
+  const { environmentId, canClear } = props;
+  const m = useMessages();
+  const queryAtom = serverEnvironment.feedbackReports({ environmentId, input: { limit: 25 } });
+  const reportsResult = useAtomValue(queryAtom);
+  const data = AsyncResult.getOrElse(reportsResult, () => null);
+  const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  const handleRefresh = () => {
+    setClearError(null);
+    appAtomRegistry.refresh(queryAtom);
+  };
+
+  const handleClear = async () => {
+    if (!canClear || clearing) return;
+    const confirmed = await confirmAlert({
+      title: mNow(msg("Clear agent bug reports?")),
+      message: mNow(
+        msg(
+          "Remove all locally recorded agent bug reports from SQLite and the JSONL log on this environment.",
+        ),
+      ),
+      confirmTitle: mNow(msg("Clear")),
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setClearing(true);
+    setClearError(null);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.clearFeedbackReports,
+      { environmentId, input: {} },
+      { reportFailure: false },
+    );
+    setClearing(false);
+    if (result._tag === "Success") {
+      appAtomRegistry.refresh(queryAtom);
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setClearError(
+        failure instanceof Error
+          ? (errorDisplayMessage(failure, mNow) ?? failure.message)
+          : mNow(msg("Could not clear agent bug reports.")),
+      );
+    }
+  };
+
+  const totalCount = data?.totalCount ?? 0;
+  const reports = data?.reports ?? [];
+  const logFilePath = data?.logFilePath ?? "";
+  const isLoading = reportsResult._tag === "Initial";
+  const loadError =
+    reportsResult._tag === "Failure" ? m(msg("Could not load recorded agent bug reports.")) : null;
+  const activeError = clearError ?? loadError;
+
+  return (
+    <GroupedSection title={m(msg("Local report log"))}>
+      <TextBlock
+        title={
+          data !== null
+            ? totalCount === 1
+              ? m(msg("1 report"))
+              : m(msg`${{ count: totalCount }} reports`)
+            : isLoading
+              ? m(msg("Loading local report log..."))
+              : m(msg("Local report log"))
+        }
+        lines={logFilePath !== "" ? [logFilePath] : []}
+      />
+      {activeError === null ? null : <TextBlock lines={[activeError]} tone="danger" />}
+      <View
+        layout={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          gap: 8,
+          paddingLeft: 18,
+          paddingRight: 18,
+          paddingTop: 10,
+          paddingBottom: 12,
+        }}
+      >
+        <Button
+          compact
+          tone="secondary"
+          label={m(msg("Refresh"))}
+          disabled={isLoading || clearing}
+          onPress={handleRefresh}
+        />
+        {canClear && totalCount > 0 ? (
+          <Button
+            compact
+            tone="danger"
+            label={clearing ? m(msg("Clearing...")) : m(msg("Clear"))}
+            disabled={clearing}
+            onPress={() => void handleClear()}
+          />
+        ) : null}
+      </View>
+      {reports.length > 0 ? (
+        <>
+          <GroupedRow
+            icon={expanded ? "chevron.up" : "chevron.down"}
+            title={
+              expanded
+                ? m(msg("Hide recent reports"))
+                : m(msg`Show recent reports (${{ count: reports.length }})`)
+            }
+            onPress={() => setExpanded((value) => !value)}
+          />
+          {expanded
+            ? reports.slice(0, 15).map((report) => {
+                const lines = [
+                  m(msg`Expected: ${{ text: report.expected }}`),
+                  m(msg`Actual: ${{ text: report.actual }}`),
+                ];
+                if (report.workaround) {
+                  lines.push(m(msg`Workaround: ${{ text: report.workaround }}`));
+                }
+                return (
+                  <TextBlock
+                    key={report.id}
+                    title={m(
+                      msg`${{ kind: m(FEEDBACK_KIND_LABELS[report.kind]) }} · ${{ subject: report.subject || m(msg("general")) }}`,
+                    )}
+                    lines={lines}
+                  />
+                );
+              })
+            : null}
+        </>
+      ) : null}
+    </GroupedSection>
   );
 }

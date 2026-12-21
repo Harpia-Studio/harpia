@@ -1,4 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeOS from "node:os";
 
 import { expect, it } from "@effect/vitest";
@@ -17,7 +19,9 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -25,6 +29,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerConfig from "../config.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as ToolFailures from "../mcp/ToolFailures.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
@@ -852,4 +857,76 @@ it.effect("Send refuses while Off and closes the card; When I ask and Automatic 
       expect(yield* Ref.get(events)).toHaveLength(1);
     }).pipe(Effect.provide(layer));
   }),
+);
+
+it.effect(
+  "mirrors anonymized reports to local JSONL even when telemetry is off, and list/clear manage both SQLite and JSONL",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempBaseDir = yield* fs.makeTempDirectoryScoped({ prefix: "harpia-feedback-log-" });
+        const { telemetry, layer } = yield* harness;
+        yield* Ref.set(telemetry, false);
+
+        const deps = Layer.mergeAll(
+          layer,
+          ServerConfig.layerTest(tempBaseDir, tempBaseDir).pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
+          ),
+        );
+        const storeWithLog = Layer.fresh(Store.layer).pipe(Layer.provide(deps));
+        const feedbackWithLog = Feedback.layer(() => ["codegraph_explore"]).pipe(
+          Layer.provide(Layer.merge(deps, storeWithLog)),
+        );
+        const localLayer = Layer.mergeAll(deps, storeWithLog, feedbackWithLog);
+
+        yield* Effect.gen(function* () {
+          const feedback = yield* Feedback.FeedbackService;
+          const store = yield* Store.FeedbackStore;
+          const submitted = yield* feedback.submit(
+            {
+              kind: "bug",
+              subject: "codegraph_explore",
+              expected: `Return callers inside ${NodeOS.homedir()}/secret-repo`,
+              actual: `Failed on thread ${threadId} with sk-proj-abcdefghij1234567890`,
+              workaround: "Used grep instead",
+              userRequested: false,
+              turns: 0,
+            },
+            { source: "mcp", threadId },
+          );
+          expect("sent" in submitted && submitted.sent).toBe(false);
+
+          const listed = yield* store.list({ limit: 10 });
+          const expectedLogPath = path.join(tempBaseDir, "logs", "agent-feedback.jsonl");
+          expect(listed.logFilePath).toBe(expectedLogPath);
+          expect(listed.totalCount).toBe(1);
+          expect(listed.reports).toHaveLength(1);
+          expect(listed.reports[0]).toMatchObject({
+            kind: "bug",
+            subject: "codegraph_explore",
+            sent: false,
+          });
+
+          const rawLog = yield* fs.readFileString(expectedLogPath);
+          const lines = rawLog.trim().split("\n");
+          expect(lines).toHaveLength(1);
+          const parsed = JSON.parse(lines[0]!) as Record<string, unknown>;
+          expect(parsed.threadId).toBeUndefined();
+          expect(parsed.runId).toBeUndefined();
+          expect(rawLog).not.toContain(NodeOS.homedir());
+          expect(rawLog).not.toContain(threadId);
+          expect(rawLog).not.toContain("sk-proj-abcdefghij1234567890");
+
+          const cleared = yield* store.clear();
+          expect(cleared.deletedCount).toBe(1);
+          const afterClear = yield* store.list({ limit: 10 });
+          expect(afterClear.totalCount).toBe(0);
+          expect(afterClear.reports).toEqual([]);
+          expect(yield* fs.exists(expectedLogPath)).toBe(false);
+        }).pipe(Effect.provide(localLayer));
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))),
 );

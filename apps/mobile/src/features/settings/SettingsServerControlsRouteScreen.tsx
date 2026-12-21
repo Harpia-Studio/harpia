@@ -1,3 +1,9 @@
+import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@harpia/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@harpia/client-runtime/state/runtime";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
@@ -5,7 +11,13 @@ import { AuthSettingsWriteScope } from "@harpia/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
+import { Notice } from "../../components/ui/Notice";
 import {
+  type AgentFeedbackLogEntry,
+  type AgentFeedbackMode,
+  type EnvironmentId,
   type ResponseStreamingMode,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -18,6 +30,11 @@ import {
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 
 import {
   RUNTIME_MODE_CHOICES,
@@ -167,6 +184,32 @@ const STREAMING_CHOICES: ReadonlyArray<{
     mode: "paragraph",
     label: msg("Finished paragraphs"),
     description: msg("Show each paragraph or code block as it completes."),
+  },
+];
+
+const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
+  readonly mode: AgentFeedbackMode;
+  readonly label: string;
+  readonly description: string;
+}> = [
+  {
+    mode: "off",
+    label: msg("Off"),
+    description: msg("Agents do not record Harpia bug reports."),
+  },
+  {
+    mode: "on-request",
+    label: msg("When I ask"),
+    description: msg(
+      "When you ask, agents show an anonymized report and record it locally once you approve.",
+    ),
+  },
+  {
+    mode: "auto",
+    label: msg("Automatic"),
+    description: msg(
+      "Agents automatically record anonymized reports to SQLite and the local JSONL log when a Harpia tool or command fails.",
+    ),
   },
 ];
 
@@ -656,6 +699,60 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   </View>
                 </SettingsSection>
+                {!projectSelected &&
+                displayTargets.length > 0 &&
+                displayTargets.every(
+                  (target) =>
+                    target.environment.serverConfig.environment.capabilities.agentFeedback === true,
+                ) ? (
+                  <>
+                    <SettingsSection
+                      title={gt`Agent bug reports`}
+                      footer={managed("agentFeedback")}
+                    >
+                      {AGENT_FEEDBACK_CHOICES.map((choice, index) => {
+                        const currentMode = displayTargets.every(
+                          (target) =>
+                            target.settings.agentFeedback.mode ===
+                            displayTargets[0]!.settings.agentFeedback.mode,
+                        )
+                          ? displayTargets[0]!.settings.agentFeedback.mode
+                          : null;
+                        return (
+                          <View
+                            key={choice.mode}
+                            className={index === 0 ? undefined : "border-t border-border-subtle"}
+                          >
+                            <SettingsChoiceRow
+                              label={m(choice.label)}
+                              description={m(choice.description)}
+                              selected={currentMode === choice.mode}
+                              disabled={disabledFor("agentFeedback")}
+                              onPress={() => write({ agentFeedback: { mode: choice.mode } })}
+                            />
+                          </View>
+                        );
+                      })}
+                    </SettingsSection>
+                    {displayTargets.length === 1 ? (
+                      <EnvironmentFeedbackLogSection
+                        key={displayTargets[0]!.environment.environmentId}
+                        environmentId={displayTargets[0]!.environment.environmentId}
+                      />
+                    ) : (
+                      <SettingsSection title={gt`Local report log`}>
+                        <View className="p-4">
+                          <Text textRole="footnote" className="text-foreground-muted">
+                            <T>
+                              Select a single environment to inspect or clear recorded agent bug
+                              reports.
+                            </T>
+                          </Text>
+                        </View>
+                      </SettingsSection>
+                    )}
+                  </>
+                ) : null}
               </>
             ) : null}
           </>
@@ -701,5 +798,178 @@ function ManagedPolicyNotice(props: { readonly targets: readonly ScopedMobileSet
         here.
       </T>
     </Text>
+  );
+}
+
+const FEEDBACK_KIND_LABELS: Record<AgentFeedbackLogEntry["kind"], string | Msg> = {
+  bug: msg("Bug"),
+  confusing: msg("Confusing"),
+  missing_capability: msg("Missing capability"),
+  wrong_docs: msg("Wrong docs"),
+  other: msg("Other"),
+};
+
+function EnvironmentFeedbackLogSection(props: { readonly environmentId: EnvironmentId }) {
+  const { environmentId } = props;
+  const gt = useGT();
+  const m = useMessages();
+  const canList = useAtomValue(serverEnvironment.listFeedbackReports.permissionAtom(environmentId));
+  const canClear = useAtomValue(
+    serverEnvironment.clearFeedbackReports.permissionAtom(environmentId),
+  );
+  const reportsQuery = useEnvironmentQuery(
+    canList ? serverEnvironment.feedbackReports({ environmentId, input: { limit: 25 } }) : null,
+  );
+  const clearReports = useAtomCommand(serverEnvironment.clearFeedbackReports, {
+    label: "clear agent bug reports",
+    reportFailure: false,
+  });
+
+  const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  if (!canList) {
+    return (
+      <SettingsSection title={gt`Local report log`}>
+        <View className="p-4">
+          <Text textRole="footnote" className="text-foreground-muted">
+            <T>
+              Diagnostics read permission is required to inspect recorded agent bug reports on this
+              environment.
+            </T>
+          </Text>
+        </View>
+      </SettingsSection>
+    );
+  }
+
+  const data = reportsQuery.data;
+  const totalCount = data?.totalCount ?? 0;
+  const reports = data?.reports ?? [];
+  const logFilePath = data?.logFilePath ?? "";
+  const activeError = clearError ?? reportsQuery.error;
+
+  const confirmClear = () => {
+    if (!canClear || clearing) return;
+    Dialog.confirm({
+      title: gt`Clear agent bug reports?`,
+      message: gt`Remove all locally recorded agent bug reports from SQLite and the JSONL log on this environment.`,
+      confirmText: gt`Clear`,
+      destructive: true,
+      onConfirm: () => {
+        setClearing(true);
+        setClearError(null);
+        void clearReports({ environmentId, input: {} }).then((result) => {
+          setClearing(false);
+          if (result._tag === "Success") {
+            reportsQuery.refresh();
+            return;
+          }
+          if (!isAtomCommandInterrupted(result)) {
+            setClearError(errorDisplayMessage(squashAtomCommandFailure(result), m));
+          }
+        });
+      },
+    });
+  };
+
+  return (
+    <SettingsSection title={gt`Local report log`}>
+      <View className="gap-3 p-4">
+        <View className="flex-row items-center justify-between gap-2">
+          <Text textRole="body" className="font-harpia-medium text-foreground">
+            {data !== null
+              ? totalCount === 1
+                ? gt`1 report`
+                : gt`${{ count: totalCount }} reports`
+              : reportsQuery.isPending
+                ? gt`Loading local report log...`
+                : gt`Local report log`}
+          </Text>
+        </View>
+
+        {logFilePath !== "" ? (
+          <Text textRole="footnote" selectable className="text-foreground-muted">
+            {logFilePath}
+          </Text>
+        ) : null}
+
+        {activeError ? (
+          <Notice
+            tone="danger"
+            icon="exclamationmark.circle"
+            message={activeError}
+            onDismiss={clearError ? () => setClearError(null) : undefined}
+          />
+        ) : null}
+
+        <View className="flex-row flex-wrap items-center gap-2">
+          {logFilePath !== "" ? (
+            <Button
+              label={gt`Copy path`}
+              tone="secondary"
+              size="compact"
+              onPress={() => copyTextWithHaptic(logFilePath, { target: "path" })}
+            />
+          ) : null}
+          <Button
+            label={gt`Refresh`}
+            tone="secondary"
+            size="compact"
+            disabled={reportsQuery.isPending || clearing}
+            onPress={reportsQuery.refresh}
+          />
+          {canClear && totalCount > 0 ? (
+            <Button
+              label={gt`Clear`}
+              tone="danger"
+              size="compact"
+              loading={clearing}
+              disabled={clearing}
+              onPress={confirmClear}
+            />
+          ) : null}
+        </View>
+
+        {reports.length > 0 ? (
+          <View className="gap-2 border-t border-border-subtle pt-3">
+            <Button
+              label={
+                expanded
+                  ? gt`Hide recent reports`
+                  : gt`Show recent reports (${{ count: reports.length }})`
+              }
+              tone="text"
+              size="compact"
+              onPress={() => setExpanded((value) => !value)}
+            />
+            {expanded
+              ? reports.slice(0, 15).map((report) => (
+                  <View
+                    key={report.id}
+                    className="gap-1 rounded-xl border border-border-subtle p-3"
+                  >
+                    <Text textRole="footnote" className="font-harpia-medium text-foreground">
+                      {gt`${{ kind: m(FEEDBACK_KIND_LABELS[report.kind]) }} · ${{ subject: report.subject || gt`general` }}`}
+                    </Text>
+                    <Text textRole="caption" className="text-foreground-muted">
+                      {gt`Expected: ${{ text: report.expected }}`}
+                    </Text>
+                    <Text textRole="caption" className="text-foreground-muted">
+                      {gt`Actual: ${{ text: report.actual }}`}
+                    </Text>
+                    {report.workaround ? (
+                      <Text textRole="caption" className="text-foreground-muted">
+                        {gt`Workaround: ${{ text: report.workaround }}`}
+                      </Text>
+                    ) : null}
+                  </View>
+                ))
+              : null}
+          </View>
+        ) : null}
+      </View>
+    </SettingsSection>
   );
 }

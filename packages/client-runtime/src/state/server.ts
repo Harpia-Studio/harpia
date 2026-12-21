@@ -2733,6 +2733,28 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.threadId, input.turnItemId]),
       },
     }),
+    feedbackReports: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:server:agent-feedback:reports",
+      idleTtlMs: 0,
+      execute: (input: EnvironmentRpcInput<typeof WS_METHODS.agentFeedbackList>) =>
+        requestGuarded(WS_METHODS.agentFeedbackList, input),
+    }),
+    listFeedbackReports: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agent-feedback:list",
+      tag: WS_METHODS.agentFeedbackList,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+    clearFeedbackReports: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agent-feedback:clear",
+      tag: WS_METHODS.agentFeedbackClear,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
     refreshUsageRates: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-usage-rates",
       tag: WS_METHODS.serverRefreshUsageRates,

@@ -3,6 +3,7 @@ import { CodeGraphUpdateConfigInput } from "./codeGraph.ts";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
   AuthAccessWriteScope,
+  AuthDiagnosticsReadScope,
   AuthEnvironmentMaintainScope,
   AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
@@ -144,6 +145,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
+  [WS_METHODS.agentFeedbackList]: AuthDiagnosticsReadScope,
+  [WS_METHODS.agentFeedbackClear]: AuthEnvironmentMaintainScope,
   // Vault operations mutate encrypted credentials or execute authenticated tools.
   [WS_METHODS.vaultUpsertSecret]: AuthProvidersManageScope,
   [WS_METHODS.vaultDeleteSecret]: AuthProvidersManageScope,
