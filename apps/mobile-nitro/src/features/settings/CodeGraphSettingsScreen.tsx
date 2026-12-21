@@ -313,10 +313,21 @@ function EnvironmentCodeGraphContent(props: {
   ];
 
   const binarySubtitle = `${formatBinarySourceLabel(snapshot.binary.source, m)} · ${snapshot.binary.resolvedPath ?? snapshot.binary.managedPath}`;
+  const platformSupported = snapshot.binary.platformSupported !== false;
 
   return (
     <View layout={{ gap: 28 }}>
       {error === null ? null : <Note tone="danger">{error}</Note>}
+      {!platformSupported ? (
+        <Note>
+          {snapshot.binary.platformUnsupportedReason ??
+            m(
+              msg(
+                "CodeGraph is not supported on this environment's operating system or architecture.",
+              ),
+            )}
+        </Note>
+      ) : null}
       {!hasAnyMutationPermission ? (
         <Note>
           {m(
@@ -334,218 +345,224 @@ function EnvironmentCodeGraphContent(props: {
           subtitle={m(msg("Expose structural code-graph search to agents on this environment."))}
           accessory={
             <Switch
-              value={snapshot.config.enabled}
-              disabled={!canUpdateConfig || busy}
+              value={platformSupported && snapshot.config.enabled}
+              disabled={!platformSupported || !canUpdateConfig || busy}
               onChange={(enabled) => runConfigUpdate({ enabled })}
             />
           }
         />
       </GroupedSection>
 
-      <GroupedSection title={m(msg("Binary"))}>
-        <GroupedRow
-          icon={snapshot.binary.installed ? "checkmark.circle" : "exclamationmark.triangle"}
-          title={m(msg("Status"))}
-          subtitle={binarySubtitle}
-          detail={
-            snapshot.binary.installed
-              ? (snapshot.binary.version ?? m(msg("Installed")))
-              : m(msg("Missing"))
-          }
-        />
-        {snapshot.binary.error === null ? null : (
-          <TextBlock lines={[snapshot.binary.error]} tone="danger" />
-        )}
-        <View
-          layout={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            gap: 8,
-            paddingLeft: 18,
-            paddingRight: 18,
-            paddingTop: 12,
-            paddingBottom: 12,
-          }}
-        >
-          {!snapshot.binary.installed ? (
-            <Button
-              compact
-              tone="primary"
-              label={
-                pendingKey === "install" ? m(msg("Installing...")) : m(msg("Install & Enable"))
+      {platformSupported ? (
+        <>
+          <GroupedSection title={m(msg("Binary"))}>
+            <GroupedRow
+              icon={snapshot.binary.installed ? "checkmark.circle" : "exclamationmark.triangle"}
+              title={m(msg("Status"))}
+              subtitle={binarySubtitle}
+              detail={
+                snapshot.binary.installed
+                  ? (snapshot.binary.version ?? m(msg("Installed")))
+                  : m(msg("Missing"))
               }
-              disabled={!canInstallBinary || busy}
-              onPress={() => handleInstallBinary(false)}
             />
-          ) : null}
-          <Button
-            compact
-            tone="secondary"
-            label={
-              snapshot.config.binaryPath !== null
-                ? m(msg("Edit binary path"))
-                : m(msg("Set binary path"))
-            }
-            disabled={!canSetCustomBinaryPath || busy}
-            onPress={() => void handleEditBinaryPath()}
-          />
-          {snapshot.config.binaryPath !== null ? (
-            <Button
-              compact
-              tone="text"
-              label={m(msg("Use managed binary"))}
-              disabled={!canUpdateConfig || busy}
-              onPress={() => runConfigUpdate({ binaryPath: null })}
-            />
-          ) : null}
-        </View>
-      </GroupedSection>
-      {canUpdateConfig && !hasTerminalScope ? (
-        <Note>
-          {m(msg("Setting a custom binary path requires terminal permission on this session."))}
-        </Note>
-      ) : null}
-
-      <GroupedSection title={m(msg("Indexing & Worktrees"))}>
-        <View
-          layout={{
-            gap: 10,
-            paddingLeft: 18,
-            paddingRight: 18,
-            paddingTop: 12,
-            paddingBottom: 14,
-          }}
-        >
-          <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
-            {m(msg("Worktree mode"))}
-          </Text>
-          <Text fontSize={14} color={theme.muted} numberOfLines={0} lineHeight={19}>
-            {m(
-              msg(
-                "Base repo shares the main repository index across worktrees. Isolated indexes each worktree separately.",
-              ),
+            {snapshot.binary.error === null ? null : (
+              <TextBlock lines={[snapshot.binary.error]} tone="danger" />
             )}
-          </Text>
-          <View style={!canUpdateConfig || busy ? { opacity: 0.5 } : undefined}>
-            <SegmentedControl
-              compact
-              options={worktreeOptions}
-              selected={snapshot.config.worktreeMode}
-              onSelect={(worktreeMode) => {
-                if (!canUpdateConfig || busy || worktreeMode === snapshot.config.worktreeMode)
-                  return;
-                runConfigUpdate({ worktreeMode });
+            <View
+              layout={{
+                flexDirection: "row",
+                flexWrap: "wrap",
+                gap: 8,
+                paddingLeft: 18,
+                paddingRight: 18,
+                paddingTop: 12,
+                paddingBottom: 12,
               }}
-            />
-          </View>
-        </View>
-
-        <View
-          layout={{
-            gap: 10,
-            paddingLeft: 18,
-            paddingRight: 18,
-            paddingTop: 12,
-            paddingBottom: 14,
-          }}
-        >
-          <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
-            {m(msg("Concurrent index jobs"))}
-          </Text>
-          <Text fontSize={14} color={theme.muted} numberOfLines={0} lineHeight={19}>
-            {m(msg("Keep at 1 on standard machines to avoid memory spikes during indexing."))}
-          </Text>
-          <View style={!canUpdateConfig || busy ? { opacity: 0.5 } : undefined}>
-            <SegmentedControl
-              compact
-              options={concurrencyOptions}
-              selected={snapshot.config.maxConcurrentIndexJobs}
-              onSelect={(maxConcurrentIndexJobs) => {
-                if (
-                  !canUpdateConfig ||
-                  busy ||
-                  maxConcurrentIndexJobs === snapshot.config.maxConcurrentIndexJobs
-                ) {
-                  return;
+            >
+              {!snapshot.binary.installed ? (
+                <Button
+                  compact
+                  tone="primary"
+                  label={
+                    pendingKey === "install" ? m(msg("Installing...")) : m(msg("Install & Enable"))
+                  }
+                  disabled={!platformSupported || !canInstallBinary || busy}
+                  onPress={() => handleInstallBinary(false)}
+                />
+              ) : null}
+              <Button
+                compact
+                tone="secondary"
+                label={
+                  snapshot.config.binaryPath !== null
+                    ? m(msg("Edit binary path"))
+                    : m(msg("Set binary path"))
                 }
-                runConfigUpdate({ maxConcurrentIndexJobs });
+                disabled={!canSetCustomBinaryPath || busy}
+                onPress={() => void handleEditBinaryPath()}
+              />
+              {snapshot.config.binaryPath !== null ? (
+                <Button
+                  compact
+                  tone="text"
+                  label={m(msg("Use managed binary"))}
+                  disabled={!canUpdateConfig || busy}
+                  onPress={() => runConfigUpdate({ binaryPath: null })}
+                />
+              ) : null}
+            </View>
+          </GroupedSection>
+          {canUpdateConfig && !hasTerminalScope ? (
+            <Note>
+              {m(msg("Setting a custom binary path requires terminal permission on this session."))}
+            </Note>
+          ) : null}
+
+          <GroupedSection title={m(msg("Indexing & Worktrees"))}>
+            <View
+              layout={{
+                gap: 10,
+                paddingLeft: 18,
+                paddingRight: 18,
+                paddingTop: 12,
+                paddingBottom: 14,
               }}
-            />
-          </View>
-        </View>
+            >
+              <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
+                {m(msg("Worktree mode"))}
+              </Text>
+              <Text fontSize={14} color={theme.muted} numberOfLines={0} lineHeight={19}>
+                {m(
+                  msg(
+                    "Base repo shares the main repository index across worktrees. Isolated indexes each worktree separately.",
+                  ),
+                )}
+              </Text>
+              <View style={!canUpdateConfig || busy ? { opacity: 0.5 } : undefined}>
+                <SegmentedControl
+                  compact
+                  options={worktreeOptions}
+                  selected={snapshot.config.worktreeMode}
+                  onSelect={(worktreeMode) => {
+                    if (!canUpdateConfig || busy || worktreeMode === snapshot.config.worktreeMode)
+                      return;
+                    runConfigUpdate({ worktreeMode });
+                  }}
+                />
+              </View>
+            </View>
 
-        <GroupedRow
-          title={m(msg("Serialize symbol resolution"))}
-          subtitle={m(msg("Limits parallel resolution workers to lower peak RAM usage."))}
-          accessory={
-            <Switch
-              value={snapshot.config.noParallelResolve}
-              disabled={!canUpdateConfig || busy}
-              onChange={(noParallelResolve) => runConfigUpdate({ noParallelResolve })}
-            />
-          }
-        />
-      </GroupedSection>
+            <View
+              layout={{
+                gap: 10,
+                paddingLeft: 18,
+                paddingRight: 18,
+                paddingTop: 12,
+                paddingBottom: 14,
+              }}
+            >
+              <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
+                {m(msg("Concurrent index jobs"))}
+              </Text>
+              <Text fontSize={14} color={theme.muted} numberOfLines={0} lineHeight={19}>
+                {m(msg("Keep at 1 on standard machines to avoid memory spikes during indexing."))}
+              </Text>
+              <View style={!canUpdateConfig || busy ? { opacity: 0.5 } : undefined}>
+                <SegmentedControl
+                  compact
+                  options={concurrencyOptions}
+                  selected={snapshot.config.maxConcurrentIndexJobs}
+                  onSelect={(maxConcurrentIndexJobs) => {
+                    if (
+                      !canUpdateConfig ||
+                      busy ||
+                      maxConcurrentIndexJobs === snapshot.config.maxConcurrentIndexJobs
+                    ) {
+                      return;
+                    }
+                    runConfigUpdate({ maxConcurrentIndexJobs });
+                  }}
+                />
+              </View>
+            </View>
 
-      <GroupedSection title={m(msg("Queue & Status"))}>
-        <GroupedRow
-          icon="waveform"
-          title={m(msg("Activity"))}
-          detail={formatPhaseLabel(status.phase, m)}
-          {...(status.activeRepoPath === null ? {} : { subtitle: status.activeRepoPath })}
-        />
-        <GroupedRow
-          icon="list.number"
-          title={m(msg("Queued repositories"))}
-          subtitle={m(msg`${{ count: status.indexedRepoCount }} indexed`)}
-          detail={String(status.queueLength)}
-        />
-        {status.lastError === null ? null : <TextBlock lines={[status.lastError]} tone="danger" />}
-        {queueActive ? (
-          <View
-            layout={{
-              flexDirection: "row",
-              flexWrap: "wrap",
-              gap: 8,
-              paddingLeft: 18,
-              paddingRight: 18,
-              paddingTop: 12,
-              paddingBottom: 12,
-            }}
-          >
-            <Button
-              compact
-              tone="danger"
-              label={m(msg("Cancel queue"))}
-              disabled={!canCancelQueue || busy}
-              onPress={handleCancelQueue}
+            <GroupedRow
+              title={m(msg("Serialize symbol resolution"))}
+              subtitle={m(msg("Limits parallel resolution workers to lower peak RAM usage."))}
+              accessory={
+                <Switch
+                  value={snapshot.config.noParallelResolve}
+                  disabled={!canUpdateConfig || busy}
+                  onChange={(noParallelResolve) => runConfigUpdate({ noParallelResolve })}
+                />
+              }
             />
-          </View>
-        ) : null}
-      </GroupedSection>
+          </GroupedSection>
 
-      {snapshot.projects.length === 0 ? (
-        <GroupedSection title={m(msg("Projects"))}>
-          <TextBlock lines={[m(msg("No projects registered on this environment."))]} />
-        </GroupedSection>
-      ) : (
-        snapshot.projects.map((project) => (
-          <ProjectCodeGraphSection
-            key={project.projectId}
-            environmentId={environmentId}
-            project={project}
-            binaryInstalled={snapshot.binary.installed}
-            busy={busy}
-            permissions={{
-              canIndex,
-              canSync,
-              canCancelQueue,
-              canRemoveIndex,
-            }}
-            runAction={runAction}
-          />
-        ))
-      )}
+          <GroupedSection title={m(msg("Queue & Status"))}>
+            <GroupedRow
+              icon="waveform"
+              title={m(msg("Activity"))}
+              detail={formatPhaseLabel(status.phase, m)}
+              {...(status.activeRepoPath === null ? {} : { subtitle: status.activeRepoPath })}
+            />
+            <GroupedRow
+              icon="list.number"
+              title={m(msg("Queued repositories"))}
+              subtitle={m(msg`${{ count: status.indexedRepoCount }} indexed`)}
+              detail={String(status.queueLength)}
+            />
+            {status.lastError === null ? null : (
+              <TextBlock lines={[status.lastError]} tone="danger" />
+            )}
+            {queueActive ? (
+              <View
+                layout={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  paddingLeft: 18,
+                  paddingRight: 18,
+                  paddingTop: 12,
+                  paddingBottom: 12,
+                }}
+              >
+                <Button
+                  compact
+                  tone="danger"
+                  label={m(msg("Cancel queue"))}
+                  disabled={!canCancelQueue || busy}
+                  onPress={handleCancelQueue}
+                />
+              </View>
+            ) : null}
+          </GroupedSection>
+
+          {snapshot.projects.length === 0 ? (
+            <GroupedSection title={m(msg("Projects"))}>
+              <TextBlock lines={[m(msg("No projects registered on this environment."))]} />
+            </GroupedSection>
+          ) : (
+            snapshot.projects.map((project) => (
+              <ProjectCodeGraphSection
+                key={project.projectId}
+                environmentId={environmentId}
+                project={project}
+                binaryInstalled={snapshot.binary.installed}
+                busy={busy}
+                permissions={{
+                  canIndex,
+                  canSync,
+                  canCancelQueue,
+                  canRemoveIndex,
+                }}
+                runAction={runAction}
+              />
+            ))
+          )}
+        </>
+      ) : null}
     </View>
   );
 }

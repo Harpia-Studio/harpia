@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ProjectId, type TaskFolder, type WorkspaceTaskFoldersEvent } from "@harpia/contracts";
+import * as HostProcess from "@harpia/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -11,9 +12,11 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
+import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as CodeGraphService from "./CodeGraphService.ts";
 
@@ -935,5 +938,363 @@ describe("CodeGraphService", () => {
           }).pipe(Effect.provide(testLayer));
         }).pipe(Effect.provide(NodeServices.layer)),
       ),
+  );
+
+  it.effect(
+    "Windows (win32-x64): installs .zip bundle via PowerShell and executes bundled node.exe directly",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const tempRoot = yield* fs.makeTempDirectoryScoped({ prefix: "cg-win32-test-" });
+          const baseDir = path.join(tempRoot, "base");
+          const fakeArchiveBytes = new TextEncoder().encode("fake-win32-zip-payload");
+          const digest = yield* Effect.promise(() =>
+            globalThis.crypto.subtle.digest("SHA-256", fakeArchiveBytes),
+          );
+          const expectedSha = Array.from(new Uint8Array(digest), (b) =>
+            b.toString(16).padStart(2, "0"),
+          ).join("");
+
+          const releaseJson = JSON.stringify({
+            tag_name: "v1.6.7",
+            assets: [
+              {
+                name: "codegraph-win32-x64.zip",
+                browser_download_url: "https://example.test/codegraph-win32-x64.zip",
+              },
+              {
+                name: "SHA256SUMS",
+                browser_download_url: "https://example.test/SHA256SUMS",
+              },
+            ],
+          });
+
+          const mockHttp = Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                request.url.endsWith("SHA256SUMS")
+                  ? HttpClientResponse.fromWeb(
+                      request,
+                      new Response(`${expectedSha}  codegraph-win32-x64.zip\n`, { status: 200 }),
+                    )
+                  : request.url.endsWith(".zip")
+                    ? HttpClientResponse.fromWeb(
+                        request,
+                        new Response(fakeArchiveBytes, { status: 200 }),
+                      )
+                    : HttpClientResponse.fromWeb(
+                        request,
+                        new Response(releaseJson, { status: 200 }),
+                      ),
+              ),
+            ),
+          );
+
+          const recordedCommands: Array<{
+            readonly command: string;
+            readonly args: ReadonlyArray<string>;
+          }> = [];
+          const mockRunner = Layer.succeed(
+            ProcessRunner.ProcessRunner,
+            ProcessRunner.ProcessRunner.of({
+              run: (input: Parameters<ProcessRunner.ProcessRunner["Service"]["run"]>[0]) =>
+                Effect.gen(function* () {
+                  recordedCommands.push({ command: input.command, args: [...input.args] });
+                  if (
+                    input.command === "powershell" &&
+                    input.args.some((arg: string) => arg.includes("ZipFile"))
+                  ) {
+                    return {
+                      code: 0,
+                      stdout:
+                        "codegraph-win32-x64/bin/codegraph.cmd\ncodegraph-win32-x64/node.exe\ncodegraph-win32-x64/lib/dist/bin/codegraph.js\n",
+                      stderr: "",
+                      stdoutTruncated: false,
+                      stderrTruncated: false,
+                    };
+                  }
+                  if (
+                    input.command === "powershell" &&
+                    input.args.some((arg: string) => arg.includes("Expand-Archive"))
+                  ) {
+                    const dest = input.env?.CODEGRAPH_DEST ?? input.cwd ?? tempRoot;
+                    const extractedRoot = path.join(dest, "codegraph-win32-x64");
+                    yield* fs.makeDirectory(path.join(extractedRoot, "bin"), { recursive: true });
+                    yield* fs.makeDirectory(path.join(extractedRoot, "lib", "dist", "bin"), {
+                      recursive: true,
+                    });
+                    yield* fs.writeFileString(
+                      path.join(extractedRoot, "bin", "codegraph.cmd"),
+                      "@echo off\r\n",
+                    );
+                    yield* fs.writeFileString(path.join(extractedRoot, "node.exe"), "MZ");
+                    yield* fs.writeFileString(
+                      path.join(extractedRoot, "lib", "dist", "bin", "codegraph.js"),
+                      "console.log('1.6.7');",
+                    );
+                    return {
+                      code: 0,
+                      stdout: "",
+                      stderr: "",
+                      stdoutTruncated: false,
+                      stderrTruncated: false,
+                    };
+                  }
+                  if (input.command.endsWith("node.exe") && input.args.includes("--version")) {
+                    return {
+                      code: 0,
+                      stdout: "codegraph 1.6.7\n",
+                      stderr: "",
+                      stdoutTruncated: false,
+                      stderrTruncated: false,
+                    };
+                  }
+                  return {
+                    code: 1,
+                    stdout: "",
+                    stderr: "not found",
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                  };
+                }),
+            } as unknown as ProcessRunner.ProcessRunner["Service"]),
+          );
+
+          function makeHostProcessLayer(input: {
+            readonly platform: NodeJS.Platform;
+            readonly architecture: NodeJS.Architecture;
+            readonly homeDirectory: string;
+          }) {
+            return Layer.mergeAll(
+              Layer.succeed(HostProcess.Platform, input.platform),
+              Layer.succeed(HostProcess.Architecture, input.architecture),
+              Layer.succeed(HostProcess.Environment, {}),
+              Layer.succeed(HostProcess.HomeDirectory, input.homeDirectory),
+            );
+          }
+
+          const testLayer = CodeGraphService.layerWithOptions({
+            releaseApiUrl: "https://example.test/releases/latest",
+          }).pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                ServerConfig.layerTest(tempRoot, baseDir).pipe(
+                  Layer.provideMerge(NodeServices.layer),
+                ),
+                mockHttp,
+                mockRunner,
+                makeHostProcessLayer({
+                  platform: "win32",
+                  architecture: "x64",
+                  homeDirectory: tempRoot,
+                }),
+              ),
+            ),
+          );
+
+          yield* Effect.gen(function* () {
+            const service = yield* CodeGraphService.CodeGraphService;
+            const installed = yield* service.installBinary();
+            expect(installed.binary.platformSupported).toBe(true);
+            expect(installed.binary.installed).toBe(true);
+            expect(installed.binary.source).toBe("managed");
+            expect(installed.binary.version).toBe("1.6.7");
+            expect(installed.binary.resolvedPath).toContain("codegraph.cmd");
+            expect(installed.config.enabled).toBe(true);
+
+            // Verify direct node.exe invocation with bundled entry script (no cmd.exe shell)
+            const versionProbe = recordedCommands.find(
+              (entry) => entry.command.endsWith("node.exe") && entry.args.includes("--version"),
+            );
+            expect(versionProbe).toBeDefined();
+            expect(versionProbe?.args).toContain("--liftoff-only");
+            expect(
+              versionProbe?.args.some((arg) =>
+                arg.endsWith(path.join("lib", "dist", "bin", "codegraph.js")),
+              ),
+            ).toBe(true);
+          }).pipe(Effect.provide(testLayer));
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
+  );
+
+  it.effect("macOS (darwin-arm64): installs .tar.gz bundle via tar and probes bin/codegraph", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempRoot = yield* fs.makeTempDirectoryScoped({ prefix: "cg-darwin-test-" });
+        const baseDir = path.join(tempRoot, "base");
+        const fakeArchiveBytes = new TextEncoder().encode("fake-darwin-tgz-payload");
+        const digest = yield* Effect.promise(() =>
+          globalThis.crypto.subtle.digest("SHA-256", fakeArchiveBytes),
+        );
+        const expectedSha = Array.from(new Uint8Array(digest), (b) =>
+          b.toString(16).padStart(2, "0"),
+        ).join("");
+
+        const releaseJson = JSON.stringify({
+          tag_name: "v1.6.7",
+          assets: [
+            {
+              name: "codegraph-darwin-arm64.tar.gz",
+              browser_download_url: "https://example.test/codegraph-darwin-arm64.tar.gz",
+            },
+            {
+              name: "SHA256SUMS",
+              browser_download_url: "https://example.test/SHA256SUMS",
+            },
+          ],
+        });
+
+        const mockHttp = Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(
+              request.url.endsWith("SHA256SUMS")
+                ? HttpClientResponse.fromWeb(
+                    request,
+                    new Response(`${expectedSha}  codegraph-darwin-arm64.tar.gz\n`, {
+                      status: 200,
+                    }),
+                  )
+                : request.url.endsWith(".tar.gz")
+                  ? HttpClientResponse.fromWeb(
+                      request,
+                      new Response(fakeArchiveBytes, { status: 200 }),
+                    )
+                  : HttpClientResponse.fromWeb(request, new Response(releaseJson, { status: 200 })),
+            ),
+          ),
+        );
+
+        const mockRunner = Layer.succeed(
+          ProcessRunner.ProcessRunner,
+          ProcessRunner.ProcessRunner.of({
+            run: (input: Parameters<ProcessRunner.ProcessRunner["Service"]["run"]>[0]) =>
+              Effect.gen(function* () {
+                if (input.command === "tar" && input.args[0] === "-tzf") {
+                  return {
+                    code: 0,
+                    stdout: "codegraph-darwin-arm64/bin/codegraph\ncodegraph-darwin-arm64/node\n",
+                    stderr: "",
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                  };
+                }
+                if (input.command === "tar" && input.args[0] === "-xzf") {
+                  const dest = input.args[3] ?? input.cwd ?? tempRoot;
+                  const extractedRoot = path.join(dest, "codegraph-darwin-arm64");
+                  yield* fs.makeDirectory(path.join(extractedRoot, "bin"), { recursive: true });
+                  yield* fs.writeFileString(
+                    path.join(extractedRoot, "bin", "codegraph"),
+                    "#!/bin/sh\necho 1.6.7\n",
+                  );
+                  yield* fs.writeFileString(path.join(extractedRoot, "node"), "mach-o");
+                  return {
+                    code: 0,
+                    stdout: "",
+                    stderr: "",
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                  };
+                }
+                if (
+                  input.command.endsWith(path.join("bin", "codegraph")) &&
+                  input.args[0] === "--version"
+                ) {
+                  return {
+                    code: 0,
+                    stdout: "1.6.7\n",
+                    stderr: "",
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                  };
+                }
+                return {
+                  code: 1,
+                  stdout: "",
+                  stderr: "not found",
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                };
+              }),
+          } as unknown as ProcessRunner.ProcessRunner["Service"]),
+        );
+
+        const testLayer = CodeGraphService.layerWithOptions({
+          releaseApiUrl: "https://example.test/releases/latest",
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              ServerConfig.layerTest(tempRoot, baseDir).pipe(
+                Layer.provideMerge(NodeServices.layer),
+              ),
+              mockHttp,
+              mockRunner,
+              Layer.succeed(HostProcess.Platform, "darwin"),
+              Layer.succeed(HostProcess.Architecture, "arm64"),
+              Layer.succeed(HostProcess.Environment, {}),
+              Layer.succeed(HostProcess.HomeDirectory, tempRoot),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* CodeGraphService.CodeGraphService;
+          const installed = yield* service.installBinary();
+          expect(installed.binary.platformSupported).toBe(true);
+          expect(installed.binary.installed).toBe(true);
+          expect(installed.binary.source).toBe("managed");
+          expect(installed.binary.version).toBe("1.6.7");
+          expect(installed.config.enabled).toBe(true);
+        }).pipe(Effect.provide(testLayer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
+  );
+
+  it.effect("unsupported OS/architecture disables CodeGraph cleanly", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempRoot = yield* fs.makeTempDirectoryScoped({ prefix: "cg-unsupported-test-" });
+        const baseDir = path.join(tempRoot, "base");
+
+        const testLayer = CodeGraphService.layerWithOptions({}).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              ServerConfig.layerTest(tempRoot, baseDir).pipe(
+                Layer.provideMerge(NodeServices.layer),
+              ),
+              Layer.succeed(HostProcess.Platform, "freebsd"),
+              Layer.succeed(HostProcess.Architecture, "x64"),
+              Layer.succeed(HostProcess.Environment, {}),
+              Layer.succeed(HostProcess.HomeDirectory, tempRoot),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* CodeGraphService.CodeGraphService;
+          const snapshot = yield* service.getSnapshot();
+          expect(snapshot.binary.platformSupported).toBe(false);
+          expect(snapshot.binary.platformUnsupportedReason).toContain("freebsd-x64");
+          expect(snapshot.binary.installed).toBe(false);
+          expect(yield* service.isEnabled()).toBe(false);
+
+          const enableError = yield* Effect.flip(service.updateConfig({ enabled: true }));
+          expect(enableError.code).toBe("install_failed");
+          expect(enableError.detail).toContain("freebsd-x64");
+
+          const installError = yield* Effect.flip(service.installBinary());
+          expect(installError.code).toBe("install_failed");
+          expect(installError.detail).toContain("freebsd-x64");
+        }).pipe(Effect.provide(testLayer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
   );
 });

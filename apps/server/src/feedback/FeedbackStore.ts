@@ -2,6 +2,11 @@
 // what it recorded, so it stays answerable after its turn ends and after a restart.
 import {
   type AgentFeedbackAnswerInput,
+  type AgentFeedbackClearResult,
+  type AgentFeedbackListInput,
+  type AgentFeedbackListResult,
+  AgentFeedbackLogEntry,
+  AgentFeedbackLogError,
   type AgentFeedbackMode,
   type AgentFeedbackPreview,
   type AgentFeedbackRequestStatus,
@@ -16,11 +21,15 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ServerConfig from "../config.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
@@ -80,13 +89,24 @@ export class FeedbackStore extends Context.Service<
     readonly answer: (
       input: AgentFeedbackAnswerInput,
     ) => Effect.Effect<void, AgentFeedbackRequestError>;
+    /** Lists stored anonymized feedback reports and the local JSONL log path. */
+    readonly list: (
+      input?: AgentFeedbackListInput,
+    ) => Effect.Effect<AgentFeedbackListResult, AgentFeedbackLogError>;
+    /** Deletes all stored feedback reports from SQLite and removes the local JSONL log. */
+    readonly clear: () => Effect.Effect<AgentFeedbackClearResult, AgentFeedbackLogError>;
   }
 >()("harpia/feedback/FeedbackStore") {}
 
 const storageError = (cause: unknown) => new FeedbackStorageError({ cause });
+const logError = (message: string) => (cause: unknown) =>
+  new AgentFeedbackLogError({ message, cause });
 const TraceJson = Schema.NullOr(Schema.fromJsonString(FeedbackTrace));
 const encodeTrace = Schema.encodeEffect(TraceJson);
 const decodeTrace = Schema.decodeUnknownEffect(TraceJson);
+const encodeLogEntry = Schema.encodeEffect(Schema.fromJsonString(AgentFeedbackLogEntry));
+const MAX_LOCAL_LOG_BYTES = 5 * 1024 * 1024;
+const DEFAULT_LIST_LIMIT = 50;
 
 /** The mode rule: nothing while Off, and only approved reports while When I ask. */
 export const allowedBy = (
@@ -106,12 +126,56 @@ const make = Effect.gen(function* () {
   const settings = yield* Settings.ServerSettingsService;
   const analytics = yield* Analytics.AnalyticsService;
   const providers = yield* Providers.ProviderRegistry;
+  const serverConfigOption = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const fileSystemOption = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const pathOption = yield* Effect.serviceOption(Path.Path);
+  const logFilePath =
+    Option.isSome(serverConfigOption) && Option.isSome(pathOption)
+      ? pathOption.value.join(serverConfigOption.value.baseDir, "logs", "agent-feedback.jsonl")
+      : "";
   // Serializes the limit checks with their writes. Held only after any settings wait, so an answer
   // stalled on the settings lock never holds up a card or an unprompted report.
   const lock = yield* Semaphore.make(1);
   // Serializes answers, each from its claim through settling its card. Order: answers, settings,
   // SQL. Nothing that holds the settings lock or `lock` takes this one.
   const answering = yield* Semaphore.make(1);
+  const logLock = yield* Semaphore.make(1);
+
+  const appendLocalLog = Effect.fn("FeedbackStore.appendLocalLog")(function* (
+    entry: AgentFeedbackLogEntry,
+  ) {
+    if (logFilePath === "" || Option.isNone(fileSystemOption) || Option.isNone(pathOption)) return;
+    const fs = fileSystemOption.value;
+    const path = pathOption.value;
+    yield* logLock
+      .withPermit(
+        Effect.gen(function* () {
+          const line = `${yield* encodeLogEntry(entry)}\n`;
+          yield* fs.makeDirectory(path.dirname(logFilePath), { recursive: true });
+          const stat = yield* fs.stat(logFilePath).pipe(Effect.option);
+          if (Option.isSome(stat) && Number(stat.value.size) >= MAX_LOCAL_LOG_BYTES) {
+            const existing = yield* fs
+              .readFileString(logFilePath)
+              .pipe(Effect.orElseSucceed(() => ""));
+            const lines = existing.split("\n").filter((candidate) => candidate.trim() !== "");
+            const kept = lines.slice(Math.floor(lines.length / 2));
+            const nextContent = kept.length > 0 ? `${kept.join("\n")}\n${line}` : line;
+            yield* fs.writeFileString(logFilePath, nextContent);
+            return;
+          }
+          yield* fs.writeFileString(logFilePath, line, { flag: "a" });
+        }),
+      )
+      .pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Failed to write anonymized agent feedback log", {
+            logFilePath,
+            cause,
+          }),
+        ),
+        Effect.ignore,
+      );
+  });
 
   const record = (
     card: Omit<FeedbackCard, "conversationTrace">,
@@ -271,7 +335,22 @@ const make = Effect.gen(function* () {
       createdAt: DateTime.formatIso(yield* DateTime.now),
     };
     const send = yield* insert(report, runId, errorCode ?? null);
-    return { ...report, sent: send && (yield* deliver(report, dimensions, errorCode)) };
+    const sent = send && (yield* deliver(report, dimensions, errorCode));
+    yield* appendLocalLog({
+      id: report.id,
+      createdAt: report.createdAt,
+      kind: report.kind,
+      subject: report.subject,
+      expected: report.expected,
+      actual: report.actual,
+      workaround: report.workaround,
+      errorCode: errorCode ?? null,
+      source: report.source,
+      userRequested: report.userRequested,
+      sent,
+      trace: report.trace,
+    });
+    return { ...report, sent };
   });
 
   const showCard = Effect.fn("FeedbackStore.showCard")(function* (card: FeedbackCard) {
@@ -379,6 +458,20 @@ const make = Effect.gen(function* () {
             report,
             run === undefined ? {} : providerDimensions(providerList, run.modelSelection),
           );
+          yield* appendLocalLog({
+            id: report.id,
+            createdAt: report.createdAt,
+            kind: report.kind,
+            subject: report.subject,
+            expected: report.expected,
+            actual: report.actual,
+            workaround: report.workaround,
+            errorCode: null,
+            source: report.source,
+            userRequested: report.userRequested,
+            sent,
+            trace: report.trace,
+          });
           // Telemetry off keeps the report on this machine, so the card says not sent.
           yield* sent ? settle("sent", trace) : settle("cancelled");
         }),
@@ -396,7 +489,85 @@ const make = Effect.gen(function* () {
       );
   });
 
-  return FeedbackStore.of({ store, showCard, answer });
+  const list = Effect.fn("FeedbackStore.list")(function* (input?: AgentFeedbackListInput) {
+    const limit = input?.limit ?? DEFAULT_LIST_LIMIT;
+    const [countRow] = yield* sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM agent_feedback`.pipe(
+      Effect.mapError(logError("Could not count agent feedback reports.")),
+    );
+    const rows = yield* sql<{
+      readonly id: string;
+      readonly createdAt: string;
+      readonly kind: AgentFeedbackLogEntry["kind"];
+      readonly subject: string;
+      readonly expected: string;
+      readonly actual: string;
+      readonly workaround: string;
+      readonly errorCode: string | null;
+      readonly source: AgentFeedbackLogEntry["source"];
+      readonly userRequested: number;
+      readonly sent: number;
+      readonly trace: string | null;
+    }>`
+      SELECT id, created_at AS "createdAt", kind, subject, expected, actual, workaround,
+        error_code AS "errorCode", source, user_requested AS "userRequested", sent, trace
+      FROM agent_feedback ORDER BY rowid DESC LIMIT ${limit}`.pipe(
+      Effect.mapError(logError("Could not read agent feedback reports.")),
+    );
+    const reports = yield* Effect.forEach(rows, (row) =>
+      decodeTrace(row.trace).pipe(
+        Effect.mapError(logError("Could not decode agent feedback trace.")),
+        Effect.map((trace): AgentFeedbackLogEntry => ({
+          id: row.id,
+          createdAt: row.createdAt,
+          kind: row.kind,
+          subject: row.subject,
+          expected: row.expected,
+          actual: row.actual,
+          workaround: row.workaround,
+          errorCode: row.errorCode,
+          source: row.source,
+          userRequested: row.userRequested === 1,
+          sent: row.sent === 1,
+          trace,
+        })),
+      ),
+    );
+    return {
+      logFilePath,
+      totalCount: countRow?.count ?? 0,
+      reports,
+    };
+  });
+
+  const clear = Effect.fn("FeedbackStore.clear")(function* () {
+    const deletedCount = yield* lock
+      .withPermit(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const [countRow] = yield* sql<{ readonly count: number }>`
+            SELECT COUNT(*) AS count FROM agent_feedback`;
+            yield* sql`DELETE FROM agent_feedback`;
+            return countRow?.count ?? 0;
+          }),
+        ),
+      )
+      .pipe(Effect.mapError(logError("Could not clear agent feedback reports.")));
+    if (logFilePath !== "" && Option.isSome(fileSystemOption)) {
+      yield* logLock.withPermit(fileSystemOption.value.remove(logFilePath, { force: true })).pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Failed to remove local agent feedback log file", {
+            logFilePath,
+            cause,
+          }),
+        ),
+        Effect.ignore,
+      );
+    }
+    return { deletedCount };
+  });
+
+  return FeedbackStore.of({ store, showCard, answer, list, clear });
 });
 
 export const layer = Layer.effect(FeedbackStore, make);

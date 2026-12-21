@@ -75,6 +75,7 @@ import {
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { scopedIdleCompaction } from "./scopedSettings";
+import { AgentFeedbackMaintenanceSection } from "./AgentFeedbackMaintenanceSection";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
@@ -2728,6 +2729,8 @@ export function MaintenanceSettingsPanel() {
       </SettingsSection>
 
       <StorageCleanupSections />
+
+      <AgentFeedbackMaintenanceSection />
 
       <SettingsSection id="diagnostics-section" title={gt`Diagnostics`}>
         <SettingsRow

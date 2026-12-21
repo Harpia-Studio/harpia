@@ -364,12 +364,24 @@ function EnvironmentCodeGraphSection(props: {
     });
   };
 
+  const platformSupported = snapshot.binary.platformSupported !== false;
+
   return (
     <View className="gap-5">
       {props.showEnvironmentHeader ? (
         <Text textRole="headline" className="px-1 font-harpia-semibold text-foreground">
           {props.environment.label}
         </Text>
+      ) : null}
+
+      {!platformSupported ? (
+        <Notice
+          icon="exclamationmark.circle"
+          message={
+            snapshot.binary.platformUnsupportedReason ??
+            gt`CodeGraph is not supported on this environment's operating system or architecture.`
+          }
+        />
       ) : null}
 
       {!canUpdateConfig && !canIndex ? (
@@ -400,206 +412,220 @@ function EnvironmentCodeGraphSection(props: {
           </View>
           <ThemedSwitch
             accessibilityLabel={gt`Enable CodeGraph`}
-            disabled={!canUpdateConfig || busyAction !== null}
-            value={snapshot.config.enabled}
+            disabled={!platformSupported || !canUpdateConfig || busyAction !== null}
+            value={platformSupported && snapshot.config.enabled}
             onValueChange={handleToggleEnabled}
           />
         </View>
 
-        <View className="flex-row items-center justify-between gap-3 border-t border-border-subtle px-4 py-3">
-          <View className="min-w-0 flex-1 gap-1">
-            <Text textRole="body" className="text-foreground">
-              <T>Allow 2 concurrent index jobs</T>
-            </Text>
-            <Text textRole="footnote" className="text-foreground-muted">
-              <T>Speeds up multi-repo indexing on high-RAM hosts; defaults to 1 job.</T>
-            </Text>
-          </View>
-          <ThemedSwitch
-            accessibilityLabel={gt`Allow 2 concurrent index jobs`}
-            disabled={!canUpdateConfig || busyAction !== null}
-            value={snapshot.config.maxConcurrentIndexJobs === 2}
-            onValueChange={handleToggleConcurrency}
-          />
-        </View>
-      </SettingsSection>
-
-      <SettingsSection title={gt`Worktree resolution`}>
-        {WORKTREE_MODE_OPTIONS.map((option, index) => (
-          <ListChoiceRow
-            key={option.mode}
-            label={m(option.label)}
-            description={m(option.description)}
-            selected={snapshot.config.worktreeMode === option.mode}
-            separated={index > 0}
-            disabled={!canUpdateConfig || busyAction !== null}
-            onPress={() => handleSelectWorktreeMode(option.mode)}
-          />
-        ))}
-      </SettingsSection>
-
-      <SettingsSection title={gt`Binary`}>
-        <View className="gap-3 p-4">
-          <View className="flex-row items-center justify-between gap-2">
-            <Text textRole="body" className="font-harpia-medium text-foreground">
-              {snapshot.binary.installed ? gt`Installed` : gt`Not installed`}
-            </Text>
-            <Text textRole="footnote" className="text-foreground-muted">
-              {snapshot.binary.version
-                ? gt`${{ source: m(BINARY_SOURCE_LABELS[snapshot.binary.source]) }} · v${{ version: snapshot.binary.version }}`
-                : m(BINARY_SOURCE_LABELS[snapshot.binary.source])}
-            </Text>
-          </View>
-
-          <Text textRole="footnote" selectable className="text-foreground-muted">
-            {snapshot.binary.resolvedPath ?? snapshot.binary.managedPath}
-          </Text>
-
-          {snapshot.binary.error ? (
-            <Notice tone="danger" icon="exclamationmark.circle" message={snapshot.binary.error} />
-          ) : null}
-
-          {!snapshot.binary.installed ? (
-            <View className="flex-row flex-wrap items-center gap-2">
-              <Button
-                label={gt`Install & Enable`}
-                tone="primary"
-                size="compact"
-                loading={busyAction === "install-binary"}
-                disabled={!canInstallBinary || busyAction !== null}
-                onPress={handleInstallBinary}
-              />
-            </View>
-          ) : null}
-
-          <View className="gap-2 border-t border-border-subtle pt-3">
-            <Text textRole="footnote" className="font-harpia-medium text-foreground">
-              <T>Custom binary path</T>
-            </Text>
-            <TextInput
-              accessibilityLabel={gt`Custom binary path`}
-              value={effectiveBinaryPathDraft}
-              onChangeText={setBinaryPathDraft}
-              placeholder={snapshot.binary.managedPath}
-              editable={canSetCustomBinaryPath && busyAction === null}
-              autoCapitalize="none"
-              autoCorrect={false}
-              className="min-h-10 rounded-xl px-3 py-2 text-sm text-foreground"
-            />
-            {!canSetCustomBinaryPath ? (
-              <Text textRole="footnote" className="text-foreground-muted">
-                <T>Terminal permission is required to configure a custom binary path.</T>
+        {platformSupported ? (
+          <View className="flex-row items-center justify-between gap-3 border-t border-border-subtle px-4 py-3">
+            <View className="min-w-0 flex-1 gap-1">
+              <Text textRole="body" className="text-foreground">
+                <T>Allow 2 concurrent index jobs</T>
               </Text>
-            ) : (
+              <Text textRole="footnote" className="text-foreground-muted">
+                <T>Speeds up multi-repo indexing on high-RAM hosts; defaults to 1 job.</T>
+              </Text>
+            </View>
+            <ThemedSwitch
+              accessibilityLabel={gt`Allow 2 concurrent index jobs`}
+              disabled={!canUpdateConfig || busyAction !== null}
+              value={snapshot.config.maxConcurrentIndexJobs === 2}
+              onValueChange={handleToggleConcurrency}
+            />
+          </View>
+        ) : null}
+      </SettingsSection>
+
+      {platformSupported ? (
+        <>
+          <SettingsSection title={gt`Worktree resolution`}>
+            {WORKTREE_MODE_OPTIONS.map((option, index) => (
+              <ListChoiceRow
+                key={option.mode}
+                label={m(option.label)}
+                description={m(option.description)}
+                selected={snapshot.config.worktreeMode === option.mode}
+                separated={index > 0}
+                disabled={!canUpdateConfig || busyAction !== null}
+                onPress={() => handleSelectWorktreeMode(option.mode)}
+              />
+            ))}
+          </SettingsSection>
+
+          <SettingsSection title={gt`Binary`}>
+            <View className="gap-3 p-4">
+              <View className="flex-row items-center justify-between gap-2">
+                <Text textRole="body" className="font-harpia-medium text-foreground">
+                  {snapshot.binary.installed ? gt`Installed` : gt`Not installed`}
+                </Text>
+                <Text textRole="footnote" className="text-foreground-muted">
+                  {snapshot.binary.version
+                    ? gt`${{ source: m(BINARY_SOURCE_LABELS[snapshot.binary.source]) }} · v${{ version: snapshot.binary.version }}`
+                    : m(BINARY_SOURCE_LABELS[snapshot.binary.source])}
+                </Text>
+              </View>
+
+              <Text textRole="footnote" selectable className="text-foreground-muted">
+                {snapshot.binary.resolvedPath ?? snapshot.binary.managedPath}
+              </Text>
+
+              {snapshot.binary.error ? (
+                <Notice
+                  tone="danger"
+                  icon="exclamationmark.circle"
+                  message={snapshot.binary.error}
+                />
+              ) : null}
+
+              {!snapshot.binary.installed ? (
+                <View className="flex-row flex-wrap items-center gap-2">
+                  <Button
+                    label={gt`Install & Enable`}
+                    tone="primary"
+                    size="compact"
+                    loading={busyAction === "install-binary"}
+                    disabled={!platformSupported || !canInstallBinary || busyAction !== null}
+                    onPress={handleInstallBinary}
+                  />
+                </View>
+              ) : null}
+
+              <View className="gap-2 border-t border-border-subtle pt-3">
+                <Text textRole="footnote" className="font-harpia-medium text-foreground">
+                  <T>Custom binary path</T>
+                </Text>
+                <TextInput
+                  accessibilityLabel={gt`Custom binary path`}
+                  value={effectiveBinaryPathDraft}
+                  onChangeText={setBinaryPathDraft}
+                  placeholder={snapshot.binary.managedPath}
+                  editable={canSetCustomBinaryPath && busyAction === null}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  className="min-h-10 rounded-xl px-3 py-2 text-sm text-foreground"
+                />
+                {!canSetCustomBinaryPath ? (
+                  <Text textRole="footnote" className="text-foreground-muted">
+                    <T>Terminal permission is required to configure a custom binary path.</T>
+                  </Text>
+                ) : (
+                  <View className="flex-row flex-wrap items-center gap-2">
+                    <Button
+                      label={gt`Save path`}
+                      tone="secondary"
+                      size="compact"
+                      loading={busyAction === "save-binary-path"}
+                      disabled={
+                        busyAction !== null || effectiveBinaryPathDraft.trim() === savedBinaryPath
+                      }
+                      onPress={() => void handleSaveBinaryPath()}
+                    />
+                    {snapshot.config.binaryPath ? (
+                      <Button
+                        label={gt`Reset to managed`}
+                        tone="text"
+                        size="compact"
+                        loading={busyAction === "clear-binary-path"}
+                        disabled={!canUpdateConfig || busyAction !== null}
+                        onPress={() => void handleClearBinaryPath()}
+                      />
+                    ) : null}
+                  </View>
+                )}
+              </View>
+            </View>
+          </SettingsSection>
+
+          <SettingsSection title={gt`Queue & status`}>
+            <View className="gap-3 p-4">
+              <View className="flex-row items-center justify-between gap-2">
+                <Text textRole="body" className="font-harpia-medium text-foreground">
+                  {m(STATUS_PHASE_LABELS[liveStatus.phase])}
+                </Text>
+                <Text textRole="footnote" className="text-foreground-muted">
+                  {gt`${plural(
+                    { count: liveStatus.indexedRepoCount },
+                    {
+                      one: part`${{ count: liveStatus.indexedRepoCount }} repo indexed`,
+                      other: part`${{ count: liveStatus.indexedRepoCount }} repos indexed`,
+                    },
+                  )} · ${plural(
+                    { count: liveStatus.queueLength },
+                    {
+                      one: part`${{ count: liveStatus.queueLength }} queued`,
+                      other: part`${{ count: liveStatus.queueLength }} queued`,
+                    },
+                  )}`}
+                </Text>
+              </View>
+
+              {liveStatus.activeRepoPath ? (
+                <Text textRole="footnote" selectable className="text-foreground-muted">
+                  {gt`Active: ${{ path: liveStatus.activeRepoPath }}`}
+                </Text>
+              ) : null}
+
+              {liveStatus.lastError ? (
+                <Notice
+                  tone="danger"
+                  icon="exclamationmark.circle"
+                  message={liveStatus.lastError}
+                />
+              ) : null}
+
               <View className="flex-row flex-wrap items-center gap-2">
                 <Button
-                  label={gt`Save path`}
+                  label={gt`Cancel queue`}
+                  tone="danger"
+                  size="compact"
+                  loading={busyAction === "cancel-queue"}
+                  disabled={!canCancelQueue || !isQueueActive || busyAction !== null}
+                  onPress={() => void handleCancelQueue()}
+                />
+                <Button
+                  label={gt`Refresh`}
                   tone="secondary"
                   size="compact"
-                  loading={busyAction === "save-binary-path"}
-                  disabled={
-                    busyAction !== null || effectiveBinaryPathDraft.trim() === savedBinaryPath
-                  }
-                  onPress={() => void handleSaveBinaryPath()}
+                  disabled={busyAction !== null}
+                  onPress={snapshotQuery.refresh}
                 />
-                {snapshot.config.binaryPath ? (
-                  <Button
-                    label={gt`Reset to managed`}
-                    tone="text"
-                    size="compact"
-                    loading={busyAction === "clear-binary-path"}
-                    disabled={!canUpdateConfig || busyAction !== null}
-                    onPress={() => void handleClearBinaryPath()}
-                  />
-                ) : null}
               </View>
-            )}
-          </View>
-        </View>
-      </SettingsSection>
+            </View>
+          </SettingsSection>
 
-      <SettingsSection title={gt`Queue & status`}>
-        <View className="gap-3 p-4">
-          <View className="flex-row items-center justify-between gap-2">
-            <Text textRole="body" className="font-harpia-medium text-foreground">
-              {m(STATUS_PHASE_LABELS[liveStatus.phase])}
-            </Text>
-            <Text textRole="footnote" className="text-foreground-muted">
-              {gt`${plural(
-                { count: liveStatus.indexedRepoCount },
-                {
-                  one: part`${{ count: liveStatus.indexedRepoCount }} repo indexed`,
-                  other: part`${{ count: liveStatus.indexedRepoCount }} repos indexed`,
-                },
-              )} · ${plural(
-                { count: liveStatus.queueLength },
-                {
-                  one: part`${{ count: liveStatus.queueLength }} queued`,
-                  other: part`${{ count: liveStatus.queueLength }} queued`,
-                },
-              )}`}
-            </Text>
-          </View>
-
-          {liveStatus.activeRepoPath ? (
-            <Text textRole="footnote" selectable className="text-foreground-muted">
-              {gt`Active: ${{ path: liveStatus.activeRepoPath }}`}
-            </Text>
-          ) : null}
-
-          {liveStatus.lastError ? (
-            <Notice tone="danger" icon="exclamationmark.circle" message={liveStatus.lastError} />
-          ) : null}
-
-          <View className="flex-row flex-wrap items-center gap-2">
-            <Button
-              label={gt`Cancel queue`}
-              tone="danger"
-              size="compact"
-              loading={busyAction === "cancel-queue"}
-              disabled={!canCancelQueue || !isQueueActive || busyAction !== null}
-              onPress={() => void handleCancelQueue()}
-            />
-            <Button
-              label={gt`Refresh`}
-              tone="secondary"
-              size="compact"
-              disabled={busyAction !== null}
-              onPress={snapshotQuery.refresh}
-            />
-          </View>
-        </View>
-      </SettingsSection>
-
-      {snapshot.projects.length === 0 ? (
-        <SettingsSection title={gt`Projects`}>
-          <View className="p-4">
-            <Text textRole="footnote" className="text-foreground-muted">
-              <T>No projects are registered on this environment yet.</T>
-            </Text>
-          </View>
-        </SettingsSection>
-      ) : (
-        snapshot.projects.map((project) => (
-          <ProjectCodeGraphSection
-            key={project.projectId}
-            project={project}
-            enabled={snapshot.config.enabled}
-            binaryInstalled={snapshot.binary.installed}
-            expanded={expandedProjects.has(project.projectId)}
-            busyAction={busyAction}
-            canIndex={canIndex}
-            canSync={canSync}
-            canRemoveIndex={canRemoveIndex}
-            onToggleExpand={() => toggleProjectExpanded(project.projectId)}
-            onIndex={(repoPath) => handleIndex(project.projectId, repoPath)}
-            onSync={(repoPath) => handleSync(project.projectId, repoPath)}
-            onConfirmClear={(label, repoPath) =>
-              confirmClearIndex(label, project.projectId, repoPath)
-            }
-          />
-        ))
-      )}
+          {snapshot.projects.length === 0 ? (
+            <SettingsSection title={gt`Projects`}>
+              <View className="p-4">
+                <Text textRole="footnote" className="text-foreground-muted">
+                  <T>No projects are registered on this environment yet.</T>
+                </Text>
+              </View>
+            </SettingsSection>
+          ) : (
+            snapshot.projects.map((project) => (
+              <ProjectCodeGraphSection
+                key={project.projectId}
+                project={project}
+                enabled={snapshot.config.enabled}
+                binaryInstalled={snapshot.binary.installed}
+                expanded={expandedProjects.has(project.projectId)}
+                busyAction={busyAction}
+                canIndex={canIndex}
+                canSync={canSync}
+                canRemoveIndex={canRemoveIndex}
+                onToggleExpand={() => toggleProjectExpanded(project.projectId)}
+                onIndex={(repoPath) => handleIndex(project.projectId, repoPath)}
+                onSync={(repoPath) => handleSync(project.projectId, repoPath)}
+                onConfirmClear={(label, repoPath) =>
+                  confirmClearIndex(label, project.projectId, repoPath)
+                }
+              />
+            ))
+          )}
+        </>
+      ) : null}
     </View>
   );
 }

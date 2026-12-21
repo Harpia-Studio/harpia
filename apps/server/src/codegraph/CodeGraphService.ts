@@ -354,9 +354,28 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
 
   const configPath = path.join(serverConfig.stateDir, "codegraph.json");
   const managedDir = path.join(serverConfig.baseDir, "tools", "codegraph");
-  const managedBinaryName = onWindows ? "codegraph.exe" : "codegraph";
+  const targetPlatformKey = platformTargetKey(hostPlatform, hostArch);
+  const platformSupported = targetPlatformKey !== null;
+  const platformUnsupportedReason = platformSupported
+    ? null
+    : `CodeGraph is not supported on ${hostPlatform}-${hostArch}.`;
+  const managedBinaryName = onWindows ? "codegraph.cmd" : "codegraph";
+  const acceptedExtractedBinaryNames: ReadonlyArray<string> = onWindows
+    ? ["codegraph.cmd", "codegraph.exe"]
+    : ["codegraph"];
   const managedPath = path.join(managedDir, "bin", managedBinaryName);
   const managedFlatPath = path.join(managedDir, managedBinaryName);
+  const managedCandidatePaths: ReadonlyArray<string> = onWindows
+    ? [
+        managedPath,
+        path.join(managedDir, "bin", "codegraph.exe"),
+        managedFlatPath,
+        path.join(managedDir, "codegraph.exe"),
+      ]
+    : [managedPath, managedFlatPath];
+  const pathLookupCommands: ReadonlyArray<string> = onWindows
+    ? ["codegraph.exe", "codegraph.cmd"]
+    : ["codegraph"];
 
   const configLock = Semaphore.makeUnsafe(1);
   const queueLock = Semaphore.makeUnsafe(1);
@@ -502,14 +521,47 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
     yield* PubSub.publish(statusPubSub, event).pipe(Effect.asVoid);
   });
 
+  const WINDOWS_BUNDLE_NODE_FLAGS = [
+    "--liftoff-only",
+    "--disable-warning=ExperimentalWarning",
+    "--max-semi-space-size=16",
+  ] as const;
+
+  const resolveBinaryInvocation = Effect.fnUntraced(function* (
+    binaryCommand: string,
+    args: ReadonlyArray<string>,
+  ): Effect.fn.Return<{
+    readonly command: string;
+    readonly args: ReadonlyArray<string>;
+  }> {
+    if (!onWindows) {
+      return { command: binaryCommand, args };
+    }
+    const lower = binaryCommand.toLowerCase();
+    const isCmdShim = lower.endsWith(".cmd") || lower.endsWith(".bat");
+    if (isCmdShim && path.basename(path.dirname(binaryCommand)).toLowerCase() === "bin") {
+      const bundleRoot = path.dirname(path.dirname(binaryCommand));
+      const bundledNode = path.join(bundleRoot, "node.exe");
+      const bundledEntry = path.join(bundleRoot, "lib", "dist", "bin", "codegraph.js");
+      if ((yield* exists(bundledNode)) && (yield* exists(bundledEntry))) {
+        return {
+          command: bundledNode,
+          args: [...WINDOWS_BUNDLE_NODE_FLAGS, bundledEntry, ...args],
+        };
+      }
+    }
+    return { command: binaryCommand, args };
+  });
+
   const probeBinaryVersion = Effect.fnUntraced(function* (
     binaryCommand: string,
     config: CodeGraphConfig,
   ) {
+    const invocation = yield* resolveBinaryInvocation(binaryCommand, ["--version"]);
     return yield* runner
       .run({
-        command: binaryCommand,
-        args: ["--version"],
+        command: invocation.command,
+        args: invocation.args,
         env: buildSubprocessEnv(hostEnv, config),
         timeout: Duration.millis(DEFAULT_STATUS_CHECK_TIMEOUT_MS),
         maxOutputBytes: 16 * 1024,
@@ -537,6 +589,21 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
   const resolveBinaryStatus = Effect.fn("CodeGraphService.resolveBinaryStatus")(function* (
     config: CodeGraphConfig,
   ): Effect.fn.Return<CodeGraphBinaryStatus> {
+    if (!platformSupported) {
+      const unsupported: CodeGraphBinaryStatus = {
+        installed: false,
+        version: null,
+        resolvedPath: null,
+        managedPath,
+        source: "missing",
+        error: null,
+        platformSupported: false,
+        platformUnsupportedReason,
+      };
+      cachedBinaryStatus = unsupported;
+      return unsupported;
+    }
+
     const customPath = sanitizeBinaryPath(config.binaryPath);
     if (customPath !== null) {
       const expanded = path.resolve(expandHomePath(customPath, homeDir));
@@ -548,6 +615,8 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
           managedPath,
           source: "missing",
           error: `Configured CodeGraph binary not found at ${expanded}.`,
+          platformSupported: true,
+          platformUnsupportedReason: null,
         };
         cachedBinaryStatus = missing;
         return missing;
@@ -561,6 +630,8 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
             managedPath,
             source: "custom",
             error: null,
+            platformSupported: true,
+            platformUnsupportedReason: null,
           }
         : {
             installed: false,
@@ -569,12 +640,14 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
             managedPath,
             source: "missing",
             error: probed.error,
+            platformSupported: true,
+            platformUnsupportedReason: null,
           };
       cachedBinaryStatus = status;
       return status;
     }
 
-    for (const candidateManaged of [managedPath, managedFlatPath]) {
+    for (const candidateManaged of managedCandidatePaths) {
       if (yield* exists(candidateManaged)) {
         const probed = yield* probeBinaryVersion(candidateManaged, config);
         if (probed.ok) {
@@ -585,6 +658,8 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
             managedPath: candidateManaged,
             source: "managed",
             error: null,
+            platformSupported: true,
+            platformUnsupportedReason: null,
           };
           cachedBinaryStatus = status;
           return status;
@@ -592,18 +667,22 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
       }
     }
 
-    const pathProbed = yield* probeBinaryVersion(managedBinaryName, config);
-    if (pathProbed.ok) {
-      const status: CodeGraphBinaryStatus = {
-        installed: true,
-        version: pathProbed.version,
-        resolvedPath: managedBinaryName,
-        managedPath,
-        source: "path",
-        error: null,
-      };
-      cachedBinaryStatus = status;
-      return status;
+    for (const pathCommand of pathLookupCommands) {
+      const pathProbed = yield* probeBinaryVersion(pathCommand, config);
+      if (pathProbed.ok) {
+        const status: CodeGraphBinaryStatus = {
+          installed: true,
+          version: pathProbed.version,
+          resolvedPath: pathCommand,
+          managedPath,
+          source: "path",
+          error: null,
+          platformSupported: true,
+          platformUnsupportedReason: null,
+        };
+        cachedBinaryStatus = status;
+        return status;
+      }
     }
 
     const missing: CodeGraphBinaryStatus = {
@@ -613,6 +692,8 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
       managedPath,
       source: "missing",
       error: null,
+      platformSupported: true,
+      platformUnsupportedReason: null,
     };
     cachedBinaryStatus = missing;
     return missing;
@@ -728,10 +809,11 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
     config: CodeGraphConfig,
     canonicalPath: string,
   ) {
+    const invocation = yield* resolveBinaryInvocation(binary, ["status", "--json", canonicalPath]);
     const result = yield* runner
       .run({
-        command: binary,
-        args: ["status", "--json", canonicalPath],
+        command: invocation.command,
+        args: invocation.args,
         env: buildSubprocessEnv(hostEnv, config),
         timeout: Duration.millis(DEFAULT_STATUS_CHECK_TIMEOUT_MS),
         maxOutputBytes: 64 * 1024,
@@ -981,10 +1063,11 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
         ? ["init", "--local-only", "-y", job.canonicalPath]
         : ["sync", "-q", job.canonicalPath];
 
+    const invocation = yield* resolveBinaryInvocation(binary, args);
     const result = yield* runner
       .run({
-        command: binary,
-        args,
+        command: invocation.command,
+        args: invocation.args,
         cwd: job.canonicalPath,
         env: buildSubprocessEnv(hostEnv, config),
         timeout: Duration.millis(indexTimeoutMs),
@@ -1213,6 +1296,14 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
   const updateConfig: CodeGraphService["Service"]["updateConfig"] = Effect.fn(
     "CodeGraphService.updateConfig",
   )(function* (input) {
+    if (!platformSupported && input.enabled === true) {
+      return yield* new CodeGraphError({
+        code: "install_failed",
+        detail:
+          platformUnsupportedReason ??
+          `Unsupported platform/architecture: ${hostPlatform}-${hostArch}.`,
+      });
+    }
     if (
       input.binaryPath !== undefined &&
       input.binaryPath !== null &&
@@ -1267,11 +1358,19 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
   const installBinary: CodeGraphService["Service"]["installBinary"] = Effect.fn(
     "CodeGraphService.installBinary",
   )(function* (input) {
+    if (!platformSupported) {
+      return yield* new CodeGraphError({
+        code: "install_failed",
+        detail:
+          platformUnsupportedReason ??
+          `Unsupported platform/architecture: ${hostPlatform}-${hostArch}.`,
+      });
+    }
     return yield* installLock.withPermits(1)(
       Effect.gen(function* () {
         const config = yield* getConfig();
         if (input?.force !== true) {
-          for (const candidateManaged of [managedPath, managedFlatPath]) {
+          for (const candidateManaged of managedCandidatePaths) {
             if (yield* exists(candidateManaged)) {
               const probed = yield* probeBinaryVersion(candidateManaged, config);
               if (probed.ok) {
@@ -1651,7 +1750,7 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
                   .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
                 for (const name of entries) {
                   const candidate = path.join(dir, name);
-                  if (name === managedBinaryName) {
+                  if (acceptedExtractedBinaryNames.includes(name)) {
                     const stat = yield* fs.lstat(candidate).pipe(Effect.option);
                     if (Option.isSome(stat) && stat.value.type === "File") {
                       const real = yield* fs.realPath(candidate).pipe(Effect.option);
@@ -1781,13 +1880,15 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
                   ),
                 );
                 yield* fs.remove(backupDir, { recursive: true, force: true }).pipe(Effect.ignore);
-                installedBinaryPath = managedPath;
+                installedBinaryPath = path.join(managedDir, "bin", path.basename(extractedBinary));
               } else {
+                const extractedName = path.basename(extractedBinary);
+                const flatTarget = path.join(managedDir, extractedName);
                 if (!onWindows) {
                   yield* fs.chmod(extractedBinary, 0o755).pipe(Effect.ignore);
                 }
                 yield* fs.makeDirectory(managedDir, { recursive: true }).pipe(Effect.ignore);
-                const tmpTarget = path.join(managedDir, `.${managedBinaryName}.tmp-${renameStamp}`);
+                const tmpTarget = path.join(managedDir, `.${extractedName}.tmp-${renameStamp}`);
                 yield* fs.copyFile(extractedBinary, tmpTarget).pipe(
                   Effect.tapError((cause) =>
                     Effect.logWarning("Failed to stage CodeGraph binary", { cause }),
@@ -1803,7 +1904,7 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
                 if (!onWindows) {
                   yield* fs.chmod(tmpTarget, 0o755).pipe(Effect.ignore);
                 }
-                yield* fs.rename(tmpTarget, managedFlatPath).pipe(
+                yield* fs.rename(tmpTarget, flatTarget).pipe(
                   Effect.tapError((cause) =>
                     Effect.logWarning("Failed to move CodeGraph binary into managed path", {
                       cause,
@@ -1817,7 +1918,7 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
                       }),
                   ),
                 );
-                installedBinaryPath = managedFlatPath;
+                installedBinaryPath = flatTarget;
               }
 
               const verified = yield* probeBinaryVersion(installedBinaryPath, config);
@@ -2017,10 +2118,15 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
       const existed = yield* exists(dir);
 
       if (Option.isSome(binaryOption) && existed) {
+        const invocation = yield* resolveBinaryInvocation(binaryOption.value, [
+          "uninit",
+          "-f",
+          canonicalPath,
+        ]);
         yield* runner
           .run({
-            command: binaryOption.value,
-            args: ["uninit", "-f", canonicalPath],
+            command: invocation.command,
+            args: invocation.args,
             cwd: canonicalPath,
             env: buildSubprocessEnv(hostEnv, config),
             timeout: Duration.seconds(30),
@@ -2151,10 +2257,11 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
               });
             }
 
+            const invocation = yield* resolveBinaryInvocation(binary, args);
             const result = yield* runner
               .run({
-                command: binary,
-                args,
+                command: invocation.command,
+                args: invocation.args,
                 cwd: effectiveRepoPath,
                 env: buildSubprocessEnv(hostEnv, config),
                 timeout: Duration.millis(exploreTimeoutMs),
@@ -2534,6 +2641,7 @@ const make = Effect.fn("CodeGraphService.make")(function* (options: CodeGraphSer
   const isEnabled: CodeGraphService["Service"]["isEnabled"] = Effect.fn(
     "CodeGraphService.isEnabled",
   )(function* () {
+    if (!platformSupported) return false;
     const config = yield* getConfig().pipe(Effect.orElseSucceed(() => DEFAULT_CONFIG));
     return config.enabled;
   });

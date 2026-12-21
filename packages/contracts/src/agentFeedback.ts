@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { ThreadId, TurnItemId } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt, ThreadId, TurnItemId } from "./baseSchemas.ts";
 
 export const AgentFeedbackKind = Schema.Literals([
   "bug",
@@ -82,3 +82,50 @@ export class AgentFeedbackRequestError extends Schema.TaggedError<AgentFeedbackR
     return AGENT_FEEDBACK_REQUEST_FAILURE_MESSAGES[this.reason];
   }
 }
+
+/** Anonymized feedback report entry stored in SQLite and mirrored to the local JSONL log. */
+export const AgentFeedbackLogEntry = Schema.Struct({
+  id: Schema.String,
+  createdAt: IsoDateTime,
+  kind: AgentFeedbackKind,
+  subject: Schema.String,
+  expected: Schema.String,
+  actual: Schema.String,
+  workaround: Schema.String,
+  errorCode: Schema.NullOr(Schema.String),
+  source: Schema.Literals(["mcp", "cli"]),
+  userRequested: Schema.Boolean,
+  sent: Schema.Boolean,
+  trace: Schema.NullOr(AgentFeedbackTrace),
+});
+export type AgentFeedbackLogEntry = typeof AgentFeedbackLogEntry.Type;
+
+export const AgentFeedbackListInput = Schema.Struct({
+  limit: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(200)),
+  ),
+});
+export type AgentFeedbackListInput = typeof AgentFeedbackListInput.Type;
+
+export const AgentFeedbackListResult = Schema.Struct({
+  logFilePath: Schema.String,
+  totalCount: NonNegativeInt,
+  reports: Schema.Array(AgentFeedbackLogEntry),
+});
+export type AgentFeedbackListResult = typeof AgentFeedbackListResult.Type;
+
+export const AgentFeedbackClearInput = Schema.Struct({});
+export type AgentFeedbackClearInput = typeof AgentFeedbackClearInput.Type;
+
+export const AgentFeedbackClearResult = Schema.Struct({
+  deletedCount: NonNegativeInt,
+});
+export type AgentFeedbackClearResult = typeof AgentFeedbackClearResult.Type;
+
+export class AgentFeedbackLogError extends Schema.TaggedError<AgentFeedbackLogError>()(
+  "AgentFeedbackLogError",
+  {
+    message: Schema.String,
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {}

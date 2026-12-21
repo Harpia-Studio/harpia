@@ -732,6 +732,10 @@ export function CodeGraphSettingsPanel({
   const trimmedBinaryPath = binaryPathValue.trim();
   const binaryPathDirty =
     binaryPathDraft !== null && (trimmedBinaryPath || null) !== (config.binaryPath ?? null);
+  const platformSupported = binary.platformSupported !== false;
+  const platformUnsupportedMessage =
+    binary.platformUnsupportedReason ??
+    gt`CodeGraph is not supported on this environment's operating system or architecture.`;
 
   return (
     <>
@@ -740,7 +744,22 @@ export function CodeGraphSettingsPanel({
         title={gt`CodeGraph`}
         description={gt`Structural code-graph symbol indexing and exploration exposed to coding agents through Harpia MCP.`}
       >
-        {binary.installed ? (
+        {!platformSupported ? (
+          <SettingsRow
+            title={
+              <span className="flex flex-wrap items-center gap-2">
+                <span>
+                  <T>CodeGraph unavailable</T>
+                </span>
+                <Badge size="sm" variant="outline">
+                  <T>Unsupported OS</T>
+                </Badge>
+              </span>
+            }
+            description={platformUnsupportedMessage}
+            control={<Switch checked={false} disabled aria-label={gt`Enable CodeGraph`} />}
+          />
+        ) : binary.installed ? (
           <SettingsRow
             title={
               <span className="flex flex-wrap items-center gap-2">
@@ -846,268 +865,280 @@ export function CodeGraphSettingsPanel({
             </Alert>
           </div>
         ) : null}
-        <div className="px-3 py-2.5 sm:px-4">
-          <Collapsible>
-            <CollapsibleTrigger className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
-              <ChevronRightIcon className="size-3.5 transition-transform in-data-panel-open:rotate-90" />
-              <T>Advanced binary options</T>
-            </CollapsibleTrigger>
-            <CollapsiblePanel>
-              <div className="mt-3 space-y-3 border-t border-border/60 pt-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="text-xs font-medium text-foreground">
-                      <T>Resolved binary path</T>
-                    </div>
-                    <div className="break-all font-mono text-xs text-muted-foreground">
-                      {binary.resolvedPath ?? binary.managedPath}
-                    </div>
-                  </div>
-                  {binary.installed ? (
-                    <PermissionGate allowed={canInstallBinary} reason={configPermissionReason}>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        disabled={installingBinary || liveStatus.phase === "installing"}
-                        onClick={() => handleInstallBinary(true)}
-                      >
-                        <DownloadIcon className="size-3.5" />
-                        {installingBinary || liveStatus.phase === "installing" ? (
-                          <T>Reinstalling...</T>
-                        ) : (
-                          <T>Reinstall</T>
-                        )}
-                      </Button>
-                    </PermissionGate>
-                  ) : null}
-                </div>
-                <div className="space-y-1.5">
-                  <div className="text-xs font-medium text-foreground">
-                    <T>Custom binary path</T>
-                  </div>
-                  <div className="text-xs text-muted-foreground">
-                    <T>
-                      Optional path override for offline or air-gapped hosts. Leave blank to use the
-                      managed binary or system PATH.
-                    </T>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <PermissionGate
-                      allowed={canSetCustomBinaryPath}
-                      reason={binaryPathPermissionReason}
-                    >
-                      <div className="flex items-center gap-2">
-                        <Input
-                          value={binaryPathValue}
-                          placeholder={binary.managedPath}
-                          aria-label={gt`Custom binary path`}
-                          onChange={(event) => setBinaryPathDraft(event.currentTarget.value)}
-                        />
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={savingConfig || !binaryPathDirty}
-                          onClick={() =>
-                            handleUpdateConfig(
-                              {
-                                binaryPath: trimmedBinaryPath.length > 0 ? trimmedBinaryPath : null,
-                              },
-                              gt`Saved custom binary path`,
-                            )
-                          }
-                        >
-                          <T>Save</T>
-                        </Button>
+        {platformSupported ? (
+          <div className="px-3 py-2.5 sm:px-4">
+            <Collapsible>
+              <CollapsibleTrigger className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
+                <ChevronRightIcon className="size-3.5 transition-transform in-data-panel-open:rotate-90" />
+                <T>Advanced binary options</T>
+              </CollapsibleTrigger>
+              <CollapsiblePanel>
+                <div className="mt-3 space-y-3 border-t border-border/60 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="text-xs font-medium text-foreground">
+                        <T>Resolved binary path</T>
                       </div>
-                    </PermissionGate>
-                    {config.binaryPath !== null ? (
-                      <PermissionGate allowed={canUpdateConfig} reason={configPermissionReason}>
+                      <div className="break-all font-mono text-xs text-muted-foreground">
+                        {binary.resolvedPath ?? binary.managedPath}
+                      </div>
+                    </div>
+                    {binary.installed ? (
+                      <PermissionGate allowed={canInstallBinary} reason={configPermissionReason}>
                         <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={savingConfig}
-                          onClick={() =>
-                            handleUpdateConfig({ binaryPath: null }, gt`Cleared custom binary path`)
-                          }
+                          size="xs"
+                          variant="outline"
+                          disabled={installingBinary || liveStatus.phase === "installing"}
+                          onClick={() => handleInstallBinary(true)}
                         >
-                          <T>Clear</T>
+                          <DownloadIcon className="size-3.5" />
+                          {installingBinary || liveStatus.phase === "installing" ? (
+                            <T>Reinstalling...</T>
+                          ) : (
+                            <T>Reinstall</T>
+                          )}
                         </Button>
                       </PermissionGate>
                     ) : null}
                   </div>
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-medium text-foreground">
+                      <T>Custom binary path</T>
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      <T>
+                        Optional path override for offline or air-gapped hosts. Leave blank to use
+                        the managed binary or system PATH.
+                      </T>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <PermissionGate
+                        allowed={canSetCustomBinaryPath}
+                        reason={binaryPathPermissionReason}
+                      >
+                        <div className="flex items-center gap-2">
+                          <Input
+                            value={binaryPathValue}
+                            placeholder={binary.managedPath}
+                            aria-label={gt`Custom binary path`}
+                            onChange={(event) => setBinaryPathDraft(event.currentTarget.value)}
+                          />
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={savingConfig || !binaryPathDirty}
+                            onClick={() =>
+                              handleUpdateConfig(
+                                {
+                                  binaryPath:
+                                    trimmedBinaryPath.length > 0 ? trimmedBinaryPath : null,
+                                },
+                                gt`Saved custom binary path`,
+                              )
+                            }
+                          >
+                            <T>Save</T>
+                          </Button>
+                        </div>
+                      </PermissionGate>
+                      {config.binaryPath !== null ? (
+                        <PermissionGate allowed={canUpdateConfig} reason={configPermissionReason}>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={savingConfig}
+                            onClick={() =>
+                              handleUpdateConfig(
+                                { binaryPath: null },
+                                gt`Cleared custom binary path`,
+                              )
+                            }
+                          >
+                            <T>Clear</T>
+                          </Button>
+                        </PermissionGate>
+                      ) : null}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </CollapsiblePanel>
-          </Collapsible>
-        </div>
+              </CollapsiblePanel>
+            </Collapsible>
+          </div>
+        ) : null}
       </SettingsSection>
 
-      <SettingsSection
-        {...searchableSetting("codegraph-indexing")}
-        title={gt`Indexing & Worktrees`}
-        description={gt`Control worktree index resolution and memory bounds for background indexing jobs.`}
-      >
-        <SettingsRow
-          title={gt`Worktree mode`}
-          description={gt`Resolve managed worktrees against their base repository index by default, or opt in to isolated per-worktree databases.`}
-          control={
-            <PermissionGate allowed={canUpdateConfig} reason={configPermissionReason}>
-              <Select
-                value={config.worktreeMode}
-                disabled={savingConfig}
-                onValueChange={(value) => {
-                  if (value === "base_repo" || value === "isolated") {
-                    handleUpdateConfig({ worktreeMode: value as CodeGraphWorktreeMode });
-                  }
-                }}
-              >
-                <SelectTrigger aria-label={gt`Worktree mode`}>
-                  <SelectValue>
-                    {config.worktreeMode === "isolated"
-                      ? gt`Isolated worktree index`
-                      : gt`Base repository index (recommended)`}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  <SelectItem value="base_repo">
-                    <T>Base repository index (recommended)</T>
-                  </SelectItem>
-                  <SelectItem value="isolated">
-                    <T>Isolated worktree index</T>
-                  </SelectItem>
-                </SelectPopup>
-              </Select>
-            </PermissionGate>
-          }
-        />
-        <SettingsRow
-          title={gt`Parse workers`}
-          description={gt`Number of Tree-sitter parse workers per indexing job. Lower values reduce peak host RAM usage.`}
-          control={
-            <PermissionGate allowed={canUpdateConfig} reason={configPermissionReason}>
-              <Select
-                value={String(config.parseWorkers)}
-                disabled={savingConfig}
-                onValueChange={(value) => {
-                  const parsed = Number(value);
-                  if (parsed >= 1 && parsed <= 4) {
-                    handleUpdateConfig({ parseWorkers: parsed });
-                  }
-                }}
-              >
-                <SelectTrigger aria-label={gt`Parse workers`}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectPopup>
-                  <SelectItem value="1">1</SelectItem>
-                  <SelectItem value="2">2</SelectItem>
-                  <SelectItem value="3">3</SelectItem>
-                  <SelectItem value="4">4</SelectItem>
-                </SelectPopup>
-              </Select>
-            </PermissionGate>
-          }
-        />
-        <SettingsRow
-          title={gt`Parallel symbol resolution`}
-          description={gt`Allow CodeGraph to resolve cross-file references in parallel. Disabled by default to keep indexing RAM bounded.`}
-          control={
-            <PermissionGate allowed={canUpdateConfig} reason={configPermissionReason}>
-              <Switch
-                checked={!config.noParallelResolve}
-                disabled={savingConfig}
-                aria-label={gt`Parallel symbol resolution`}
-                onCheckedChange={(checked) => handleUpdateConfig({ noParallelResolve: !checked })}
-              />
-            </PermissionGate>
-          }
-        />
-        <SettingsRow
-          title={gt`Max concurrent index jobs`}
-          description={gt`Serialize repository indexing by default. Raise to 2 on high-RAM hosts to speed up multi-root indexing.`}
-          control={
-            <PermissionGate allowed={canUpdateConfig} reason={configPermissionReason}>
-              <Select
-                value={String(config.maxConcurrentIndexJobs)}
-                disabled={savingConfig}
-                onValueChange={(value) => {
-                  if (value === "1" || value === "2") {
-                    handleUpdateConfig({
-                      maxConcurrentIndexJobs: Number(value) as CodeGraphMaxConcurrentIndexJobs,
-                    });
-                  }
-                }}
-              >
-                <SelectTrigger aria-label={gt`Max concurrent index jobs`}>
-                  <SelectValue>
-                    {config.maxConcurrentIndexJobs === 2 ? gt`2` : gt`1 (recommended)`}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  <SelectItem value="1">
-                    <T>1 job (RAM-safe default)</T>
-                  </SelectItem>
-                  <SelectItem value="2">
-                    <T>2 jobs (high-RAM hosts)</T>
-                  </SelectItem>
-                </SelectPopup>
-              </Select>
-            </PermissionGate>
-          }
-        />
-      </SettingsSection>
-
-      <SettingsSection
-        {...searchableSetting("codegraph-projects")}
-        title={gt`Indexed Repositories`}
-        description={gt`Per-project and nested Git repository symbol databases stored locally under .codegraph/.`}
-        headerAction={
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={snapshotQuery.isPending}
-            onClick={() => snapshotQuery.refresh()}
+      {platformSupported ? (
+        <>
+          <SettingsSection
+            {...searchableSetting("codegraph-indexing")}
+            title={gt`Indexing & Worktrees`}
+            description={gt`Control worktree index resolution and memory bounds for background indexing jobs.`}
           >
-            <RefreshCwIcon className="size-3.5" />
-            <T>Refresh</T>
-          </Button>
-        }
-      >
-        {projects.length === 0 ? (
-          <SettingsRow
-            title={gt`No projects found`}
-            description={gt`Add a project to this environment to index its Git repositories with CodeGraph.`}
-          />
-        ) : (
-          projects.map((project) => (
-            <ProjectInventoryRow
-              key={project.projectId}
-              project={project}
-              canIndex={canIndex}
-              canSync={canSync}
-              canRemoveIndex={canRemoveIndex}
-              operatePermissionReason={operatePermissionReason}
-              busyKey={busyKey}
-              onIndexProject={handleIndexProject}
-              onSyncProject={handleSyncProject}
-              onIndexRepo={handleIndexRepo}
-              onSyncRepo={handleSyncRepo}
-              onRequestClearRepo={(repo) =>
-                setClearTarget({
-                  label: repo.relativeLabel,
-                  repoPath: repo.canonicalPath,
-                })
-              }
-              onRequestClearProject={(targetProject) =>
-                setClearTarget({
-                  label: targetProject.projectName,
-                  projectId: targetProject.projectId,
-                })
+            <SettingsRow
+              title={gt`Worktree mode`}
+              description={gt`Resolve managed worktrees against their base repository index by default, or opt in to isolated per-worktree databases.`}
+              control={
+                <PermissionGate allowed={canUpdateConfig} reason={configPermissionReason}>
+                  <Select
+                    value={config.worktreeMode}
+                    disabled={savingConfig}
+                    onValueChange={(value) => {
+                      if (value === "base_repo" || value === "isolated") {
+                        handleUpdateConfig({ worktreeMode: value as CodeGraphWorktreeMode });
+                      }
+                    }}
+                  >
+                    <SelectTrigger aria-label={gt`Worktree mode`}>
+                      <SelectValue>
+                        {config.worktreeMode === "isolated"
+                          ? gt`Isolated worktree index`
+                          : gt`Base repository index (recommended)`}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      <SelectItem value="base_repo">
+                        <T>Base repository index (recommended)</T>
+                      </SelectItem>
+                      <SelectItem value="isolated">
+                        <T>Isolated worktree index</T>
+                      </SelectItem>
+                    </SelectPopup>
+                  </Select>
+                </PermissionGate>
               }
             />
-          ))
-        )}
-      </SettingsSection>
+            <SettingsRow
+              title={gt`Parse workers`}
+              description={gt`Number of Tree-sitter parse workers per indexing job. Lower values reduce peak host RAM usage.`}
+              control={
+                <PermissionGate allowed={canUpdateConfig} reason={configPermissionReason}>
+                  <Select
+                    value={String(config.parseWorkers)}
+                    disabled={savingConfig}
+                    onValueChange={(value) => {
+                      const parsed = Number(value);
+                      if (parsed >= 1 && parsed <= 4) {
+                        handleUpdateConfig({ parseWorkers: parsed });
+                      }
+                    }}
+                  >
+                    <SelectTrigger aria-label={gt`Parse workers`}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectPopup>
+                      <SelectItem value="1">1</SelectItem>
+                      <SelectItem value="2">2</SelectItem>
+                      <SelectItem value="3">3</SelectItem>
+                      <SelectItem value="4">4</SelectItem>
+                    </SelectPopup>
+                  </Select>
+                </PermissionGate>
+              }
+            />
+            <SettingsRow
+              title={gt`Parallel symbol resolution`}
+              description={gt`Allow CodeGraph to resolve cross-file references in parallel. Disabled by default to keep indexing RAM bounded.`}
+              control={
+                <PermissionGate allowed={canUpdateConfig} reason={configPermissionReason}>
+                  <Switch
+                    checked={!config.noParallelResolve}
+                    disabled={savingConfig}
+                    aria-label={gt`Parallel symbol resolution`}
+                    onCheckedChange={(checked) =>
+                      handleUpdateConfig({ noParallelResolve: !checked })
+                    }
+                  />
+                </PermissionGate>
+              }
+            />
+            <SettingsRow
+              title={gt`Max concurrent index jobs`}
+              description={gt`Serialize repository indexing by default. Raise to 2 on high-RAM hosts to speed up multi-root indexing.`}
+              control={
+                <PermissionGate allowed={canUpdateConfig} reason={configPermissionReason}>
+                  <Select
+                    value={String(config.maxConcurrentIndexJobs)}
+                    disabled={savingConfig}
+                    onValueChange={(value) => {
+                      if (value === "1" || value === "2") {
+                        handleUpdateConfig({
+                          maxConcurrentIndexJobs: Number(value) as CodeGraphMaxConcurrentIndexJobs,
+                        });
+                      }
+                    }}
+                  >
+                    <SelectTrigger aria-label={gt`Max concurrent index jobs`}>
+                      <SelectValue>
+                        {config.maxConcurrentIndexJobs === 2 ? gt`2` : gt`1 (recommended)`}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      <SelectItem value="1">
+                        <T>1 job (RAM-safe default)</T>
+                      </SelectItem>
+                      <SelectItem value="2">
+                        <T>2 jobs (high-RAM hosts)</T>
+                      </SelectItem>
+                    </SelectPopup>
+                  </Select>
+                </PermissionGate>
+              }
+            />
+          </SettingsSection>
+
+          <SettingsSection
+            {...searchableSetting("codegraph-projects")}
+            title={gt`Indexed Repositories`}
+            description={gt`Per-project and nested Git repository symbol databases stored locally under .codegraph/.`}
+            headerAction={
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={snapshotQuery.isPending}
+                onClick={() => snapshotQuery.refresh()}
+              >
+                <RefreshCwIcon className="size-3.5" />
+                <T>Refresh</T>
+              </Button>
+            }
+          >
+            {projects.length === 0 ? (
+              <SettingsRow
+                title={gt`No projects found`}
+                description={gt`Add a project to this environment to index its Git repositories with CodeGraph.`}
+              />
+            ) : (
+              projects.map((project) => (
+                <ProjectInventoryRow
+                  key={project.projectId}
+                  project={project}
+                  canIndex={canIndex}
+                  canSync={canSync}
+                  canRemoveIndex={canRemoveIndex}
+                  operatePermissionReason={operatePermissionReason}
+                  busyKey={busyKey}
+                  onIndexProject={handleIndexProject}
+                  onSyncProject={handleSyncProject}
+                  onIndexRepo={handleIndexRepo}
+                  onSyncRepo={handleSyncRepo}
+                  onRequestClearRepo={(repo) =>
+                    setClearTarget({
+                      label: repo.relativeLabel,
+                      repoPath: repo.canonicalPath,
+                    })
+                  }
+                  onRequestClearProject={(targetProject) =>
+                    setClearTarget({
+                      label: targetProject.projectName,
+                      projectId: targetProject.projectId,
+                    })
+                  }
+                />
+              ))
+            )}
+          </SettingsSection>
+        </>
+      ) : null}
 
       <AlertDialog
         open={clearTarget !== null}

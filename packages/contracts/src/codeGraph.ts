@@ -27,6 +27,8 @@ export const CodeGraphBinaryStatus = Schema.Struct({
   managedPath: Schema.String,
   source: CodeGraphBinarySource,
   error: Schema.NullOr(Schema.String),
+  platformSupported: Schema.optionalKey(Schema.Boolean),
+  platformUnsupportedReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type CodeGraphBinaryStatus = typeof CodeGraphBinaryStatus.Type;
 
