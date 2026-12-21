@@ -299,6 +299,82 @@ export const LinearDocumentSummary = Schema.Struct({
 })
 export interface LinearDocumentSummary extends Schema.Struct.Type<typeof LinearDocumentSummary.fields> {}
 
+/**
+ * `fragment LinearProjectMilestoneSummary on ProjectMilestone`
+ *
+ * A milestone within a project. Milestones break a project into phases or target checkpoints, each with its own target date and set of issues. Issues can be assigned to a milestone to track progress toward that checkpoint.
+ */
+export const LinearProjectMilestoneSummary = Schema.Struct({
+  /** The unique identifier of the entity. */
+  id: Shared.ID,
+  /** The name of the project milestone. */
+  name: Schema.String,
+  /** The project milestone's description in markdown format. */
+  description: Schema.NullOr(Schema.String),
+  /** The status of the project milestone. */
+  status: GraphQL.enumLiterals(Shared.ProjectMilestoneStatus.literals),
+  /** The progress % of the project milestone. */
+  progress: Shared.Float,
+  /** The order of the milestone in relation to other milestones within a project. */
+  sortOrder: Shared.Float,
+  /** The planned completion date of the milestone. Null if no target date is set. */
+  targetDate: Schema.NullOr(Shared.TimelessDate),
+  /** The project that this milestone belongs to. */
+  project: LinearDocumentSummaryProjectProject
+})
+export interface LinearProjectMilestoneSummary extends Schema.Struct.Type<typeof LinearProjectMilestoneSummary.fields> {}
+
+/**
+ * `fragment LinearProjectUpdateSummary on ProjectUpdate`
+ *
+ * A status update posted to a project. Project updates communicate progress, health, and blockers to stakeholders. Each update captures the project's health at the time of writing and includes a rich-text body with the update content.
+ */
+export const LinearProjectUpdateSummary = Schema.Struct({
+  /** The unique identifier of the entity. */
+  id: Shared.ID,
+  /** The update content in markdown format. */
+  body: Schema.String,
+  /** The health of the project at the time this update was posted. Possible values are onTrack, atRisk, or offTrack. */
+  health: GraphQL.enumLiterals(Shared.ProjectUpdateHealthType.literals),
+  /** The URL to the project update. */
+  url: Schema.String,
+  /** The time at which the entity was created. */
+  createdAt: Shared.DateTime,
+  /**
+   * The last time at which the entity was meaningfully updated. This is the same as the creation time if the entity hasn't
+   *     been updated after creation.
+   */
+  updatedAt: Shared.DateTime,
+  /** The user who wrote the update. */
+  user: LinearUser,
+  /** The project that this status update was posted to. */
+  project: LinearDocumentSummaryProjectProject
+})
+export interface LinearProjectUpdateSummary extends Schema.Struct.Type<typeof LinearProjectUpdateSummary.fields> {}
+
+/**
+ * `fragment LinearInitiativeSummary on Initiative`
+ *
+ * An initiative is a high-level strategic grouping of projects toward a business goal. Initiatives can contain multiple projects, have their own status updates and health tracking, and can be organized hierarchically with parent-child relationships.
+ */
+export const LinearInitiativeSummary = Schema.Struct({
+  /** The unique identifier of the entity. */
+  id: Shared.ID,
+  /** The name of the initiative. */
+  name: Schema.String,
+  /** The description of the initiative. */
+  description: Schema.NullOr(Schema.String),
+  /** The lifecycle status of the initiative. One of Proposed, Planned, Active, Completed, Canceled. */
+  status: GraphQL.enumLiterals(Shared.InitiativeStatus.literals),
+  /** The estimated completion date of the initiative. Null if no target date is set. */
+  targetDate: Schema.NullOr(Shared.TimelessDate),
+  /** Initiative URL. */
+  url: Schema.String,
+  /** The user who owns the initiative. The owner is typically responsible for posting status updates and driving the initiative to completion. Null if no owner is assigned. */
+  owner: Schema.NullOr(LinearUser)
+})
+export interface LinearInitiativeSummary extends Schema.Struct.Type<typeof LinearInitiativeSummary.fields> {}
+
 /** A workspace (referred to as Organization in the API). Workspaces are the root-level container for all teams, users, projects, issues, and settings. Every user belongs to at least one workspace, and all data is scoped within a workspace boundary. */
 export const Organization = Schema.Struct({
   /** The workspace's unique URL key, used in URLs to identify the workspace. */
@@ -346,10 +422,11 @@ export const T3Issues = GraphQL.query("T3Issues", {
       { name: "first", body: "Int!" },
       { name: "after", body: "String" },
       { name: "filter", body: "IssueFilter!" },
-      { name: "orderBy", body: "PaginationOrderBy!" }
+      { name: "orderBy", body: "PaginationOrderBy!" },
+      { name: "includeArchived", body: "Boolean" }
     ],
     selections: [
-      { name: "issues", body: ["(first:$", "first", " after:$", "after", " filter:$", "filter", " orderBy:$", "orderBy", "){nodes{...LinearIssue}pageInfo{...LinearPageInfo}}"] }
+      { name: "issues", body: ["(first:$", "first", " after:$", "after", " filter:$", "filter", " orderBy:$", "orderBy", " includeArchived:$", "includeArchived", "){nodes{...LinearIssue}pageInfo{...LinearPageInfo}}"] }
     ],
     fragments: [
       { name: "LinearIssue", body: ["on Issue{id identifier number title url priority dueDate estimate createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}team{key}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}labels{nodes{...LinearLabel}}}"] },
@@ -364,7 +441,8 @@ export const T3Issues = GraphQL.query("T3Issues", {
     first: Shared.Int,
     after: Schema.optional(Schema.NullOr(Schema.String)),
     filter: Shared.IssueFilter,
-    orderBy: Shared.PaginationOrderBy
+    orderBy: Shared.PaginationOrderBy,
+    includeArchived: Schema.optional(Schema.NullOr(Schema.Boolean))
   },
   result: Schema.Struct({
     /** All issues. Returns a paginated list of issues visible to the authenticated user. Can be filtered by various criteria including team, assignee, state, labels, project, and cycle. */
@@ -390,11 +468,11 @@ export const T3IssueIssueTeamTeam = Schema.Struct({
 })
 export interface T3IssueIssueTeamTeam extends Schema.Struct.Type<typeof T3IssueIssueTeamTeam.fields> {}
 
-export const CommentConnection = Schema.Struct({
+export const T3IssueIssueCommentsCommentConnection = Schema.Struct({
   nodes: Schema.Array(LinearComment),
   pageInfo: LinearPageInfo
 })
-export interface CommentConnection extends Schema.Struct.Type<typeof CommentConnection.fields> {}
+export interface T3IssueIssueCommentsCommentConnection extends Schema.Struct.Type<typeof T3IssueIssueCommentsCommentConnection.fields> {}
 
 /** An attachment linking external content to an issue. Attachments represent connections to external resources such as GitHub pull requests, Slack messages, Zendesk tickets, Figma files, Sentry issues, Intercom conversations, and plain URLs. Each attachment has a title and subtitle displayed in the Linear UI, a URL serving as both the link destination and unique identifier per issue, and optional metadata specific to the source integration. */
 export const T3IssueIssueAttachmentsNodesAttachment = Schema.Struct({
@@ -494,7 +572,7 @@ export const T3IssueIssueIssue = Schema.Struct({
   /** The issue's description in markdown format. */
   description: Schema.NullOr(Schema.String),
   /** Comments associated with the issue, including inline comments on the issue's description. */
-  comments: CommentConnection,
+  comments: T3IssueIssueCommentsCommentConnection,
   /** Reactions associated with the issue. */
   reactions: Schema.Array(LinearReaction),
   /** Attachments associated with the issue. */
@@ -542,7 +620,7 @@ export declare namespace T3Issue {
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
 export const T3CommentsIssueIssue = Schema.Struct({
   /** Comments associated with the issue, including inline comments on the issue's description. */
-  comments: CommentConnection
+  comments: T3IssueIssueCommentsCommentConnection
 })
 export interface T3CommentsIssueIssue extends Schema.Struct.Type<typeof T3CommentsIssueIssue.fields> {}
 
@@ -755,11 +833,11 @@ export declare namespace T3IssueUpdate {
 }
 
 /** The result of a comment mutation. */
-export const CommentCreateCommentPayload = Schema.Struct({
+export const T3CommentCreateCommentCreateCommentPayload = Schema.Struct({
   /** Whether the operation was successful. */
   success: Schema.Boolean
 })
-export interface CommentCreateCommentPayload extends Schema.Struct.Type<typeof CommentCreateCommentPayload.fields> {}
+export interface T3CommentCreateCommentCreateCommentPayload extends Schema.Struct.Type<typeof T3CommentCreateCommentCreateCommentPayload.fields> {}
 
 /** `mutation T3CommentCreate` */
 export const T3CommentCreate = GraphQL.mutation("T3CommentCreate", {
@@ -777,7 +855,7 @@ export const T3CommentCreate = GraphQL.mutation("T3CommentCreate", {
   },
   result: Schema.Struct({
     /** Creates a new comment. */
-    commentCreate: CommentCreateCommentPayload
+    commentCreate: T3CommentCreateCommentCreateCommentPayload
   })
 })
 export declare namespace T3CommentCreate {
@@ -889,13 +967,13 @@ export const CommentIssueIssue = Schema.Struct({
 export interface CommentIssueIssue extends Schema.Struct.Type<typeof CommentIssueIssue.fields> {}
 
 /** A comment associated with an issue, project update, initiative update, document content, post, project, or initiative. Comments support rich text (ProseMirror), emoji reactions, and threaded replies via parentId. Comments can be created by workspace users or by external users through integrations (e.g., Slack, Intercom). Each comment belongs to exactly one parent entity. */
-export const Comment = Schema.Struct({
+export const T3CommentReactionsCommentComment = Schema.Struct({
   /** The issue that the comment is associated with. Null if the comment belongs to a different parent entity type. */
   issue: Schema.NullOr(CommentIssueIssue),
   /** Reactions associated with the comment. */
   reactions: Schema.Array(LinearReaction)
 })
-export interface Comment extends Schema.Struct.Type<typeof Comment.fields> {}
+export interface T3CommentReactionsCommentComment extends Schema.Struct.Type<typeof T3CommentReactionsCommentComment.fields> {}
 
 /** `query T3CommentReactions` */
 export const T3CommentReactions = GraphQL.query("T3CommentReactions", {
@@ -916,7 +994,7 @@ export const T3CommentReactions = GraphQL.query("T3CommentReactions", {
   },
   result: Schema.Struct({
     /** A specific comment. */
-    comment: Comment
+    comment: T3CommentReactionsCommentComment
   })
 })
 export declare namespace T3CommentReactions {
@@ -954,8 +1032,21 @@ export const IssueProjectProject = Schema.Struct({
 })
 export interface IssueProjectProject extends Schema.Struct.Type<typeof IssueProjectProject.fields> {}
 
+/** A milestone within a project. Milestones break a project into phases or target checkpoints, each with its own target date and set of issues. Issues can be assigned to a milestone to track progress toward that checkpoint. */
+export const ProjectMilestone = Schema.Struct({
+  /** The unique identifier of the entity. */
+  id: Shared.ID,
+  /** The name of the project milestone. */
+  name: Schema.String,
+  /** The planned completion date of the milestone. Null if no target date is set. */
+  targetDate: Schema.NullOr(Shared.TimelessDate),
+  /** The status of the project milestone. */
+  status: GraphQL.enumLiterals(Shared.ProjectMilestoneStatus.literals)
+})
+export interface ProjectMilestone extends Schema.Struct.Type<typeof ProjectMilestone.fields> {}
+
 /** A time-boxed iteration (similar to a sprint) used for planning and tracking work. Cycles belong to a team and have defined start and end dates. Issues are assigned to cycles for time-based planning, and progress is tracked via completed, in-progress, and total scope. Cycles are automatically completed when their end date passes, and uncompleted issues can be carried over to the next cycle. */
-export const Cycle = Schema.Struct({
+export const IssueCycleCycle = Schema.Struct({
   /** The unique identifier of the entity. */
   id: Shared.ID,
   /** The auto-incrementing number of the cycle, unique within its team. This value is assigned automatically by the database and cannot be set on creation. */
@@ -967,7 +1058,7 @@ export const Cycle = Schema.Struct({
   /** The end date and time of the cycle. When a cycle is completed prematurely, this is updated to match the completion time. When cycles are disabled, both endsAt and completedAt are set to the current time. */
   endsAt: Shared.DateTime
 })
-export interface Cycle extends Schema.Struct.Type<typeof Cycle.fields> {}
+export interface IssueCycleCycle extends Schema.Struct.Type<typeof IssueCycleCycle.fields> {}
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
 export const ParentIssue = Schema.Struct({
@@ -1020,7 +1111,7 @@ export const RelatedIssueIssue = Schema.Struct({
 export interface RelatedIssueIssue extends Schema.Struct.Type<typeof RelatedIssueIssue.fields> {}
 
 /** A relation between two issues. Issue relations represent directional relationships such as blocking, being blocked by, relating to, or duplicating another issue. Each relation connects a source issue to a related issue with a specific type describing the nature of the relationship. */
-export const NodesIssueRelation = Schema.Struct({
+export const RelationsNodesIssueRelation = Schema.Struct({
   /** The unique identifier of the entity. */
   id: Shared.ID,
   /** The type of relationship between the source issue and the related issue. Possible values include blocks, duplicate, and related. */
@@ -1028,12 +1119,51 @@ export const NodesIssueRelation = Schema.Struct({
   /** The target issue that the source issue is related to. The relation type describes how the source issue relates to this issue. */
   relatedIssue: RelatedIssueIssue
 })
-export interface NodesIssueRelation extends Schema.Struct.Type<typeof NodesIssueRelation.fields> {}
+export interface RelationsNodesIssueRelation extends Schema.Struct.Type<typeof RelationsNodesIssueRelation.fields> {}
 
-export const IssueRelationConnection = Schema.Struct({
-  nodes: Schema.Array(NodesIssueRelation)
+export const RelationsIssueRelationConnection = Schema.Struct({
+  nodes: Schema.Array(RelationsNodesIssueRelation)
 })
-export interface IssueRelationConnection extends Schema.Struct.Type<typeof IssueRelationConnection.fields> {}
+export interface RelationsIssueRelationConnection extends Schema.Struct.Type<typeof RelationsIssueRelationConnection.fields> {}
+
+/** A relation between two issues. Issue relations represent directional relationships such as blocking, being blocked by, relating to, or duplicating another issue. Each relation connects a source issue to a related issue with a specific type describing the nature of the relationship. */
+export const InverseRelationsNodesIssueRelation = Schema.Struct({
+  /** The unique identifier of the entity. */
+  id: Shared.ID,
+  /** The type of relationship between the source issue and the related issue. Possible values include blocks, duplicate, and related. */
+  type: Schema.String,
+  /** The source issue whose relationship is being described. This is the issue from which the relation originates. */
+  issue: RelatedIssueIssue
+})
+export interface InverseRelationsNodesIssueRelation extends Schema.Struct.Type<typeof InverseRelationsNodesIssueRelation.fields> {}
+
+export const InverseRelationsIssueRelationConnection = Schema.Struct({
+  nodes: Schema.Array(InverseRelationsNodesIssueRelation)
+})
+export interface InverseRelationsIssueRelationConnection extends Schema.Struct.Type<typeof InverseRelationsIssueRelationConnection.fields> {}
+
+/** A comment associated with an issue, project update, initiative update, document content, post, project, or initiative. Comments support rich text (ProseMirror), emoji reactions, and threaded replies via parentId. Comments can be created by workspace users or by external users through integrations (e.g., Slack, Intercom). Each comment belongs to exactly one parent entity. */
+export const ParentComment = Schema.Struct({
+  /** The unique identifier of the entity. */
+  id: Shared.ID
+})
+export interface ParentComment extends Schema.Struct.Type<typeof ParentComment.fields> {}
+
+/** A comment associated with an issue, project update, initiative update, document content, post, project, or initiative. Comments support rich text (ProseMirror), emoji reactions, and threaded replies via parentId. Comments can be created by workspace users or by external users through integrations (e.g., Slack, Intercom). Each comment belongs to exactly one parent entity. */
+export const NodesComment = Schema.Struct({
+  ...LinearComment.fields,
+  /** The time when the comment thread was resolved. Null if the thread is unresolved. */
+  resolvedAt: Schema.NullOr(Shared.DateTime),
+  /** The parent comment under which the current comment is nested. Null for top-level comments that are not replies. */
+  parent: Schema.NullOr(ParentComment)
+})
+export interface NodesComment extends Schema.Struct.Type<typeof NodesComment.fields> {}
+
+export const T3IssueRichIssueCommentsCommentConnection = Schema.Struct({
+  nodes: Schema.Array(NodesComment),
+  pageInfo: LinearPageInfo
+})
+export interface T3IssueRichIssueCommentsCommentConnection extends Schema.Struct.Type<typeof T3IssueRichIssueCommentsCommentConnection.fields> {}
 
 /** An attachment linking external content to an issue. Attachments represent connections to external resources such as GitHub pull requests, Slack messages, Zendesk tickets, Figma files, Sentry issues, Intercom conversations, and plain URLs. Each attachment has a title and subtitle displayed in the Linear UI, a URL serving as both the link destination and unique identifier per issue, and optional metadata specific to the source integration. */
 export const T3IssueRichIssueAttachmentsNodesAttachment = Schema.Struct({
@@ -1104,16 +1234,22 @@ export const T3IssueRichIssueIssue = Schema.Struct({
   branchName: Schema.String,
   /** The project that the issue is associated with. Null if the issue is not part of any project. */
   project: Schema.NullOr(IssueProjectProject),
+  /** The project milestone that the issue is associated with. Null if the issue is not assigned to a specific milestone within its project. */
+  projectMilestone: Schema.NullOr(ProjectMilestone),
   /** The cycle that the issue is associated with. Null if the issue is not part of any cycle. */
-  cycle: Schema.NullOr(Cycle),
+  cycle: Schema.NullOr(IssueCycleCycle),
   /** The parent of the issue. */
   parent: Schema.NullOr(ParentIssue),
   /** Children of the issue. */
   children: ChildrenIssueConnection,
   /** Relations associated with this issue. */
-  relations: IssueRelationConnection,
+  relations: RelationsIssueRelationConnection,
+  /** Inverse relations associated with this issue. */
+  inverseRelations: InverseRelationsIssueRelationConnection,
+  /** Reactions associated with the issue. */
+  reactions: Schema.Array(LinearReaction),
   /** Comments associated with the issue, including inline comments on the issue's description. */
-  comments: CommentConnection,
+  comments: T3IssueRichIssueCommentsCommentConnection,
   /** Attachments associated with the issue. */
   attachments: T3IssueRichIssueAttachmentsAttachmentConnection
 })
@@ -1127,17 +1263,17 @@ export const T3IssueRich = GraphQL.query("T3IssueRich", {
       { name: "comments", body: "Int!" }
     ],
     selections: [
-      { name: "issue", body: ["(id:$", "id", "){...LinearIssue allLabels:labels(first:250){nodes{...LinearLabel}}description branchName project{id name state url}cycle{id number name startsAt endsAt}parent{id identifier title state{...LinearWorkflowState}}children(first:50){nodes{id identifier title priority url state{...LinearWorkflowState}assignee{...LinearUser}}}relations(first:50){nodes{id type relatedIssue{id identifier title url}}}team{id key name states(first:100){nodes{...LinearWorkflowState}}}comments(first:$", "comments", " orderBy:createdAt){nodes{...LinearComment}pageInfo{...LinearPageInfo}}attachments(first:50){nodes{id url title subtitle sourceType}}}"] }
+      { name: "issue", body: ["(id:$", "id", "){...LinearIssue allLabels:labels(first:250){nodes{...LinearLabel}}description branchName project{id name state url}projectMilestone{id name targetDate status}cycle{id number name startsAt endsAt}parent{id identifier title state{...LinearWorkflowState}}children(first:50){nodes{id identifier title priority url state{...LinearWorkflowState}assignee{...LinearUser}}}relations(first:50){nodes{id type relatedIssue{id identifier title url}}}inverseRelations(first:50){nodes{id type issue{id identifier title url}}}reactions{...LinearReaction}team{id key name states(first:100){nodes{...LinearWorkflowState}}}comments(first:$", "comments", " orderBy:createdAt){nodes{...LinearComment resolvedAt parent{id}}pageInfo{...LinearPageInfo}}attachments(first:50){nodes{id url title subtitle sourceType}}}"] }
     ],
     fragments: [
       { name: "LinearIssue", body: ["on Issue{id identifier number title url priority dueDate estimate createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}team{key}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}labels{nodes{...LinearLabel}}}"] },
       { name: "LinearLabel", body: ["on IssueLabel{id name color}"] },
       { name: "LinearWorkflowState", body: ["on WorkflowState{id name type color position}"] },
       { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
+      { name: "LinearReaction", body: ["on Reaction{id emoji user{...LinearUser}}"] },
       { name: "LinearComment", body: ["on Comment{id body createdAt url user{...LinearUser}botActor{...LinearBot}reactions{...LinearReaction}}"] },
       { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },
-      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] },
-      { name: "LinearReaction", body: ["on Reaction{id emoji user{...LinearUser}}"] }
+      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] }
     ]
   },
   variables: {
@@ -1340,7 +1476,7 @@ export declare namespace T3IssueRelationDelete {
 }
 
 /** An attachment linking external content to an issue. Attachments represent connections to external resources such as GitHub pull requests, Slack messages, Zendesk tickets, Figma files, Sentry issues, Intercom conversations, and plain URLs. Each attachment has a title and subtitle displayed in the Linear UI, a URL serving as both the link destination and unique identifier per issue, and optional metadata specific to the source integration. */
-export const AttachmentAttachment = Schema.Struct({
+export const AttachmentCreateAttachmentAttachment = Schema.Struct({
   /** The unique identifier of the entity. */
   id: Shared.ID,
   /** The URL of the external resource this attachment links to. Also serves as a unique identifier for the attachment within an issue; no two attachments on the same issue can share the same URL. */
@@ -1348,16 +1484,16 @@ export const AttachmentAttachment = Schema.Struct({
   /** Content for the title line in the Linear attachment widget. */
   title: Schema.String
 })
-export interface AttachmentAttachment extends Schema.Struct.Type<typeof AttachmentAttachment.fields> {}
+export interface AttachmentCreateAttachmentAttachment extends Schema.Struct.Type<typeof AttachmentCreateAttachmentAttachment.fields> {}
 
 /** The result of an attachment mutation. */
-export const AttachmentPayload = Schema.Struct({
+export const AttachmentCreateAttachmentPayload = Schema.Struct({
   /** Whether the operation was successful. */
   success: Schema.Boolean,
   /** The issue attachment that was created. */
-  attachment: AttachmentAttachment
+  attachment: AttachmentCreateAttachmentAttachment
 })
-export interface AttachmentPayload extends Schema.Struct.Type<typeof AttachmentPayload.fields> {}
+export interface AttachmentCreateAttachmentPayload extends Schema.Struct.Type<typeof AttachmentCreateAttachmentPayload.fields> {}
 
 /** `mutation T3AttachmentCreate` */
 export const T3AttachmentCreate = GraphQL.mutation("T3AttachmentCreate", {
@@ -1375,7 +1511,7 @@ export const T3AttachmentCreate = GraphQL.mutation("T3AttachmentCreate", {
   },
   result: Schema.Struct({
     /** Creates a new attachment, or updates existing if the same `url` and `issueId` is used. To create an integration-aware attachment, use the integration-specific mutations such as `attachmentLinkZendesk`, `attachmentLinkSlack`, or `attachmentLinkURL` instead. */
-    attachmentCreate: AttachmentPayload
+    attachmentCreate: AttachmentCreateAttachmentPayload
   })
 })
 export declare namespace T3AttachmentCreate {
@@ -1443,11 +1579,11 @@ export declare namespace T3LabelCreate {
   export type Result = typeof T3LabelCreate.result.Type
 }
 
-export const ProjectConnection = Schema.Struct({
+export const T3ProjectsProjectsProjectConnection = Schema.Struct({
   nodes: Schema.Array(LinearProjectSummary),
   pageInfo: LinearPageInfo
 })
-export interface ProjectConnection extends Schema.Struct.Type<typeof ProjectConnection.fields> {}
+export interface T3ProjectsProjectsProjectConnection extends Schema.Struct.Type<typeof T3ProjectsProjectsProjectConnection.fields> {}
 
 /** `query T3Projects` */
 export const T3Projects = GraphQL.query("T3Projects", {
@@ -1473,7 +1609,7 @@ export const T3Projects = GraphQL.query("T3Projects", {
   },
   result: Schema.Struct({
     /** Returns all projects in the workspace, with optional filtering and sorting. */
-    projects: ProjectConnection
+    projects: T3ProjectsProjectsProjectConnection
   })
 })
 export declare namespace T3Projects {
@@ -1814,5 +1950,1431 @@ export declare namespace T3DocumentUpdate {
   export type Result = typeof T3DocumentUpdate.result.Type
 }
 
+/** A generic payload return from entity archive mutations. */
+export const DocumentArchivePayload = Schema.Struct({
+  /** Whether the operation was successful. */
+  success: Schema.Boolean
+})
+export interface DocumentArchivePayload extends Schema.Struct.Type<typeof DocumentArchivePayload.fields> {}
+
+/** `mutation T3DocumentDelete` */
+export const T3DocumentDelete = GraphQL.mutation("T3DocumentDelete", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "documentDelete", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Deletes (trashes) a document. The document is marked as trashed and archived, but not permanently removed. */
+    documentDelete: DocumentArchivePayload
+  })
+})
+export declare namespace T3DocumentDelete {
+  export type Variables = typeof T3DocumentDelete.variables.Type
+  export type Result = typeof T3DocumentDelete.result.Type
+}
+
+/** `mutation T3DocumentUnarchive` */
+export const T3DocumentUnarchive = GraphQL.mutation("T3DocumentUnarchive", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "documentUnarchive", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Restores a previously trashed document by unarchiving it. */
+    documentUnarchive: DocumentArchivePayload
+  })
+})
+export declare namespace T3DocumentUnarchive {
+  export type Variables = typeof T3DocumentUnarchive.variables.Type
+  export type Result = typeof T3DocumentUnarchive.result.Type
+}
+
+export const UploadFileHeader = Schema.Struct({
+  /** Upload file header key. */
+  key: Schema.String,
+  /** Upload file header value. */
+  value: Schema.String
+})
+export interface UploadFileHeader extends Schema.Struct.Type<typeof UploadFileHeader.fields> {}
+
+/** Represents a file upload destination with a pre-signed upload URL, asset URL, and required request headers for uploading to cloud storage. */
+export const UploadFile = Schema.Struct({
+  /** The pre-signed URL to which the file should be uploaded via a PUT request. */
+  uploadUrl: Schema.String,
+  /** The permanent asset URL where the file will be accessible after upload. */
+  assetUrl: Schema.String,
+  /** The filename. */
+  filename: Schema.String,
+  /** The content type. */
+  contentType: Schema.String,
+  /** The size of the uploaded file. */
+  size: Shared.Int,
+  /** HTTP headers that must be included in the PUT request to the upload URL. */
+  headers: Schema.Array(UploadFileHeader)
+})
+export interface UploadFile extends Schema.Struct.Type<typeof UploadFile.fields> {}
+
+export const UploadPayload = Schema.Struct({
+  /** Whether the operation was successful. */
+  success: Schema.Boolean,
+  /** The upload file details including signed URL, asset URL, and required headers. Null if the upload could not be prepared. */
+  uploadFile: Schema.NullOr(UploadFile)
+})
+export interface UploadPayload extends Schema.Struct.Type<typeof UploadPayload.fields> {}
+
+/** `mutation T3FileUpload` */
+export const T3FileUpload = GraphQL.mutation("T3FileUpload", {
+  document: {
+    variables: [
+      { name: "contentType", body: "String!" },
+      { name: "filename", body: "String!" },
+      { name: "size", body: "Int!" },
+      { name: "makePublic", body: "Boolean" }
+    ],
+    selections: [
+      { name: "fileUpload", body: ["(contentType:$", "contentType", " filename:$", "filename", " size:$", "size", " makePublic:$", "makePublic", "){success uploadFile{uploadUrl assetUrl filename contentType size headers{key value}}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    contentType: Schema.String,
+    filename: Schema.String,
+    size: Shared.Int,
+    makePublic: Schema.optional(Schema.NullOr(Schema.Boolean))
+  },
+  result: Schema.Struct({
+    /** XHR request payload to upload an images, video and other attachments directly to Linear's cloud storage. */
+    fileUpload: UploadPayload
+  })
+})
+export declare namespace T3FileUpload {
+  export type Variables = typeof T3FileUpload.variables.Type
+  export type Result = typeof T3FileUpload.result.Type
+}
+
+/** An attachment linking external content to an issue. Attachments represent connections to external resources such as GitHub pull requests, Slack messages, Zendesk tickets, Figma files, Sentry issues, Intercom conversations, and plain URLs. Each attachment has a title and subtitle displayed in the Linear UI, a URL serving as both the link destination and unique identifier per issue, and optional metadata specific to the source integration. */
+export const AttachmentUpdateAttachmentAttachment = Schema.Struct({
+  /** The unique identifier of the entity. */
+  id: Shared.ID,
+  /** The URL of the external resource this attachment links to. Also serves as a unique identifier for the attachment within an issue; no two attachments on the same issue can share the same URL. */
+  url: Schema.String,
+  /** Content for the title line in the Linear attachment widget. */
+  title: Schema.String,
+  /** Content for the subtitle line in the Linear attachment widget. */
+  subtitle: Schema.NullOr(Schema.String)
+})
+export interface AttachmentUpdateAttachmentAttachment extends Schema.Struct.Type<typeof AttachmentUpdateAttachmentAttachment.fields> {}
+
+/** The result of an attachment mutation. */
+export const AttachmentUpdateAttachmentPayload = Schema.Struct({
+  /** Whether the operation was successful. */
+  success: Schema.Boolean,
+  /** The issue attachment that was created. */
+  attachment: AttachmentUpdateAttachmentAttachment
+})
+export interface AttachmentUpdateAttachmentPayload extends Schema.Struct.Type<typeof AttachmentUpdateAttachmentPayload.fields> {}
+
+/** `mutation T3AttachmentUpdate` */
+export const T3AttachmentUpdate = GraphQL.mutation("T3AttachmentUpdate", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" },
+      { name: "input", body: "AttachmentUpdateInput!" }
+    ],
+    selections: [
+      { name: "attachmentUpdate", body: ["(id:$", "id", " input:$", "input", "){success attachment{id url title subtitle}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String,
+    input: Shared.AttachmentUpdateInput
+  },
+  result: Schema.Struct({
+    /** Updates an existing issue attachment. */
+    attachmentUpdate: AttachmentUpdateAttachmentPayload
+  })
+})
+export declare namespace T3AttachmentUpdate {
+  export type Variables = typeof T3AttachmentUpdate.variables.Type
+  export type Result = typeof T3AttachmentUpdate.result.Type
+}
+
+export const IssueSearchResult = Schema.Struct({
+  /** The unique identifier of the entity. */
+  id: Shared.ID,
+  /** Issue's human readable identifier (e.g. ENG-123). */
+  identifier: Schema.String,
+  /** The issue's unique number, scoped to the issue's team. Together with the team key, this forms the issue's human-readable identifier (e.g., ENG-123). */
+  number: Shared.Float,
+  /** The issue's title. This is the primary human-readable summary of the work item. */
+  title: Schema.String,
+  /** Issue URL. */
+  url: Schema.String,
+  /** The priority of the issue. 0 = No priority, 1 = Urgent, 2 = High, 3 = Medium, 4 = Low. */
+  priority: Shared.Float,
+  /** The date at which the issue is due. */
+  dueDate: Schema.NullOr(Shared.TimelessDate),
+  /** The estimate of the complexity of the issue. The specific scale used depends on the team's estimation configuration (e.g., points, T-shirt sizes). Null if no estimate has been set. */
+  estimate: Schema.NullOr(Shared.Float),
+  /** The time at which the entity was created. */
+  createdAt: Shared.DateTime,
+  /**
+   * The last time at which the entity was meaningfully updated. This is the same as the creation time if the entity hasn't
+   *     been updated after creation.
+   */
+  updatedAt: Shared.DateTime,
+  /** The time at which the issue was moved into completed state. */
+  completedAt: Schema.NullOr(Shared.DateTime),
+  /** The time at which the issue was moved into canceled state. */
+  canceledAt: Schema.NullOr(Shared.DateTime),
+  /** The workflow state (issue status) that the issue is currently in. Workflow states represent the issue's progress through the team's workflow, such as Triage, Todo, In Progress, Done, or Canceled. */
+  state: LinearWorkflowState,
+  /** The team that the issue belongs to. Every issue must belong to exactly one team, which determines the available workflow states, labels, and other team-specific configuration. */
+  team: LinearIssueTeamTeam,
+  /** The user to whom the issue is assigned. Null if the issue is unassigned. */
+  assignee: Schema.NullOr(LinearUser),
+  /** Labels associated with this issue. */
+  labels: LinearIssueLabelsIssueLabelConnection
+})
+export interface IssueSearchResult extends Schema.Struct.Type<typeof IssueSearchResult.fields> {}
+
+export const IssueSearchPayload = Schema.Struct({
+  nodes: Schema.Array(IssueSearchResult),
+  pageInfo: LinearPageInfo
+})
+export interface IssueSearchPayload extends Schema.Struct.Type<typeof IssueSearchPayload.fields> {}
+
+/** `query T3SearchIssues` */
+export const T3SearchIssues = GraphQL.query("T3SearchIssues", {
+  document: {
+    variables: [
+      { name: "term", body: "String!" },
+      { name: "first", body: "Int!" },
+      { name: "after", body: "String" },
+      { name: "teamId", body: "String" },
+      { name: "includeArchived", body: "Boolean" },
+      { name: "includeComments", body: "Boolean" }
+    ],
+    selections: [
+      { name: "searchIssues", body: ["(term:$", "term", " first:$", "first", " after:$", "after", " teamId:$", "teamId", " includeArchived:$", "includeArchived", " includeComments:$", "includeComments", "){nodes{id identifier number title url priority dueDate estimate createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}team{key}assignee{...LinearUser}labels{nodes{...LinearLabel}}}pageInfo{...LinearPageInfo}}"] }
+    ],
+    fragments: [
+      { name: "LinearWorkflowState", body: ["on WorkflowState{id name type color position}"] },
+      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
+      { name: "LinearLabel", body: ["on IssueLabel{id name color}"] },
+      { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] }
+    ]
+  },
+  variables: {
+    term: Schema.String,
+    first: Shared.Int,
+    after: Schema.optional(Schema.NullOr(Schema.String)),
+    teamId: Schema.optional(Schema.NullOr(Schema.String)),
+    includeArchived: Schema.optional(Schema.NullOr(Schema.Boolean)),
+    includeComments: Schema.optional(Schema.NullOr(Schema.Boolean))
+  },
+  result: Schema.Struct({
+    /** Search issues by text query using full-text and vector search. Results are ranked by relevance unless an orderBy parameter is specified. Supports optional issue filters and comment inclusion. Rate-limited to 30 requests per minute. */
+    searchIssues: IssueSearchPayload
+  })
+})
+export declare namespace T3SearchIssues {
+  export type Variables = typeof T3SearchIssues.variables.Type
+  export type Result = typeof T3SearchIssues.result.Type
+}
+
+/** `mutation T3IssueUnarchive` */
+export const T3IssueUnarchive = GraphQL.mutation("T3IssueUnarchive", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "issueUnarchive", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Unarchives an issue. */
+    issueUnarchive: IssueArchivePayload
+  })
+})
+export declare namespace T3IssueUnarchive {
+  export type Variables = typeof T3IssueUnarchive.variables.Type
+  export type Result = typeof T3IssueUnarchive.result.Type
+}
+
+/** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
+export const IssuesIssue = Schema.Struct({
+  /** The unique identifier of the entity. */
+  id: Shared.ID,
+  /** Issue's human readable identifier (e.g. ENG-123). */
+  identifier: Schema.String,
+  /** Issue URL. */
+  url: Schema.String
+})
+export interface IssuesIssue extends Schema.Struct.Type<typeof IssuesIssue.fields> {}
+
+/** The result of a batch issue mutation, containing the updated issues and a success indicator. */
+export const IssueBatchPayload = Schema.Struct({
+  /** Whether the operation was successful. */
+  success: Schema.Boolean,
+  /** The issues that were updated. */
+  issues: Schema.Array(IssuesIssue)
+})
+export interface IssueBatchPayload extends Schema.Struct.Type<typeof IssueBatchPayload.fields> {}
+
+/** `mutation T3IssueBatchUpdate` */
+export const T3IssueBatchUpdate = GraphQL.mutation("T3IssueBatchUpdate", {
+  document: {
+    variables: [
+      { name: "ids", body: "[UUID!]!" },
+      { name: "input", body: "IssueUpdateInput!" }
+    ],
+    selections: [
+      { name: "issueBatchUpdate", body: ["(ids:$", "ids", " input:$", "input", "){success issues{id identifier url}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    ids: Schema.Array(Shared.UUID),
+    input: Shared.IssueUpdateInput
+  },
+  result: Schema.Struct({
+    /** Updates multiple issues at once. */
+    issueBatchUpdate: IssueBatchPayload
+  })
+})
+export declare namespace T3IssueBatchUpdate {
+  export type Variables = typeof T3IssueBatchUpdate.variables.Type
+  export type Result = typeof T3IssueBatchUpdate.result.Type
+}
+
+/** `mutation T3IssueSubscribe` */
+export const T3IssueSubscribe = GraphQL.mutation("T3IssueSubscribe", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "issueSubscribe", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Subscribes a user to an issue. */
+    issueSubscribe: IssueUpdateIssuePayload
+  })
+})
+export declare namespace T3IssueSubscribe {
+  export type Variables = typeof T3IssueSubscribe.variables.Type
+  export type Result = typeof T3IssueSubscribe.result.Type
+}
+
+/** `mutation T3IssueUnsubscribe` */
+export const T3IssueUnsubscribe = GraphQL.mutation("T3IssueUnsubscribe", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "issueUnsubscribe", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Unsubscribes a user from an issue. */
+    issueUnsubscribe: IssueUpdateIssuePayload
+  })
+})
+export declare namespace T3IssueUnsubscribe {
+  export type Variables = typeof T3IssueUnsubscribe.variables.Type
+  export type Result = typeof T3IssueUnsubscribe.result.Type
+}
+
+/** A comment associated with an issue, project update, initiative update, document content, post, project, or initiative. Comments support rich text (ProseMirror), emoji reactions, and threaded replies via parentId. Comments can be created by workspace users or by external users through integrations (e.g., Slack, Intercom). Each comment belongs to exactly one parent entity. */
+export const CommentCreateCommentComment = Schema.Struct({
+  /** The unique identifier of the entity. */
+  id: Shared.ID,
+  /** The comment content in markdown format. This is a derived representation of the canonical bodyData ProseMirror content. */
+  body: Schema.String,
+  /** Comment's URL. */
+  url: Schema.String,
+  /** The time at which the entity was created. */
+  createdAt: Shared.DateTime
+})
+export interface CommentCreateCommentComment extends Schema.Struct.Type<typeof CommentCreateCommentComment.fields> {}
+
+/** The result of a comment mutation. */
+export const T3CommentCreateRichCommentCreateCommentPayload = Schema.Struct({
+  /** Whether the operation was successful. */
+  success: Schema.Boolean,
+  /** The comment that was created or updated. */
+  comment: CommentCreateCommentComment
+})
+export interface T3CommentCreateRichCommentCreateCommentPayload extends Schema.Struct.Type<typeof T3CommentCreateRichCommentCreateCommentPayload.fields> {}
+
+/** `mutation T3CommentCreateRich` */
+export const T3CommentCreateRich = GraphQL.mutation("T3CommentCreateRich", {
+  document: {
+    variables: [
+      { name: "input", body: "CommentCreateInput!" }
+    ],
+    selections: [
+      { name: "commentCreate", body: ["(input:$", "input", "){success comment{id body url createdAt}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    input: Shared.CommentCreateInput
+  },
+  result: Schema.Struct({
+    /** Creates a new comment. */
+    commentCreate: T3CommentCreateRichCommentCreateCommentPayload
+  })
+})
+export declare namespace T3CommentCreateRich {
+  export type Variables = typeof T3CommentCreateRich.variables.Type
+  export type Result = typeof T3CommentCreateRich.result.Type
+}
+
+/** `mutation T3CommentResolve` */
+export const T3CommentResolve = GraphQL.mutation("T3CommentResolve", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "commentResolve", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Resolves a comment thread. Marks the root comment as resolved by the current user. */
+    commentResolve: T3CommentCreateCommentCreateCommentPayload
+  })
+})
+export declare namespace T3CommentResolve {
+  export type Variables = typeof T3CommentResolve.variables.Type
+  export type Result = typeof T3CommentResolve.result.Type
+}
+
+/** `mutation T3CommentUnresolve` */
+export const T3CommentUnresolve = GraphQL.mutation("T3CommentUnresolve", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "commentUnresolve", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Unresolves a previously resolved comment thread. Clears the resolved state on the root comment. */
+    commentUnresolve: T3CommentCreateCommentCreateCommentPayload
+  })
+})
+export declare namespace T3CommentUnresolve {
+  export type Variables = typeof T3CommentUnresolve.variables.Type
+  export type Result = typeof T3CommentUnresolve.result.Type
+}
+
+/** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
+export const T3IssueCommentsRichIssueIssue = Schema.Struct({
+  /** Comments associated with the issue, including inline comments on the issue's description. */
+  comments: T3IssueRichIssueCommentsCommentConnection
+})
+export interface T3IssueCommentsRichIssueIssue extends Schema.Struct.Type<typeof T3IssueCommentsRichIssueIssue.fields> {}
+
+/** `query T3IssueCommentsRich` */
+export const T3IssueCommentsRich = GraphQL.query("T3IssueCommentsRich", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" },
+      { name: "first", body: "Int!" },
+      { name: "after", body: "String" }
+    ],
+    selections: [
+      { name: "issue", body: ["(id:$", "id", "){comments(first:$", "first", " after:$", "after", " orderBy:createdAt){nodes{...LinearComment resolvedAt parent{id}}pageInfo{...LinearPageInfo}}}"] }
+    ],
+    fragments: [
+      { name: "LinearComment", body: ["on Comment{id body createdAt url user{...LinearUser}botActor{...LinearBot}reactions{...LinearReaction}}"] },
+      { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },
+      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
+      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] },
+      { name: "LinearReaction", body: ["on Reaction{id emoji user{...LinearUser}}"] }
+    ]
+  },
+  variables: {
+    id: Schema.String,
+    first: Shared.Int,
+    after: Schema.optional(Schema.NullOr(Schema.String))
+  },
+  result: Schema.Struct({
+    /** One specific issue, looked up by its unique identifier. */
+    issue: T3IssueCommentsRichIssueIssue
+  })
+})
+export declare namespace T3IssueCommentsRich {
+  export type Variables = typeof T3IssueCommentsRich.variables.Type
+  export type Result = typeof T3IssueCommentsRich.result.Type
+}
+
+/** `mutation T3LabelUpdate` */
+export const T3LabelUpdate = GraphQL.mutation("T3LabelUpdate", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" },
+      { name: "input", body: "IssueLabelUpdateInput!" }
+    ],
+    selections: [
+      { name: "issueLabelUpdate", body: ["(id:$", "id", " input:$", "input", "){success issueLabel{...LinearTeamLabel}}"] }
+    ],
+    fragments: [
+      { name: "LinearTeamLabel", body: ["on IssueLabel{...LinearLabel description}"] },
+      { name: "LinearLabel", body: ["on IssueLabel{id name color}"] }
+    ]
+  },
+  variables: {
+    id: Schema.String,
+    input: Shared.IssueLabelUpdateInput
+  },
+  result: Schema.Struct({
+    /** Updates a label. */
+    issueLabelUpdate: IssueLabelPayload
+  })
+})
+export declare namespace T3LabelUpdate {
+  export type Variables = typeof T3LabelUpdate.variables.Type
+  export type Result = typeof T3LabelUpdate.result.Type
+}
+
+/** `mutation T3LabelDelete` */
+export const T3LabelDelete = GraphQL.mutation("T3LabelDelete", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "issueLabelDelete", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Deletes an issue label. */
+    issueLabelDelete: DeletePayload
+  })
+})
+export declare namespace T3LabelDelete {
+  export type Variables = typeof T3LabelDelete.variables.Type
+  export type Result = typeof T3LabelDelete.result.Type
+}
+
+/** The result of a workflow state mutation, containing the created or updated state and a success indicator. */
+export const WorkflowStatePayload = Schema.Struct({
+  /** Whether the operation was successful. */
+  success: Schema.Boolean,
+  /** The state that was created or updated. */
+  workflowState: LinearWorkflowState
+})
+export interface WorkflowStatePayload extends Schema.Struct.Type<typeof WorkflowStatePayload.fields> {}
+
+/** `mutation T3WorkflowStateCreate` */
+export const T3WorkflowStateCreate = GraphQL.mutation("T3WorkflowStateCreate", {
+  document: {
+    variables: [
+      { name: "input", body: "WorkflowStateCreateInput!" }
+    ],
+    selections: [
+      { name: "workflowStateCreate", body: ["(input:$", "input", "){success workflowState{...LinearWorkflowState}}"] }
+    ],
+    fragments: [
+      { name: "LinearWorkflowState", body: ["on WorkflowState{id name type color position}"] }
+    ]
+  },
+  variables: {
+    input: Shared.WorkflowStateCreateInput
+  },
+  result: Schema.Struct({
+    /** Creates a new state, adding it to the workflow of a team. */
+    workflowStateCreate: WorkflowStatePayload
+  })
+})
+export declare namespace T3WorkflowStateCreate {
+  export type Variables = typeof T3WorkflowStateCreate.variables.Type
+  export type Result = typeof T3WorkflowStateCreate.result.Type
+}
+
+/** `mutation T3WorkflowStateUpdate` */
+export const T3WorkflowStateUpdate = GraphQL.mutation("T3WorkflowStateUpdate", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" },
+      { name: "input", body: "WorkflowStateUpdateInput!" }
+    ],
+    selections: [
+      { name: "workflowStateUpdate", body: ["(id:$", "id", " input:$", "input", "){success workflowState{...LinearWorkflowState}}"] }
+    ],
+    fragments: [
+      { name: "LinearWorkflowState", body: ["on WorkflowState{id name type color position}"] }
+    ]
+  },
+  variables: {
+    id: Schema.String,
+    input: Shared.WorkflowStateUpdateInput
+  },
+  result: Schema.Struct({
+    /** Updates a state. */
+    workflowStateUpdate: WorkflowStatePayload
+  })
+})
+export declare namespace T3WorkflowStateUpdate {
+  export type Variables = typeof T3WorkflowStateUpdate.variables.Type
+  export type Result = typeof T3WorkflowStateUpdate.result.Type
+}
+
+/** A generic payload return from entity archive mutations. */
+export const WorkflowStateArchivePayload = Schema.Struct({
+  /** Whether the operation was successful. */
+  success: Schema.Boolean
+})
+export interface WorkflowStateArchivePayload extends Schema.Struct.Type<typeof WorkflowStateArchivePayload.fields> {}
+
+/** `mutation T3WorkflowStateArchive` */
+export const T3WorkflowStateArchive = GraphQL.mutation("T3WorkflowStateArchive", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "workflowStateArchive", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Archives a state. Only states with issues that have all been archived can be archived. */
+    workflowStateArchive: WorkflowStateArchivePayload
+  })
+})
+export declare namespace T3WorkflowStateArchive {
+  export type Variables = typeof T3WorkflowStateArchive.variables.Type
+  export type Result = typeof T3WorkflowStateArchive.result.Type
+}
+
+/** A generic payload return from entity archive mutations. */
+export const ProjectArchivePayload = Schema.Struct({
+  /** Whether the operation was successful. */
+  success: Schema.Boolean
+})
+export interface ProjectArchivePayload extends Schema.Struct.Type<typeof ProjectArchivePayload.fields> {}
+
+/** `mutation T3ProjectArchive` */
+export const T3ProjectArchive = GraphQL.mutation("T3ProjectArchive", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "projectArchive", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /**
+     * Archives a project.
+     *
+     * @deprecated Deprecated in favor of projectDelete.
+     */
+    projectArchive: ProjectArchivePayload
+  })
+})
+export declare namespace T3ProjectArchive {
+  export type Variables = typeof T3ProjectArchive.variables.Type
+  export type Result = typeof T3ProjectArchive.result.Type
+}
+
+/** `mutation T3ProjectUnarchive` */
+export const T3ProjectUnarchive = GraphQL.mutation("T3ProjectUnarchive", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "projectUnarchive", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Restores a previously trashed or archived project. */
+    projectUnarchive: ProjectArchivePayload
+  })
+})
+export declare namespace T3ProjectUnarchive {
+  export type Variables = typeof T3ProjectUnarchive.variables.Type
+  export type Result = typeof T3ProjectUnarchive.result.Type
+}
+
+/** `mutation T3ProjectDelete` */
+export const T3ProjectDelete = GraphQL.mutation("T3ProjectDelete", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "projectDelete", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Deletes (trashes) a project. The project can be restored later with projectUnarchive. */
+    projectDelete: ProjectArchivePayload
+  })
+})
+export declare namespace T3ProjectDelete {
+  export type Variables = typeof T3ProjectDelete.variables.Type
+  export type Result = typeof T3ProjectDelete.result.Type
+}
+
+export const ProjectMilestoneConnection = Schema.Struct({
+  nodes: Schema.Array(LinearProjectMilestoneSummary),
+  pageInfo: LinearPageInfo
+})
+export interface ProjectMilestoneConnection extends Schema.Struct.Type<typeof ProjectMilestoneConnection.fields> {}
+
+/** `query T3ProjectMilestones` */
+export const T3ProjectMilestones = GraphQL.query("T3ProjectMilestones", {
+  document: {
+    variables: [
+      { name: "first", body: "Int!" },
+      { name: "after", body: "String" },
+      { name: "filter", body: "ProjectMilestoneFilter" }
+    ],
+    selections: [
+      { name: "projectMilestones", body: ["(first:$", "first", " after:$", "after", " filter:$", "filter", "){nodes{...LinearProjectMilestoneSummary}pageInfo{...LinearPageInfo}}"] }
+    ],
+    fragments: [
+      { name: "LinearProjectMilestoneSummary", body: ["on ProjectMilestone{id name description status progress sortOrder targetDate project{id name}}"] },
+      { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] }
+    ]
+  },
+  variables: {
+    first: Shared.Int,
+    after: Schema.optional(Schema.NullOr(Schema.String)),
+    filter: Schema.optional(Schema.NullOr(Shared.ProjectMilestoneFilter))
+  },
+  result: Schema.Struct({
+    /** Returns all project milestones in the workspace, with optional filtering. */
+    projectMilestones: ProjectMilestoneConnection
+  })
+})
+export declare namespace T3ProjectMilestones {
+  export type Variables = typeof T3ProjectMilestones.variables.Type
+  export type Result = typeof T3ProjectMilestones.result.Type
+}
+
+/** The result of a project milestone mutation. */
+export const ProjectMilestonePayload = Schema.Struct({
+  /** Whether the operation was successful. */
+  success: Schema.Boolean,
+  /** The project milestone that was created or updated. */
+  projectMilestone: LinearProjectMilestoneSummary
+})
+export interface ProjectMilestonePayload extends Schema.Struct.Type<typeof ProjectMilestonePayload.fields> {}
+
+/** `mutation T3ProjectMilestoneCreate` */
+export const T3ProjectMilestoneCreate = GraphQL.mutation("T3ProjectMilestoneCreate", {
+  document: {
+    variables: [
+      { name: "input", body: "ProjectMilestoneCreateInput!" }
+    ],
+    selections: [
+      { name: "projectMilestoneCreate", body: ["(input:$", "input", "){success projectMilestone{...LinearProjectMilestoneSummary}}"] }
+    ],
+    fragments: [
+      { name: "LinearProjectMilestoneSummary", body: ["on ProjectMilestone{id name description status progress sortOrder targetDate project{id name}}"] }
+    ]
+  },
+  variables: {
+    input: Shared.ProjectMilestoneCreateInput
+  },
+  result: Schema.Struct({
+    /** Creates a new project milestone. */
+    projectMilestoneCreate: ProjectMilestonePayload
+  })
+})
+export declare namespace T3ProjectMilestoneCreate {
+  export type Variables = typeof T3ProjectMilestoneCreate.variables.Type
+  export type Result = typeof T3ProjectMilestoneCreate.result.Type
+}
+
+/** `mutation T3ProjectMilestoneUpdate` */
+export const T3ProjectMilestoneUpdate = GraphQL.mutation("T3ProjectMilestoneUpdate", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" },
+      { name: "input", body: "ProjectMilestoneUpdateInput!" }
+    ],
+    selections: [
+      { name: "projectMilestoneUpdate", body: ["(id:$", "id", " input:$", "input", "){success projectMilestone{...LinearProjectMilestoneSummary}}"] }
+    ],
+    fragments: [
+      { name: "LinearProjectMilestoneSummary", body: ["on ProjectMilestone{id name description status progress sortOrder targetDate project{id name}}"] }
+    ]
+  },
+  variables: {
+    id: Schema.String,
+    input: Shared.ProjectMilestoneUpdateInput
+  },
+  result: Schema.Struct({
+    /** Updates a project milestone. */
+    projectMilestoneUpdate: ProjectMilestonePayload
+  })
+})
+export declare namespace T3ProjectMilestoneUpdate {
+  export type Variables = typeof T3ProjectMilestoneUpdate.variables.Type
+  export type Result = typeof T3ProjectMilestoneUpdate.result.Type
+}
+
+/** `mutation T3ProjectMilestoneDelete` */
+export const T3ProjectMilestoneDelete = GraphQL.mutation("T3ProjectMilestoneDelete", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "projectMilestoneDelete", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Deletes a project milestone. */
+    projectMilestoneDelete: DeletePayload
+  })
+})
+export declare namespace T3ProjectMilestoneDelete {
+  export type Variables = typeof T3ProjectMilestoneDelete.variables.Type
+  export type Result = typeof T3ProjectMilestoneDelete.result.Type
+}
+
+export const ProjectUpdateConnection = Schema.Struct({
+  nodes: Schema.Array(LinearProjectUpdateSummary),
+  pageInfo: LinearPageInfo
+})
+export interface ProjectUpdateConnection extends Schema.Struct.Type<typeof ProjectUpdateConnection.fields> {}
+
+/** `query T3ProjectUpdates` */
+export const T3ProjectUpdates = GraphQL.query("T3ProjectUpdates", {
+  document: {
+    variables: [
+      { name: "first", body: "Int!" },
+      { name: "after", body: "String" },
+      { name: "filter", body: "ProjectUpdateFilter" }
+    ],
+    selections: [
+      { name: "projectUpdates", body: ["(first:$", "first", " after:$", "after", " filter:$", "filter", "){nodes{...LinearProjectUpdateSummary}pageInfo{...LinearPageInfo}}"] }
+    ],
+    fragments: [
+      { name: "LinearProjectUpdateSummary", body: ["on ProjectUpdate{id body health url createdAt updatedAt user{...LinearUser}project{id name}}"] },
+      { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },
+      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] }
+    ]
+  },
+  variables: {
+    first: Shared.Int,
+    after: Schema.optional(Schema.NullOr(Schema.String)),
+    filter: Schema.optional(Schema.NullOr(Shared.ProjectUpdateFilter))
+  },
+  result: Schema.Struct({
+    /** Returns all project status updates in the workspace, with optional filtering. */
+    projectUpdates: ProjectUpdateConnection
+  })
+})
+export declare namespace T3ProjectUpdates {
+  export type Variables = typeof T3ProjectUpdates.variables.Type
+  export type Result = typeof T3ProjectUpdates.result.Type
+}
+
+/** The result of a project update mutation. */
+export const ProjectUpdatePayload = Schema.Struct({
+  /** Whether the operation was successful. */
+  success: Schema.Boolean,
+  /** The project update that was created or updated. */
+  projectUpdate: LinearProjectUpdateSummary
+})
+export interface ProjectUpdatePayload extends Schema.Struct.Type<typeof ProjectUpdatePayload.fields> {}
+
+/** `mutation T3ProjectUpdateCreate` */
+export const T3ProjectUpdateCreate = GraphQL.mutation("T3ProjectUpdateCreate", {
+  document: {
+    variables: [
+      { name: "input", body: "ProjectUpdateCreateInput!" }
+    ],
+    selections: [
+      { name: "projectUpdateCreate", body: ["(input:$", "input", "){success projectUpdate{...LinearProjectUpdateSummary}}"] }
+    ],
+    fragments: [
+      { name: "LinearProjectUpdateSummary", body: ["on ProjectUpdate{id body health url createdAt updatedAt user{...LinearUser}project{id name}}"] },
+      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] }
+    ]
+  },
+  variables: {
+    input: Shared.ProjectUpdateCreateInput
+  },
+  result: Schema.Struct({
+    /** Creates a new project update. */
+    projectUpdateCreate: ProjectUpdatePayload
+  })
+})
+export declare namespace T3ProjectUpdateCreate {
+  export type Variables = typeof T3ProjectUpdateCreate.variables.Type
+  export type Result = typeof T3ProjectUpdateCreate.result.Type
+}
+
+/** `mutation T3ProjectUpdateUpdate` */
+export const T3ProjectUpdateUpdate = GraphQL.mutation("T3ProjectUpdateUpdate", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" },
+      { name: "input", body: "ProjectUpdateUpdateInput!" }
+    ],
+    selections: [
+      { name: "projectUpdateUpdate", body: ["(id:$", "id", " input:$", "input", "){success projectUpdate{...LinearProjectUpdateSummary}}"] }
+    ],
+    fragments: [
+      { name: "LinearProjectUpdateSummary", body: ["on ProjectUpdate{id body health url createdAt updatedAt user{...LinearUser}project{id name}}"] },
+      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] }
+    ]
+  },
+  variables: {
+    id: Schema.String,
+    input: Shared.ProjectUpdateUpdateInput
+  },
+  result: Schema.Struct({
+    /** Updates a project update. */
+    projectUpdateUpdate: ProjectUpdatePayload
+  })
+})
+export declare namespace T3ProjectUpdateUpdate {
+  export type Variables = typeof T3ProjectUpdateUpdate.variables.Type
+  export type Result = typeof T3ProjectUpdateUpdate.result.Type
+}
+
+/** A generic payload return from entity archive mutations. */
+export const ProjectUpdateArchivePayload = Schema.Struct({
+  /** Whether the operation was successful. */
+  success: Schema.Boolean
+})
+export interface ProjectUpdateArchivePayload extends Schema.Struct.Type<typeof ProjectUpdateArchivePayload.fields> {}
+
+/** `mutation T3ProjectUpdateArchive` */
+export const T3ProjectUpdateArchive = GraphQL.mutation("T3ProjectUpdateArchive", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "projectUpdateArchive", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Archives a project update. */
+    projectUpdateArchive: ProjectUpdateArchivePayload
+  })
+})
+export declare namespace T3ProjectUpdateArchive {
+  export type Variables = typeof T3ProjectUpdateArchive.variables.Type
+  export type Result = typeof T3ProjectUpdateArchive.result.Type
+}
+
+/** A time-boxed iteration (similar to a sprint) used for planning and tracking work. Cycles belong to a team and have defined start and end dates. Issues are assigned to cycles for time-based planning, and progress is tracked via completed, in-progress, and total scope. Cycles are automatically completed when their end date passes, and uncompleted issues can be carried over to the next cycle. */
+export const T3CycleCycleCycle = Schema.Struct({
+  ...LinearCycleSummary.fields,
+  /** The description of the cycle. */
+  description: Schema.NullOr(Schema.String),
+  /** The completion time of the cycle. If null, the cycle has not been completed yet. A cycle is completed either when its end date passes or when it is manually completed early. */
+  completedAt: Schema.NullOr(Shared.DateTime),
+  /** Issues that are currently assigned to this cycle. */
+  issues: ProjectIssuesIssueConnection
+})
+export interface T3CycleCycleCycle extends Schema.Struct.Type<typeof T3CycleCycleCycle.fields> {}
+
+/** `query T3Cycle` */
+export const T3Cycle = GraphQL.query("T3Cycle", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "cycle", body: ["(id:$", "id", "){...LinearCycleSummary description completedAt issues(first:50){nodes{...LinearIssue}}}"] }
+    ],
+    fragments: [
+      { name: "LinearCycleSummary", body: ["on Cycle{id number name startsAt endsAt progress team{id key name}}"] },
+      { name: "LinearIssue", body: ["on Issue{id identifier number title url priority dueDate estimate createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}team{key}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}labels{nodes{...LinearLabel}}}"] },
+      { name: "LinearWorkflowState", body: ["on WorkflowState{id name type color position}"] },
+      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
+      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] },
+      { name: "LinearLabel", body: ["on IssueLabel{id name color}"] }
+    ]
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** One specific cycle, looked up by ID or slug. */
+    cycle: T3CycleCycleCycle
+  })
+})
+export declare namespace T3Cycle {
+  export type Variables = typeof T3Cycle.variables.Type
+  export type Result = typeof T3Cycle.result.Type
+}
+
+/** The payload returned by cycle mutations. */
+export const CyclePayload = Schema.Struct({
+  /** Whether the operation was successful. */
+  success: Schema.Boolean,
+  /** The cycle that was created or updated. */
+  cycle: Schema.NullOr(LinearCycleSummary)
+})
+export interface CyclePayload extends Schema.Struct.Type<typeof CyclePayload.fields> {}
+
+/** `mutation T3CycleUpdate` */
+export const T3CycleUpdate = GraphQL.mutation("T3CycleUpdate", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" },
+      { name: "input", body: "CycleUpdateInput!" }
+    ],
+    selections: [
+      { name: "cycleUpdate", body: ["(id:$", "id", " input:$", "input", "){success cycle{...LinearCycleSummary}}"] }
+    ],
+    fragments: [
+      { name: "LinearCycleSummary", body: ["on Cycle{id number name startsAt endsAt progress team{id key name}}"] }
+    ]
+  },
+  variables: {
+    id: Schema.String,
+    input: Shared.CycleUpdateInput
+  },
+  result: Schema.Struct({
+    /** Updates a cycle. */
+    cycleUpdate: CyclePayload
+  })
+})
+export declare namespace T3CycleUpdate {
+  export type Variables = typeof T3CycleUpdate.variables.Type
+  export type Result = typeof T3CycleUpdate.result.Type
+}
+
+/** A generic payload return from entity archive mutations. */
+export const CycleArchivePayload = Schema.Struct({
+  /** Whether the operation was successful. */
+  success: Schema.Boolean
+})
+export interface CycleArchivePayload extends Schema.Struct.Type<typeof CycleArchivePayload.fields> {}
+
+/** `mutation T3CycleArchive` */
+export const T3CycleArchive = GraphQL.mutation("T3CycleArchive", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "cycleArchive", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Archives a cycle. All issues currently assigned to the cycle are unlinked from it before archiving. */
+    cycleArchive: CycleArchivePayload
+  })
+})
+export declare namespace T3CycleArchive {
+  export type Variables = typeof T3CycleArchive.variables.Type
+  export type Result = typeof T3CycleArchive.result.Type
+}
+
+export const InitiativeConnection = Schema.Struct({
+  nodes: Schema.Array(LinearInitiativeSummary),
+  pageInfo: LinearPageInfo
+})
+export interface InitiativeConnection extends Schema.Struct.Type<typeof InitiativeConnection.fields> {}
+
+/** `query T3Initiatives` */
+export const T3Initiatives = GraphQL.query("T3Initiatives", {
+  document: {
+    variables: [
+      { name: "first", body: "Int!" },
+      { name: "after", body: "String" },
+      { name: "includeArchived", body: "Boolean" }
+    ],
+    selections: [
+      { name: "initiatives", body: ["(first:$", "first", " after:$", "after", " includeArchived:$", "includeArchived", "){nodes{...LinearInitiativeSummary}pageInfo{...LinearPageInfo}}"] }
+    ],
+    fragments: [
+      { name: "LinearInitiativeSummary", body: ["on Initiative{id name description status targetDate url owner{...LinearUser}}"] },
+      { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },
+      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] }
+    ]
+  },
+  variables: {
+    first: Shared.Int,
+    after: Schema.optional(Schema.NullOr(Schema.String)),
+    includeArchived: Schema.optional(Schema.NullOr(Schema.Boolean))
+  },
+  result: Schema.Struct({
+    /** Returns all initiatives in the workspace, with optional filtering and sorting. */
+    initiatives: InitiativeConnection
+  })
+})
+export declare namespace T3Initiatives {
+  export type Variables = typeof T3Initiatives.variables.Type
+  export type Result = typeof T3Initiatives.result.Type
+}
+
+export const InitiativeProjectsProjectConnection = Schema.Struct({
+  nodes: Schema.Array(LinearProjectSummary)
+})
+export interface InitiativeProjectsProjectConnection extends Schema.Struct.Type<typeof InitiativeProjectsProjectConnection.fields> {}
+
+/** An initiative is a high-level strategic grouping of projects toward a business goal. Initiatives can contain multiple projects, have their own status updates and health tracking, and can be organized hierarchically with parent-child relationships. */
+export const Initiative = Schema.Struct({
+  ...LinearInitiativeSummary.fields,
+  /** The initiative's content in markdown format. */
+  content: Schema.NullOr(Schema.String),
+  /** Projects associated with the initiative. */
+  projects: InitiativeProjectsProjectConnection
+})
+export interface Initiative extends Schema.Struct.Type<typeof Initiative.fields> {}
+
+/** `query T3Initiative` */
+export const T3Initiative = GraphQL.query("T3Initiative", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "initiative", body: ["(id:$", "id", "){...LinearInitiativeSummary content projects(first:50){nodes{...LinearProjectSummary}}}"] }
+    ],
+    fragments: [
+      { name: "LinearInitiativeSummary", body: ["on Initiative{id name description status targetDate url owner{...LinearUser}}"] },
+      { name: "LinearProjectSummary", body: ["on Project{id name description state progress targetDate startDate url lead{...LinearUser}teams(first:20){nodes{id key name}}}"] },
+      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] }
+    ]
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Returns a single initiative by its identifier or URL slug. */
+    initiative: Initiative
+  })
+})
+export declare namespace T3Initiative {
+  export type Variables = typeof T3Initiative.variables.Type
+  export type Result = typeof T3Initiative.result.Type
+}
+
+/** The payload returned by the initiative mutations. */
+export const InitiativePayload = Schema.Struct({
+  /** Whether the operation was successful. */
+  success: Schema.Boolean,
+  /** The initiative that was created or updated. */
+  initiative: LinearInitiativeSummary
+})
+export interface InitiativePayload extends Schema.Struct.Type<typeof InitiativePayload.fields> {}
+
+/** `mutation T3InitiativeCreate` */
+export const T3InitiativeCreate = GraphQL.mutation("T3InitiativeCreate", {
+  document: {
+    variables: [
+      { name: "input", body: "InitiativeCreateInput!" }
+    ],
+    selections: [
+      { name: "initiativeCreate", body: ["(input:$", "input", "){success initiative{...LinearInitiativeSummary}}"] }
+    ],
+    fragments: [
+      { name: "LinearInitiativeSummary", body: ["on Initiative{id name description status targetDate url owner{...LinearUser}}"] },
+      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] }
+    ]
+  },
+  variables: {
+    input: Shared.InitiativeCreateInput
+  },
+  result: Schema.Struct({
+    /** Creates a new initiative. */
+    initiativeCreate: InitiativePayload
+  })
+})
+export declare namespace T3InitiativeCreate {
+  export type Variables = typeof T3InitiativeCreate.variables.Type
+  export type Result = typeof T3InitiativeCreate.result.Type
+}
+
+/** `mutation T3InitiativeUpdate` */
+export const T3InitiativeUpdate = GraphQL.mutation("T3InitiativeUpdate", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" },
+      { name: "input", body: "InitiativeUpdateInput!" }
+    ],
+    selections: [
+      { name: "initiativeUpdate", body: ["(id:$", "id", " input:$", "input", "){success initiative{...LinearInitiativeSummary}}"] }
+    ],
+    fragments: [
+      { name: "LinearInitiativeSummary", body: ["on Initiative{id name description status targetDate url owner{...LinearUser}}"] },
+      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] }
+    ]
+  },
+  variables: {
+    id: Schema.String,
+    input: Shared.InitiativeUpdateInput
+  },
+  result: Schema.Struct({
+    /** Updates an initiative. */
+    initiativeUpdate: InitiativePayload
+  })
+})
+export declare namespace T3InitiativeUpdate {
+  export type Variables = typeof T3InitiativeUpdate.variables.Type
+  export type Result = typeof T3InitiativeUpdate.result.Type
+}
+
+/** `mutation T3InitiativeDelete` */
+export const T3InitiativeDelete = GraphQL.mutation("T3InitiativeDelete", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" }
+    ],
+    selections: [
+      { name: "initiativeDelete", body: ["(id:$", "id", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String
+  },
+  result: Schema.Struct({
+    /** Deletes (trashes) an initiative. */
+    initiativeDelete: DeletePayload
+  })
+})
+export declare namespace T3InitiativeDelete {
+  export type Variables = typeof T3InitiativeDelete.variables.Type
+  export type Result = typeof T3InitiativeDelete.result.Type
+}
+
+/** A custom view built from a saved filter, sort, and grouping configuration. Views can be personal (visible only to the owner) or shared with the entire workspace. They define which issues, projects, initiatives, or feed items are displayed and how they are organized. Views can optionally be scoped to a team, project, or initiative. */
+export const CustomView = Schema.Struct({
+  /** The unique identifier of the entity. */
+  id: Shared.ID,
+  /** The name of the custom view, displayed in the sidebar and navigation. */
+  name: Schema.String,
+  /** The description of the custom view. */
+  description: Schema.NullOr(Schema.String),
+  /** The icon of the custom view. Can be an emoji or a decorative icon identifier. */
+  icon: Schema.NullOr(Schema.String),
+  /** The hex color code of the custom view icon. */
+  color: Schema.NullOr(Schema.String),
+  /** The entity type this view displays. Determined by which filter is set: "Project" if projectFilterData is set, "Initiative" if initiativeFilterData is set, "FeedItem" if feedItemFilterData is set, or "Issue" by default. */
+  modelName: Schema.String,
+  /** The structured filter applied to issues in the custom view. Used when the view's modelName is "Issue". */
+  filterData: Shared.JSONObject,
+  /** The user who originally created the custom view. */
+  creator: LinearUser
+})
+export interface CustomView extends Schema.Struct.Type<typeof CustomView.fields> {}
+
+export const CustomViewConnection = Schema.Struct({
+  nodes: Schema.Array(CustomView),
+  pageInfo: LinearPageInfo
+})
+export interface CustomViewConnection extends Schema.Struct.Type<typeof CustomViewConnection.fields> {}
+
+/** `query T3CustomViews` */
+export const T3CustomViews = GraphQL.query("T3CustomViews", {
+  document: {
+    variables: [
+      { name: "first", body: "Int!" },
+      { name: "after", body: "String" },
+      { name: "includeArchived", body: "Boolean" }
+    ],
+    selections: [
+      { name: "customViews", body: ["(first:$", "first", " after:$", "after", " includeArchived:$", "includeArchived", "){nodes{id name description icon color modelName filterData creator{...LinearUser}}pageInfo{...LinearPageInfo}}"] }
+    ],
+    fragments: [
+      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
+      { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] }
+    ]
+  },
+  variables: {
+    first: Shared.Int,
+    after: Schema.optional(Schema.NullOr(Schema.String)),
+    includeArchived: Schema.optional(Schema.NullOr(Schema.Boolean))
+  },
+  result: Schema.Struct({
+    /** All custom views accessible to the user, including personal views and shared workspace views. Excludes views scoped to a specific project or initiative. */
+    customViews: CustomViewConnection
+  })
+})
+export declare namespace T3CustomViews {
+  export type Variables = typeof T3CustomViews.variables.Type
+  export type Result = typeof T3CustomViews.result.Type
+}
+
+/** A notification delivered to a user's inbox. Notifications are created in response to activity in the workspace such as issue assignments, comments, mentions, and status changes. Each notification has a specific type that determines the associated entity (issue, project, document, etc.) and the nature of the event. Notifications can be read, snoozed, or archived by the user. */
+export const Notification = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.Notification>()([]),
+  /** The unique identifier of the entity. */
+  id: Shared.ID,
+  /** Notification type. Determines the kind of event that triggered this notification and which associated entity fields will be populated. */
+  type: Schema.String,
+  /** The category of the notification. */
+  category: GraphQL.enumLiterals(Shared.NotificationCategory.literals),
+  /** [Internal] Notification title. */
+  title: Schema.String,
+  /** [Internal] Notification subtitle. */
+  subtitle: Schema.String,
+  /** [Internal] URL to the target of the notification. */
+  url: Schema.String,
+  /** The time at which the user marked the notification as read. Null if the notification is unread. */
+  readAt: Schema.NullOr(Shared.DateTime),
+  /** The time until which a notification is snoozed. After this time, the notification reappears in the user's inbox. Null if the notification is not currently snoozed. */
+  snoozedUntilAt: Schema.NullOr(Shared.DateTime),
+  /** The time at which the entity was created. */
+  createdAt: Shared.DateTime,
+  /** The user that caused the notification. Null if the notification was triggered by a non-user actor such as an integration, external user, or system event. */
+  actor: Schema.NullOr(LinearUser)
+})
+export interface Notification extends Schema.Struct.Type<typeof Notification.fields> {}
+
+export const NotificationConnection = Schema.Struct({
+  nodes: Schema.Array(Notification),
+  pageInfo: LinearPageInfo
+})
+export interface NotificationConnection extends Schema.Struct.Type<typeof NotificationConnection.fields> {}
+
+/** `query T3Notifications` */
+export const T3Notifications = GraphQL.query("T3Notifications", {
+  document: {
+    variables: [
+      { name: "first", body: "Int!" },
+      { name: "after", body: "String" },
+      { name: "includeArchived", body: "Boolean" }
+    ],
+    selections: [
+      { name: "notifications", body: ["(first:$", "first", " after:$", "after", " includeArchived:$", "includeArchived", "){nodes{__typename id type category title subtitle url readAt snoozedUntilAt createdAt actor{...LinearUser}}pageInfo{...LinearPageInfo}}"] }
+    ],
+    fragments: [
+      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
+      { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] }
+    ]
+  },
+  variables: {
+    first: Shared.Int,
+    after: Schema.optional(Schema.NullOr(Schema.String)),
+    includeArchived: Schema.optional(Schema.NullOr(Schema.Boolean))
+  },
+  result: Schema.Struct({
+    /** The authenticated user's notifications. */
+    notifications: NotificationConnection
+  })
+})
+export declare namespace T3Notifications {
+  export type Variables = typeof T3Notifications.variables.Type
+  export type Result = typeof T3Notifications.result.Type
+}
+
+/** Return type for notification mutations. */
+export const NotificationPayload = Schema.Struct({
+  /** Whether the operation was successful. */
+  success: Schema.Boolean
+})
+export interface NotificationPayload extends Schema.Struct.Type<typeof NotificationPayload.fields> {}
+
+/** `mutation T3NotificationUpdate` */
+export const T3NotificationUpdate = GraphQL.mutation("T3NotificationUpdate", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" },
+      { name: "input", body: "NotificationUpdateInput!" }
+    ],
+    selections: [
+      { name: "notificationUpdate", body: ["(id:$", "id", " input:$", "input", "){success}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    id: Schema.String,
+    input: Shared.NotificationUpdateInput
+  },
+  result: Schema.Struct({
+    /** Updates a notification. */
+    notificationUpdate: NotificationPayload
+  })
+})
+export declare namespace T3NotificationUpdate {
+  export type Variables = typeof T3NotificationUpdate.variables.Type
+  export type Result = typeof T3NotificationUpdate.result.Type
+}
+
 /** Every operation in LinearApi.graphql. */
-export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Issues, T3Issue, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions, T3IssueRich, T3IssueArchive, T3IssueDelete, T3CommentUpdate, T3CommentDelete, T3IssueRelationCreate, T3IssueRelationDelete, T3AttachmentCreate, T3AttachmentDelete, T3LabelCreate, T3Projects, T3Project, T3ProjectCreate, T3ProjectUpdate, T3Cycles, T3Users, T3Documents, T3Document, T3DocumentCreate, T3DocumentUpdate)
+export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Issues, T3Issue, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions, T3IssueRich, T3IssueArchive, T3IssueDelete, T3CommentUpdate, T3CommentDelete, T3IssueRelationCreate, T3IssueRelationDelete, T3AttachmentCreate, T3AttachmentDelete, T3LabelCreate, T3Projects, T3Project, T3ProjectCreate, T3ProjectUpdate, T3Cycles, T3Users, T3Documents, T3Document, T3DocumentCreate, T3DocumentUpdate, T3DocumentDelete, T3DocumentUnarchive, T3FileUpload, T3AttachmentUpdate, T3SearchIssues, T3IssueUnarchive, T3IssueBatchUpdate, T3IssueSubscribe, T3IssueUnsubscribe, T3CommentCreateRich, T3CommentResolve, T3CommentUnresolve, T3IssueCommentsRich, T3LabelUpdate, T3LabelDelete, T3WorkflowStateCreate, T3WorkflowStateUpdate, T3WorkflowStateArchive, T3ProjectArchive, T3ProjectUnarchive, T3ProjectDelete, T3ProjectMilestones, T3ProjectMilestoneCreate, T3ProjectMilestoneUpdate, T3ProjectMilestoneDelete, T3ProjectUpdates, T3ProjectUpdateCreate, T3ProjectUpdateUpdate, T3ProjectUpdateArchive, T3Cycle, T3CycleUpdate, T3CycleArchive, T3Initiatives, T3Initiative, T3InitiativeCreate, T3InitiativeUpdate, T3InitiativeDelete, T3CustomViews, T3Notifications, T3NotificationUpdate)

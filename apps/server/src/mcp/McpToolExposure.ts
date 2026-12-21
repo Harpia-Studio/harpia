@@ -18,7 +18,7 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
 const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([...DIRECT_TOOLS, TOOL_CALL]);
 
 const MAX_DETAILED_RESULTS = 8;
-const MAX_MORE_MATCHES = 40;
+const MAX_MORE_MATCHES = 80;
 // Antigravity caps inline MCP tool results around 10 KB; stay comfortably under it so JSON schemas never truncate.
 const MAX_PROXY_SCHEMA_BYTES = 8_000;
 // When a query matches more tools than fit with full schemas, reserve budget for compact moreMatches so large toolkits never vanish.
@@ -265,6 +265,15 @@ const SYNONYM_EXPANSIONS: Readonly<Record<string, ReadonlyArray<string>>> = {
   comentarios: ["comment"],
   projeto: ["project"],
   projetos: ["project"],
+  anexo: ["attachment", "upload"],
+  anexos: ["attachment", "upload"],
+  anexar: ["attachment", "upload"],
+  imagem: ["upload", "file"],
+  imagens: ["upload", "file"],
+  screenshot: ["upload", "file"],
+  screenshots: ["upload", "file"],
+  iniciativa: ["initiative"],
+  iniciativas: ["initiative"],
   criar: ["create"],
   atualizar: ["update"],
   apagar: ["delete"],

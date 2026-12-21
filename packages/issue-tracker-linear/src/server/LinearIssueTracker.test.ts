@@ -534,4 +534,158 @@ describe("LinearIssueTracker", () => {
       ]);
     }),
   );
+
+  it.effect("uploads binary bytes via Linear fileUpload + signed PUT without leaking auth", () =>
+    Effect.gen(function* () {
+      const seenRequests: Array<{
+        readonly method: string;
+        readonly url: string;
+        readonly authorization: string | undefined;
+        readonly contentType: string | undefined;
+        readonly customHeader: string | undefined;
+        readonly bodyLength: number;
+      }> = [];
+      let putStatus = 200;
+
+      const http = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          const bodyLen = request.body._tag === "Uint8Array" ? request.body.body.byteLength : 0;
+          seenRequests.push({
+            method: request.method,
+            url: request.url,
+            authorization: request.headers.authorization,
+            contentType: request.headers["content-type"],
+            customHeader: request.headers["x-amz-acl"],
+            bodyLength: bodyLen,
+          });
+          if (request.method === "PUT") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(putStatus === 200 ? "" : "AccessDenied", { status: putStatus }),
+              ),
+            );
+          }
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                JSON.stringify({
+                  data: {
+                    fileUpload: {
+                      success: true,
+                      uploadFile: {
+                        uploadUrl: "https://storage.linear.test/upload/signed-1",
+                        assetUrl: "https://uploads.linear.app/ws/img-1.png",
+                        filename: "org-id/uuid-1/uuid-2",
+                        contentType: "image/png",
+                        size: 4,
+                        headers: [{ key: "x-amz-acl", value: "public-read" }],
+                      },
+                    },
+                  },
+                }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              ),
+            ),
+          );
+        }),
+      );
+
+      const host = Layer.succeed(IssueTrackerHost.IssueTrackerHost, {
+        credentials: {
+          get: () => Effect.succeedSome({ token: "lin_api_secret", fields: {} }),
+        },
+      });
+      const linearApi = yield* LinearApi.LinearApi.pipe(
+        Effect.provide(LinearApi.layer.pipe(Layer.provide(Layer.mergeAll(http, host)))),
+      );
+
+      const bytes = new Uint8Array([137, 80, 78, 71]);
+      const uploaded = yield* linearApi.uploadFile({
+        filename: "shot.png",
+        contentType: "image/png",
+        bytes,
+      });
+
+      expect(uploaded).toEqual({
+        assetUrl: "https://uploads.linear.app/ws/img-1.png",
+        filename: "shot.png",
+        contentType: "image/png",
+        size: 4,
+      });
+      expect(seenRequests).toHaveLength(2);
+      expect(seenRequests[0]?.authorization).toBe("lin_api_secret");
+      expect(seenRequests[1]).toEqual({
+        method: "PUT",
+        url: "https://storage.linear.test/upload/signed-1",
+        authorization: undefined,
+        contentType: "image/png",
+        customHeader: "public-read",
+        bodyLength: 4,
+      });
+
+      putStatus = 403;
+      const failed = yield* Effect.flip(
+        linearApi.uploadFile({ filename: "shot.png", contentType: "image/png", bytes }),
+      );
+      expect(failed.reason).toBe("failed");
+      expect(failed.detail).toContain("HTTP 403");
+    }),
+  );
+
+  it.effect("executes arbitrary authenticated Linear GraphQL queries via linearApi.graphql", () =>
+    Effect.gen(function* () {
+      let mode: "ok" | "ratelimit" = "ok";
+      const http = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          if (mode === "ratelimit") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(
+                  JSON.stringify({
+                    errors: [{ message: "Rate limited", extensions: { code: "RATELIMITED" } }],
+                  }),
+                  { status: 400, headers: { "content-type": "application/json" } },
+                ),
+              ),
+            );
+          }
+          expect(request.headers.authorization).toBe("lin_api_secret");
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                JSON.stringify({
+                  data: { webhooks: { nodes: [{ id: "wh_1", url: "https://example.test/hook" }] } },
+                }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              ),
+            ),
+          );
+        }),
+      );
+      const host = Layer.succeed(IssueTrackerHost.IssueTrackerHost, {
+        credentials: {
+          get: () => Effect.succeedSome({ token: "lin_api_secret", fields: {} }),
+        },
+      });
+      const linearApi = yield* LinearApi.LinearApi.pipe(
+        Effect.provide(LinearApi.layer.pipe(Layer.provide(Layer.mergeAll(http, host)))),
+      );
+
+      const res = yield* linearApi.graphql({ query: "query { webhooks { nodes { id url } } }" });
+      expect(res.errors).toEqual([]);
+      expect(res.data).toEqual({
+        webhooks: { nodes: [{ id: "wh_1", url: "https://example.test/hook" }] },
+      });
+
+      mode = "ratelimit";
+      const limited = yield* Effect.flip(linearApi.graphql({ query: "query { viewer { id } }" }));
+      expect(limited.reason).toBe("rate-limited");
+    }),
+  );
 });

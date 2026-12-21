@@ -7,8 +7,11 @@ import {
 import * as LinearApi from "@harpia/issue-tracker-linear/server/LinearApi";
 import type { IssueTrackerError } from "@harpia/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@harpia/source-control-core/server/IssueTrackerHost";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 
 import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
 import { issueTrackerSecretName } from "../../../issue/IssueTrackerHostLive.ts";
@@ -21,6 +24,96 @@ import { LinearToolkit } from "./tools.ts";
 
 const LINEAR_TRACKER = IssueTrackerKind.make("linear");
 const LINEAR_HOST = "linear.app";
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+const MIME_BY_EXT: Readonly<Record<string, string>> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".avif": "image/avif",
+  ".ico": "image/x-icon",
+  ".pdf": "application/pdf",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".json": "application/json",
+  ".csv": "text/csv",
+  ".html": "text/html",
+  ".xml": "application/xml",
+  ".zip": "application/zip",
+  ".gz": "application/gzip",
+  ".tar": "application/x-tar",
+};
+
+function inferContentType(pathService: Path.Path, filename: string): string {
+  const ext = pathService.extname(filename).toLowerCase();
+  return MIME_BY_EXT[ext] ?? "application/octet-stream";
+}
+
+function mapReaction(reaction: LinearApi.LinearReaction) {
+  return {
+    id: reaction.id,
+    emoji: reaction.emoji,
+    user: reaction.user === null ? null : mapUser(reaction.user),
+  };
+}
+
+function mapCycleSummary(cycle: LinearApi.LinearCycleSummary) {
+  return {
+    id: cycle.id,
+    number: cycle.number,
+    name: cycle.name ?? null,
+    startsAt: cycle.startsAt,
+    endsAt: cycle.endsAt,
+    progress: cycle.progress,
+    team: { id: cycle.team.id, key: cycle.team.key, name: cycle.team.name },
+  };
+}
+
+function mapMilestone(milestone: LinearApi.LinearProjectMilestoneSummary) {
+  return {
+    id: milestone.id,
+    name: milestone.name,
+    description: milestone.description ?? null,
+    status: String(milestone.status),
+    progress: milestone.progress,
+    sortOrder: milestone.sortOrder,
+    targetDate: milestone.targetDate ?? null,
+    project: { id: milestone.project.id, name: milestone.project.name },
+  };
+}
+
+function mapProjectUpdate(update: LinearApi.LinearProjectUpdateSummary) {
+  return {
+    id: update.id,
+    body: update.body,
+    health: String(update.health),
+    url: update.url,
+    createdAt: update.createdAt,
+    updatedAt: update.updatedAt,
+    user: mapUser(update.user),
+    project: { id: update.project.id, name: update.project.name },
+  };
+}
+
+function mapInitiative(initiative: LinearApi.LinearInitiativeSummary) {
+  return {
+    id: initiative.id,
+    name: initiative.name,
+    description: initiative.description ?? null,
+    status: String(initiative.status),
+    targetDate: initiative.targetDate ?? null,
+    url: initiative.url,
+    owner: initiative.owner === null ? null : mapUser(initiative.owner),
+  };
+}
 
 function mapLinearError(operation: string) {
   return (error: IssueTrackerError): IssueUnavailableError | IssueOperationError => {
@@ -63,7 +156,26 @@ function mapState(state: LinearApi.LinearWorkflowState) {
   };
 }
 
-function mapIssueSummary(issue: LinearApi.LinearIssue) {
+function mapIssueSummary(
+  issue: Pick<
+    LinearApi.LinearIssue,
+    | "id"
+    | "identifier"
+    | "title"
+    | "url"
+    | "priority"
+    | "dueDate"
+    | "estimate"
+    | "state"
+    | "team"
+    | "assignee"
+    | "labels"
+    | "createdAt"
+    | "updatedAt"
+    | "completedAt"
+    | "canceledAt"
+  >,
+) {
   return {
     id: issue.id,
     identifier: issue.identifier,
@@ -117,6 +229,8 @@ function mapDocument(doc: LinearApi.LinearDocumentSummary) {
 
 const make = Effect.gen(function* () {
   const linear = yield* LinearApi.LinearApi;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const pathService = yield* Path.Path;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
   const bindings = yield* Effect.serviceOption(IssueTrackerBindings.IssueTrackerBindingsRepository);
@@ -336,8 +450,15 @@ const make = Effect.gen(function* () {
           if (input.projectId !== undefined) {
             filter["project"] = { id: { eq: input.projectId } };
           }
+          if (input.projectMilestoneId !== undefined) {
+            filter["projectMilestone"] = { id: { eq: input.projectMilestoneId } };
+          }
           if (input.cycleId !== undefined) {
             filter["cycle"] = { id: { eq: input.cycleId } };
+          }
+          if (input.parentId !== undefined) {
+            const parentUuid = yield* resolveIssueId("listIssues", input.parentId);
+            filter["parent"] = { id: { eq: parentUuid } };
           }
           if (input.query !== undefined) {
             const text = input.query.trim();
@@ -351,12 +472,46 @@ const make = Effect.gen(function* () {
             first: input.limit ?? 50,
             after: input.cursor,
             orderBy: input.orderBy ?? "updatedAt",
+            ...(input.includeArchived === undefined
+              ? {}
+              : { includeArchived: input.includeArchived }),
           });
           return {
             issues: page.nodes.map(mapIssueSummary),
             nextCursor: page.nextCursor,
           };
-        }).pipe(Effect.mapError(mapLinearError("listIssues"))),
+        }).pipe(
+          Effect.mapError((error) =>
+            error._tag === "IssueOperationError" || error._tag === "IssueUnavailableError"
+              ? error
+              : mapLinearError("listIssues")(error),
+          ),
+        ),
+      ),
+    ),
+
+    linear_search_issues: McpToolAccess.reads((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const teamId =
+            input.teamKey !== undefined
+              ? (yield* resolveTeamScope("searchIssues", input.teamKey)).team.id
+              : undefined;
+          const page = yield* linear
+            .searchIssues({
+              term: input.query,
+              first: input.limit ?? 50,
+              after: input.cursor,
+              teamId,
+              includeArchived: input.includeArchived,
+              includeComments: input.includeComments,
+            })
+            .pipe(Effect.mapError(mapLinearError("searchIssues")));
+          return {
+            issues: page.nodes.map(mapIssueSummary),
+            nextCursor: page.nextCursor,
+          };
+        }),
       ),
     ),
 
@@ -385,6 +540,15 @@ const make = Effect.gen(function* () {
                     name: issue.project.name,
                     state: issue.project.state,
                     url: issue.project.url,
+                  },
+            projectMilestone:
+              issue.projectMilestone === null
+                ? null
+                : {
+                    id: issue.projectMilestone.id,
+                    name: issue.projectMilestone.name,
+                    targetDate: issue.projectMilestone.targetDate ?? null,
+                    status: String(issue.projectMilestone.status),
                   },
             cycle:
               issue.cycle === null
@@ -424,6 +588,17 @@ const make = Effect.gen(function* () {
                 url: rel.relatedIssue.url,
               },
             })),
+            inverseRelations: issue.inverseRelations.nodes.map((rel) => ({
+              id: rel.id,
+              type: String(rel.type),
+              issue: {
+                id: rel.issue.id,
+                identifier: rel.issue.identifier,
+                title: rel.issue.title,
+                url: rel.issue.url,
+              },
+            })),
+            reactions: issue.reactions.map(mapReaction),
             teamStates: issue.team.states.nodes.map(mapState),
             attachments: issue.attachments.nodes.map((att) => ({
               id: att.id,
@@ -439,6 +614,41 @@ const make = Effect.gen(function* () {
               createdAt: comment.createdAt,
               author:
                 comment.user?.displayName ?? comment.user?.name ?? comment.botActor?.name ?? null,
+              parentId: comment.parent?.id ?? null,
+              resolvedAt: comment.resolvedAt ?? null,
+              reactions: comment.reactions.map(mapReaction),
+            })),
+          };
+        }),
+      ),
+    ),
+
+    linear_get_issue_history: McpToolAccess.reads((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const issue = yield* linear
+            .getIssue(input.id.trim(), 1)
+            .pipe(Effect.mapError(mapLinearError("getIssueHistory")));
+          if (issue === null) {
+            return yield* new IssueOperationError({
+              operation: "getIssueHistory",
+              reason: "not-found",
+              detail: `Linear issue "${input.id}" was not found.`,
+            });
+          }
+          return {
+            history: issue.history.nodes.map((entry) => ({
+              id: entry.id,
+              createdAt: entry.createdAt,
+              actor: entry.actor?.displayName ?? entry.actor?.name ?? entry.botActor?.name ?? null,
+              fromState: entry.fromState?.name ?? null,
+              toState: entry.toState?.name ?? null,
+              fromAssignee: entry.fromAssignee?.displayName ?? entry.fromAssignee?.name ?? null,
+              toAssignee: entry.toAssignee?.displayName ?? entry.toAssignee?.name ?? null,
+              addedLabels: (entry.addedLabels ?? []).map((label) => label.name),
+              removedLabels: (entry.removedLabels ?? []).map((label) => label.name),
+              fromTitle: entry.fromTitle ?? null,
+              toTitle: entry.toTitle ?? null,
             })),
           };
         }),
@@ -512,8 +722,16 @@ const make = Effect.gen(function* () {
               ...(assigneeId === undefined ? {} : { assigneeId }),
               ...(labelIds === undefined ? {} : { labelIds }),
               ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+              ...(input.projectMilestoneId === undefined
+                ? {}
+                : { projectMilestoneId: input.projectMilestoneId }),
               ...(input.cycleId === undefined ? {} : { cycleId: input.cycleId }),
               ...(parentId === undefined ? {} : { parentId }),
+              ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
+              ...(input.subscriberIds === undefined
+                ? {}
+                : { subscriberIds: [...input.subscriberIds] }),
+              ...(input.sortOrder === undefined ? {} : { sortOrder: input.sortOrder }),
             })
             .pipe(Effect.mapError(mapLinearError("createIssue")));
 
@@ -568,13 +786,19 @@ const make = Effect.gen(function* () {
               detail: `Linear issue "${input.id}" was not found.`,
             });
           }
+          const targetTeamKey = input.teamKey ?? existing.team.key;
           const needsScope =
+            input.teamKey !== undefined ||
             (input.stateName !== undefined && input.stateId === undefined) ||
             (input.assignee !== undefined && input.assignee !== null) ||
-            input.labels !== undefined;
+            input.labels !== undefined ||
+            input.addedLabels !== undefined ||
+            input.removedLabels !== undefined;
           const teamScope = needsScope
-            ? yield* resolveTeamScope("updateIssue", existing.team.key)
+            ? yield* resolveTeamScope("updateIssue", targetTeamKey)
             : null;
+          const teamId =
+            input.teamId ?? (input.teamKey !== undefined ? teamScope?.team.id : undefined);
           const stateId =
             input.stateId ??
             (input.stateName !== undefined && teamScope !== null
@@ -602,6 +826,14 @@ const make = Effect.gen(function* () {
             input.labels !== undefined && teamScope !== null
               ? [...(yield* resolveLabelsInScope("updateIssue", teamScope, input.labels))]
               : undefined;
+          const addedLabelIds =
+            input.addedLabels !== undefined && teamScope !== null
+              ? [...(yield* resolveLabelsInScope("updateIssue", teamScope, input.addedLabels))]
+              : undefined;
+          const removedLabelIds =
+            input.removedLabels !== undefined && teamScope !== null
+              ? [...(yield* resolveLabelsInScope("updateIssue", teamScope, input.removedLabels))]
+              : undefined;
           const parentId =
             input.parentId === undefined
               ? undefined
@@ -611,6 +843,7 @@ const make = Effect.gen(function* () {
 
           yield* linear
             .updateIssue(existing.id, {
+              ...(teamId === undefined ? {} : { teamId }),
               ...(input.title === undefined ? {} : { title: input.title }),
               ...(input.description === undefined ? {} : { description: input.description }),
               ...(stateId === undefined ? {} : { stateId }),
@@ -619,12 +852,117 @@ const make = Effect.gen(function* () {
               ...(input.dueDate === undefined ? {} : { dueDate: input.dueDate }),
               ...(assigneeId === undefined ? {} : { assigneeId }),
               ...(labelIds === undefined ? {} : { labelIds }),
+              ...(addedLabelIds === undefined ? {} : { addedLabelIds }),
+              ...(removedLabelIds === undefined ? {} : { removedLabelIds }),
               ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+              ...(input.projectMilestoneId === undefined
+                ? {}
+                : { projectMilestoneId: input.projectMilestoneId }),
               ...(input.cycleId === undefined ? {} : { cycleId: input.cycleId }),
               ...(parentId === undefined ? {} : { parentId }),
+              ...(input.snoozedUntilAt === undefined
+                ? {}
+                : { snoozedUntilAt: input.snoozedUntilAt }),
+              ...(input.subscriberIds === undefined
+                ? {}
+                : { subscriberIds: [...input.subscriberIds] }),
             })
             .pipe(Effect.mapError(mapLinearError("updateIssue")));
           return { success: true };
+        }),
+      ),
+    ),
+
+    linear_batch_update_issues: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const resolvedIds = yield* Effect.forEach(input.ids, (id) =>
+            resolveIssueId("batchUpdateIssues", id),
+          );
+          const needsScope =
+            (input.stateName !== undefined && input.stateId === undefined) ||
+            (input.assignee !== undefined && input.assignee !== null) ||
+            input.labels !== undefined ||
+            input.addedLabels !== undefined ||
+            input.removedLabels !== undefined;
+          let teamScope: LinearApi.LinearTeamScope | null = null;
+          if (needsScope) {
+            let teamKey = input.teamKey;
+            if (teamKey === undefined) {
+              const firstIssue = yield* linear
+                .getIssue(resolvedIds[0]!, 1)
+                .pipe(Effect.mapError(mapLinearError("batchUpdateIssues")));
+              teamKey = firstIssue?.team.key;
+            }
+            if (teamKey !== undefined) {
+              teamScope = yield* resolveTeamScope("batchUpdateIssues", teamKey);
+            }
+          }
+          const stateId =
+            input.stateId ??
+            (input.stateName !== undefined && teamScope !== null
+              ? yield* resolveStateIdInScope("batchUpdateIssues", teamScope, input.stateName)
+              : undefined);
+          const viewerId =
+            typeof input.assignee === "string" && input.assignee.trim().toLowerCase() === "me"
+              ? (yield* linear.viewer().pipe(Effect.mapError(mapLinearError("batchUpdateIssues"))))
+                  .viewer.id
+              : null;
+          const assigneeId =
+            input.assignee === undefined
+              ? undefined
+              : input.assignee === null
+                ? null
+                : teamScope !== null
+                  ? yield* resolveAssigneeInScope(
+                      "batchUpdateIssues",
+                      teamScope,
+                      input.assignee,
+                      viewerId,
+                    )
+                  : input.assignee;
+          const labelIds =
+            input.labels !== undefined && teamScope !== null
+              ? [...(yield* resolveLabelsInScope("batchUpdateIssues", teamScope, input.labels))]
+              : undefined;
+          const addedLabelIds =
+            input.addedLabels !== undefined && teamScope !== null
+              ? [
+                  ...(yield* resolveLabelsInScope(
+                    "batchUpdateIssues",
+                    teamScope,
+                    input.addedLabels,
+                  )),
+                ]
+              : undefined;
+          const removedLabelIds =
+            input.removedLabels !== undefined && teamScope !== null
+              ? [
+                  ...(yield* resolveLabelsInScope(
+                    "batchUpdateIssues",
+                    teamScope,
+                    input.removedLabels,
+                  )),
+                ]
+              : undefined;
+          const updated = yield* linear
+            .batchUpdateIssues(resolvedIds, {
+              ...(stateId === undefined ? {} : { stateId }),
+              ...(input.priority === undefined ? {} : { priority: input.priority }),
+              ...(input.estimate === undefined ? {} : { estimate: input.estimate }),
+              ...(input.dueDate === undefined ? {} : { dueDate: input.dueDate }),
+              ...(assigneeId === undefined ? {} : { assigneeId }),
+              ...(labelIds === undefined ? {} : { labelIds }),
+              ...(addedLabelIds === undefined ? {} : { addedLabelIds }),
+              ...(removedLabelIds === undefined ? {} : { removedLabelIds }),
+              ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+              ...(input.projectMilestoneId === undefined
+                ? {}
+                : { projectMilestoneId: input.projectMilestoneId }),
+              ...(input.cycleId === undefined ? {} : { cycleId: input.cycleId }),
+            })
+            .pipe(Effect.mapError(mapLinearError("batchUpdateIssues")));
+          return { issues: [...updated] };
         }),
       ),
     ),
@@ -634,6 +972,16 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const id = yield* resolveIssueId("archiveIssue", input.id);
           yield* linear.archiveIssue(id).pipe(Effect.mapError(mapLinearError("archiveIssue")));
+          return { success: true };
+        }),
+      ),
+    ),
+
+    linear_unarchive_issue: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const id = yield* resolveIssueId("unarchiveIssue", input.id);
+          yield* linear.unarchiveIssue(id).pipe(Effect.mapError(mapLinearError("unarchiveIssue")));
           return { success: true };
         }),
       ),
@@ -649,18 +997,74 @@ const make = Effect.gen(function* () {
       ),
     ),
 
+    linear_subscribe_issue: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const id = yield* resolveIssueId("subscribeIssue", input.id);
+          yield* linear.subscribeIssue(id).pipe(Effect.mapError(mapLinearError("subscribeIssue")));
+          return { success: true };
+        }),
+      ),
+    ),
+
+    linear_unsubscribe_issue: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const id = yield* resolveIssueId("unsubscribeIssue", input.id);
+          yield* linear
+            .unsubscribeIssue(id)
+            .pipe(Effect.mapError(mapLinearError("unsubscribeIssue")));
+          return { success: true };
+        }),
+      ),
+    ),
+
+    linear_list_comments: McpToolAccess.reads((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const page = yield* linear
+            .listCommentsRich({
+              identifier: input.issueId.trim(),
+              first: input.limit ?? 50,
+              after: input.cursor,
+            })
+            .pipe(Effect.mapError(mapLinearError("listComments")));
+          return {
+            comments: page.nodes.map((comment) => ({
+              id: comment.id,
+              body: comment.body,
+              url: comment.url,
+              createdAt: comment.createdAt,
+              author:
+                comment.user?.displayName ?? comment.user?.name ?? comment.botActor?.name ?? null,
+              parentId: comment.parent?.id ?? null,
+              resolvedAt: comment.resolvedAt ?? null,
+              reactions: comment.reactions.map(mapReaction),
+            })),
+            nextCursor: page.nextCursor,
+          };
+        }),
+      ),
+    ),
+
     linear_create_comment: McpToolAccess.writesWithCapability((input) =>
       runLinear(() =>
         Effect.gen(function* () {
           const issueId = yield* resolveIssueId("createComment", input.issueId);
-          yield* linear
-            .createComment({
+          const created = yield* linear
+            .createCommentRich({
               issueId,
               body: input.body,
               ...(input.parentId === undefined ? {} : { parentId: input.parentId }),
             })
             .pipe(Effect.mapError(mapLinearError("createComment")));
-          return { success: true };
+          return {
+            success: true,
+            id: created.id,
+            url: created.url,
+            body: created.body,
+            createdAt: created.createdAt,
+          };
         }),
       ),
     ),
@@ -682,6 +1086,28 @@ const make = Effect.gen(function* () {
           yield* linear
             .deleteComment(input.id)
             .pipe(Effect.mapError(mapLinearError("deleteComment")));
+          return { success: true };
+        }),
+      ),
+    ),
+
+    linear_resolve_comment: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          yield* linear
+            .resolveComment(input.id)
+            .pipe(Effect.mapError(mapLinearError("resolveComment")));
+          return { success: true };
+        }),
+      ),
+    ),
+
+    linear_unresolve_comment: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          yield* linear
+            .unresolveComment(input.id)
+            .pipe(Effect.mapError(mapLinearError("unresolveComment")));
           return { success: true };
         }),
       ),
@@ -744,6 +1170,141 @@ const make = Effect.gen(function* () {
       ),
     ),
 
+    linear_upload_file: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const hasPath = input.filePath !== undefined;
+          const hasBase64 = input.base64 !== undefined;
+          if (hasPath === hasBase64) {
+            return yield* new IssueOperationError({
+              operation: "uploadFile",
+              detail: "Provide exactly one of filePath or base64.",
+            });
+          }
+          let bytes: Uint8Array;
+          let filename: string;
+          if (input.filePath !== undefined) {
+            bytes = yield* fileSystem.readFile(input.filePath).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new IssueOperationError({
+                    operation: "uploadFile",
+                    detail: `Could not read local file "${input.filePath}": ${cause.message}`,
+                    cause,
+                  }),
+              ),
+            );
+            filename = input.filename ?? pathService.basename(input.filePath);
+          } else {
+            if (input.filename === undefined) {
+              return yield* new IssueOperationError({
+                operation: "uploadFile",
+                detail: "filename is required when uploading via base64.",
+              });
+            }
+            const raw = input.base64!.replace(/^data:[^;]+;base64,/, "");
+            const buffer = Buffer.from(raw, "base64");
+            bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+            filename = input.filename;
+          }
+          if (bytes.byteLength === 0) {
+            return yield* new IssueOperationError({
+              operation: "uploadFile",
+              detail: "Cannot upload an empty file (0 bytes).",
+            });
+          }
+          if (bytes.byteLength > MAX_UPLOAD_BYTES) {
+            return yield* new IssueOperationError({
+              operation: "uploadFile",
+              detail: `File size (${bytes.byteLength} bytes) exceeds Linear's 50 MB upload limit.`,
+            });
+          }
+          const contentType = input.contentType ?? inferContentType(pathService, filename);
+          const uploaded = yield* linear
+            .uploadFile({
+              filename,
+              contentType,
+              bytes,
+              makePublic: input.makePublic,
+            })
+            .pipe(Effect.mapError(mapLinearError("uploadFile")));
+
+          const markdown = contentType.startsWith("image/")
+            ? `![${uploaded.filename}](${uploaded.assetUrl})`
+            : `[${uploaded.filename}](${uploaded.assetUrl})`;
+
+          let attachment: { id: string; url: string; title: string } | null = null;
+          let comment: { id: string; url: string; createdAt: string } | null = null;
+
+          if (
+            input.issueId !== undefined &&
+            (input.attachToIssue === true || input.commentOnIssue === true)
+          ) {
+            const issueId = yield* resolveIssueId("uploadFile", input.issueId);
+            if (input.attachToIssue === true) {
+              attachment = yield* linear
+                .createAttachment({
+                  issueId,
+                  url: uploaded.assetUrl,
+                  title: input.attachmentTitle ?? uploaded.filename,
+                  ...(input.attachmentSubtitle === undefined
+                    ? {}
+                    : { subtitle: input.attachmentSubtitle }),
+                })
+                .pipe(Effect.mapError(mapLinearError("uploadFile")));
+            }
+            if (input.commentOnIssue === true) {
+              const body =
+                input.commentPrefix !== undefined && input.commentPrefix.trim().length > 0
+                  ? `${input.commentPrefix}\n\n${markdown}`
+                  : markdown;
+              const createdComment = yield* linear
+                .createCommentRich({ issueId, body })
+                .pipe(Effect.mapError(mapLinearError("uploadFile")));
+              comment = {
+                id: createdComment.id,
+                url: createdComment.url,
+                createdAt: createdComment.createdAt,
+              };
+            }
+          }
+
+          return {
+            assetUrl: uploaded.assetUrl,
+            filename: uploaded.filename,
+            contentType: uploaded.contentType,
+            size: uploaded.size,
+            markdown,
+            attachment,
+            comment,
+          };
+        }),
+      ),
+    ),
+
+    linear_prepare_file_upload: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const prepared = yield* linear
+            .fileUpload({
+              filename: input.filename,
+              contentType: input.contentType,
+              size: input.size,
+              makePublic: input.makePublic,
+            })
+            .pipe(Effect.mapError(mapLinearError("prepareFileUpload")));
+          return {
+            uploadUrl: prepared.uploadUrl,
+            assetUrl: prepared.assetUrl,
+            filename: prepared.filename,
+            contentType: prepared.contentType,
+            size: prepared.size,
+            headers: prepared.headers.map((h) => ({ key: h.key, value: h.value })),
+          };
+        }),
+      ),
+    ),
+
     linear_create_attachment: McpToolAccess.writesWithCapability((input) =>
       runLinear(() =>
         Effect.gen(function* () {
@@ -756,6 +1317,26 @@ const make = Effect.gen(function* () {
               ...(input.subtitle === undefined ? {} : { subtitle: input.subtitle }),
             })
             .pipe(Effect.mapError(mapLinearError("createAttachment")));
+        }),
+      ),
+    ),
+
+    linear_update_attachment: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const updated = yield* linear
+            .updateAttachment(input.id, {
+              title: input.title,
+              ...(input.subtitle === undefined ? {} : { subtitle: input.subtitle }),
+              ...(input.iconUrl === undefined ? {} : { iconUrl: input.iconUrl }),
+            })
+            .pipe(Effect.mapError(mapLinearError("updateAttachment")));
+          return {
+            id: updated.id,
+            url: updated.url,
+            title: updated.title,
+            subtitle: updated.subtitle ?? null,
+          };
         }),
       ),
     ),
@@ -820,6 +1401,90 @@ const make = Effect.gen(function* () {
       ),
     ),
 
+    linear_update_label: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const updated = yield* linear
+            .updateLabel(input.id, {
+              ...(input.name === undefined ? {} : { name: input.name }),
+              ...(input.color === undefined ? {} : { color: input.color }),
+              ...(input.description === undefined ? {} : { description: input.description }),
+            })
+            .pipe(Effect.mapError(mapLinearError("updateLabel")));
+          return {
+            id: updated.id,
+            name: updated.name,
+            color: updated.color,
+            description: updated.description ?? null,
+          };
+        }),
+      ),
+    ),
+
+    linear_delete_label: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          yield* linear.deleteLabel(input.id).pipe(Effect.mapError(mapLinearError("deleteLabel")));
+          return { success: true };
+        }),
+      ),
+    ),
+
+    linear_create_workflow_state: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          let teamId = input.teamId;
+          if (input.teamKey !== undefined) {
+            teamId = (yield* resolveTeamScope("createWorkflowState", input.teamKey)).team.id;
+          }
+          if (teamId === undefined) {
+            return yield* new IssueOperationError({
+              operation: "createWorkflowState",
+              detail: "Provide teamKey or teamId.",
+            });
+          }
+          const created = yield* linear
+            .createWorkflowState({
+              teamId,
+              name: input.name,
+              type: input.type,
+              color: input.color,
+              ...(input.description === undefined ? {} : { description: input.description }),
+              ...(input.position === undefined ? {} : { position: input.position }),
+            })
+            .pipe(Effect.mapError(mapLinearError("createWorkflowState")));
+          return mapState(created);
+        }),
+      ),
+    ),
+
+    linear_update_workflow_state: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const updated = yield* linear
+            .updateWorkflowState(input.id, {
+              ...(input.name === undefined ? {} : { name: input.name }),
+              ...(input.color === undefined ? {} : { color: input.color }),
+              ...(input.description === undefined ? {} : { description: input.description }),
+              ...(input.position === undefined ? {} : { position: input.position }),
+            })
+            .pipe(Effect.mapError(mapLinearError("updateWorkflowState")));
+          return mapState(updated);
+        }),
+      ),
+    ),
+
+    linear_archive_workflow_state: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          yield* linear
+            .archiveWorkflowState(input.id)
+            .pipe(Effect.mapError(mapLinearError("archiveWorkflowState")));
+          return { success: true };
+        }),
+      ),
+    ),
+
     linear_list_projects: McpToolAccess.reads((input) =>
       runLinear(() =>
         Effect.gen(function* () {
@@ -868,7 +1533,11 @@ const make = Effect.gen(function* () {
               name: input.name,
               teamIds: [...input.teamIds],
               ...(input.description === undefined ? {} : { description: input.description }),
+              ...(input.content === undefined ? {} : { content: input.content }),
               ...(input.state === undefined ? {} : { state: input.state }),
+              ...(input.priority === undefined ? {} : { priority: input.priority }),
+              ...(input.icon === undefined ? {} : { icon: input.icon }),
+              ...(input.color === undefined ? {} : { color: input.color }),
               ...(input.startDate === undefined ? {} : { startDate: input.startDate }),
               ...(input.targetDate === undefined ? {} : { targetDate: input.targetDate }),
               ...(input.leadId === undefined ? {} : { leadId: input.leadId }),
@@ -886,13 +1555,186 @@ const make = Effect.gen(function* () {
             .updateProject(input.id, {
               ...(input.name === undefined ? {} : { name: input.name }),
               ...(input.description === undefined ? {} : { description: input.description }),
+              ...(input.content === undefined ? {} : { content: input.content }),
               ...(input.state === undefined ? {} : { state: input.state }),
+              ...(input.priority === undefined ? {} : { priority: input.priority }),
+              ...(input.icon === undefined ? {} : { icon: input.icon }),
+              ...(input.color === undefined ? {} : { color: input.color }),
               ...(input.startDate === undefined ? {} : { startDate: input.startDate }),
               ...(input.targetDate === undefined ? {} : { targetDate: input.targetDate }),
               ...(input.leadId === undefined ? {} : { leadId: input.leadId }),
             })
             .pipe(Effect.mapError(mapLinearError("updateProject")));
           return mapProject(updated);
+        }),
+      ),
+    ),
+
+    linear_archive_project: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          yield* linear
+            .archiveProject(input.id)
+            .pipe(Effect.mapError(mapLinearError("archiveProject")));
+          return { success: true };
+        }),
+      ),
+    ),
+
+    linear_unarchive_project: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          yield* linear
+            .unarchiveProject(input.id)
+            .pipe(Effect.mapError(mapLinearError("unarchiveProject")));
+          return { success: true };
+        }),
+      ),
+    ),
+
+    linear_delete_project: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          yield* linear
+            .deleteProject(input.id)
+            .pipe(Effect.mapError(mapLinearError("deleteProject")));
+          return { success: true };
+        }),
+      ),
+    ),
+
+    linear_list_project_milestones: McpToolAccess.reads((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const page = yield* linear
+            .listProjectMilestones({
+              first: input.limit ?? 50,
+              after: input.cursor,
+              ...(input.projectId === undefined
+                ? {}
+                : {
+                    filter: {
+                      project: { id: { eq: input.projectId } },
+                    } as LinearApi.ProjectMilestoneFilter,
+                  }),
+            })
+            .pipe(Effect.mapError(mapLinearError("listProjectMilestones")));
+          return {
+            milestones: page.nodes.map(mapMilestone),
+            nextCursor: page.nextCursor,
+          };
+        }),
+      ),
+    ),
+
+    linear_create_project_milestone: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const created = yield* linear
+            .createProjectMilestone({
+              projectId: input.projectId,
+              name: input.name,
+              ...(input.description === undefined ? {} : { description: input.description }),
+              ...(input.targetDate === undefined ? {} : { targetDate: input.targetDate }),
+              ...(input.sortOrder === undefined ? {} : { sortOrder: input.sortOrder }),
+            })
+            .pipe(Effect.mapError(mapLinearError("createProjectMilestone")));
+          return mapMilestone(created);
+        }),
+      ),
+    ),
+
+    linear_update_project_milestone: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const updated = yield* linear
+            .updateProjectMilestone(input.id, {
+              ...(input.name === undefined ? {} : { name: input.name }),
+              ...(input.description === undefined ? {} : { description: input.description }),
+              ...(input.targetDate === undefined ? {} : { targetDate: input.targetDate }),
+              ...(input.sortOrder === undefined ? {} : { sortOrder: input.sortOrder }),
+            })
+            .pipe(Effect.mapError(mapLinearError("updateProjectMilestone")));
+          return mapMilestone(updated);
+        }),
+      ),
+    ),
+
+    linear_delete_project_milestone: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          yield* linear
+            .deleteProjectMilestone(input.id)
+            .pipe(Effect.mapError(mapLinearError("deleteProjectMilestone")));
+          return { success: true };
+        }),
+      ),
+    ),
+
+    linear_list_project_updates: McpToolAccess.reads((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const page = yield* linear
+            .listProjectUpdates({
+              first: input.limit ?? 50,
+              after: input.cursor,
+              ...(input.projectId === undefined
+                ? {}
+                : {
+                    filter: {
+                      project: { id: { eq: input.projectId } },
+                    } as LinearApi.ProjectUpdateFilter,
+                  }),
+            })
+            .pipe(Effect.mapError(mapLinearError("listProjectUpdates")));
+          return {
+            updates: page.nodes.map(mapProjectUpdate),
+            nextCursor: page.nextCursor,
+          };
+        }),
+      ),
+    ),
+
+    linear_create_project_update: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const created = yield* linear
+            .createProjectUpdate({
+              projectId: input.projectId,
+              body: input.body,
+              ...(input.health === undefined
+                ? {}
+                : { health: input.health as LinearApi.ProjectUpdateCreateInput["health"] }),
+            })
+            .pipe(Effect.mapError(mapLinearError("createProjectUpdate")));
+          return mapProjectUpdate(created);
+        }),
+      ),
+    ),
+
+    linear_update_project_update: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const updated = yield* linear
+            .updateProjectUpdate(input.id, {
+              ...(input.body === undefined ? {} : { body: input.body }),
+              ...(input.health === undefined
+                ? {}
+                : { health: input.health as LinearApi.ProjectUpdateUpdateInput["health"] }),
+            })
+            .pipe(Effect.mapError(mapLinearError("updateProjectUpdate")));
+          return mapProjectUpdate(updated);
+        }),
+      ),
+    ),
+
+    linear_archive_project_update: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          yield* linear
+            .archiveProjectUpdate(input.id)
+            .pipe(Effect.mapError(mapLinearError("archiveProjectUpdate")));
+          return { success: true };
         }),
       ),
     ),
@@ -914,17 +1756,150 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError(mapLinearError("listCycles")));
           return {
-            cycles: page.nodes.map((cycle) => ({
-              id: cycle.id,
-              number: cycle.number,
-              name: cycle.name ?? null,
-              startsAt: cycle.startsAt,
-              endsAt: cycle.endsAt,
-              progress: cycle.progress,
-              team: { id: cycle.team.id, key: cycle.team.key, name: cycle.team.name },
-            })),
+            cycles: page.nodes.map(mapCycleSummary),
             nextCursor: page.nextCursor,
           };
+        }),
+      ),
+    ),
+
+    linear_get_cycle: McpToolAccess.reads((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const cycle = yield* linear
+            .getCycle(input.id)
+            .pipe(Effect.mapError(mapLinearError("getCycle")));
+          if (cycle === null) {
+            return yield* new IssueOperationError({
+              operation: "getCycle",
+              reason: "not-found",
+              detail: `Linear cycle "${input.id}" was not found.`,
+            });
+          }
+          return {
+            ...mapCycleSummary(cycle),
+            description: cycle.description ?? null,
+            completedAt: cycle.completedAt ?? null,
+            issues: cycle.issues.nodes.map(mapIssueSummary),
+          };
+        }),
+      ),
+    ),
+
+    linear_update_cycle: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const updated = yield* linear
+            .updateCycle(input.id, {
+              ...(input.name === undefined ? {} : { name: input.name }),
+              ...(input.description === undefined ? {} : { description: input.description }),
+              ...(input.startsAt === undefined ? {} : { startsAt: input.startsAt }),
+              ...(input.endsAt === undefined ? {} : { endsAt: input.endsAt }),
+            })
+            .pipe(Effect.mapError(mapLinearError("updateCycle")));
+          return mapCycleSummary(updated);
+        }),
+      ),
+    ),
+
+    linear_archive_cycle: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          yield* linear
+            .archiveCycle(input.id)
+            .pipe(Effect.mapError(mapLinearError("archiveCycle")));
+          return { success: true };
+        }),
+      ),
+    ),
+
+    linear_list_initiatives: McpToolAccess.reads((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const page = yield* linear
+            .listInitiatives({
+              first: input.limit ?? 50,
+              after: input.cursor,
+              includeArchived: input.includeArchived,
+            })
+            .pipe(Effect.mapError(mapLinearError("listInitiatives")));
+          return {
+            initiatives: page.nodes.map(mapInitiative),
+            nextCursor: page.nextCursor,
+          };
+        }),
+      ),
+    ),
+
+    linear_get_initiative: McpToolAccess.reads((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const initiative = yield* linear
+            .getInitiative(input.id)
+            .pipe(Effect.mapError(mapLinearError("getInitiative")));
+          if (initiative === null) {
+            return yield* new IssueOperationError({
+              operation: "getInitiative",
+              reason: "not-found",
+              detail: `Linear initiative "${input.id}" was not found.`,
+            });
+          }
+          return {
+            ...mapInitiative(initiative),
+            content: initiative.content ?? null,
+            projects: initiative.projects.nodes.map(mapProject),
+          };
+        }),
+      ),
+    ),
+
+    linear_create_initiative: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const created = yield* linear
+            .createInitiative({
+              name: input.name,
+              ...(input.description === undefined ? {} : { description: input.description }),
+              ...(input.content === undefined ? {} : { content: input.content }),
+              ...(input.status === undefined
+                ? {}
+                : { status: input.status as LinearApi.InitiativeCreateInput["status"] }),
+              ...(input.targetDate === undefined ? {} : { targetDate: input.targetDate }),
+              ...(input.ownerId === undefined ? {} : { ownerId: input.ownerId }),
+            })
+            .pipe(Effect.mapError(mapLinearError("createInitiative")));
+          return mapInitiative(created);
+        }),
+      ),
+    ),
+
+    linear_update_initiative: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const updated = yield* linear
+            .updateInitiative(input.id, {
+              ...(input.name === undefined ? {} : { name: input.name }),
+              ...(input.description === undefined ? {} : { description: input.description }),
+              ...(input.content === undefined ? {} : { content: input.content }),
+              ...(input.status === undefined
+                ? {}
+                : { status: input.status as LinearApi.InitiativeUpdateInput["status"] }),
+              ...(input.targetDate === undefined ? {} : { targetDate: input.targetDate }),
+              ...(input.ownerId === undefined ? {} : { ownerId: input.ownerId }),
+            })
+            .pipe(Effect.mapError(mapLinearError("updateInitiative")));
+          return mapInitiative(updated);
+        }),
+      ),
+    ),
+
+    linear_delete_initiative: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          yield* linear
+            .deleteInitiative(input.id)
+            .pipe(Effect.mapError(mapLinearError("deleteInitiative")));
+          return { success: true };
         }),
       ),
     ),
@@ -993,11 +1968,19 @@ const make = Effect.gen(function* () {
     linear_create_document: McpToolAccess.writesWithCapability((input) =>
       runLinear(() =>
         Effect.gen(function* () {
+          const issueId =
+            input.issueId !== undefined
+              ? yield* resolveIssueId("createDocument", input.issueId)
+              : undefined;
           const doc = yield* linear
             .createDocument({
               title: input.title,
               ...(input.content === undefined ? {} : { content: input.content }),
               ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+              ...(issueId === undefined ? {} : { issueId }),
+              ...(input.initiativeId === undefined ? {} : { initiativeId: input.initiativeId }),
+              ...(input.icon === undefined ? {} : { icon: input.icon }),
+              ...(input.color === undefined ? {} : { color: input.color }),
             })
             .pipe(Effect.mapError(mapLinearError("createDocument")));
           return mapDocument(doc);
@@ -1016,6 +1999,122 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(mapLinearError("updateDocument")));
           return mapDocument(doc);
         }),
+      ),
+    ),
+
+    linear_delete_document: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          yield* linear
+            .deleteDocument(input.id)
+            .pipe(Effect.mapError(mapLinearError("deleteDocument")));
+          return { success: true };
+        }),
+      ),
+    ),
+
+    linear_unarchive_document: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          yield* linear
+            .unarchiveDocument(input.id)
+            .pipe(Effect.mapError(mapLinearError("unarchiveDocument")));
+          return { success: true };
+        }),
+      ),
+    ),
+
+    linear_list_custom_views: McpToolAccess.reads((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const page = yield* linear
+            .listCustomViews({
+              first: input.limit ?? 50,
+              after: input.cursor,
+              includeArchived: input.includeArchived,
+            })
+            .pipe(Effect.mapError(mapLinearError("listCustomViews")));
+          return {
+            views: page.nodes.map((view) => ({
+              id: view.id,
+              name: view.name,
+              description: view.description ?? null,
+              icon: view.icon ?? null,
+              color: view.color ?? null,
+              modelName: view.modelName,
+              filterData: view.filterData,
+              creator: mapUser(view.creator),
+            })),
+            nextCursor: page.nextCursor,
+          };
+        }),
+      ),
+    ),
+
+    linear_list_notifications: McpToolAccess.reads((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const page = yield* linear
+            .listNotifications({
+              first: input.limit ?? 50,
+              after: input.cursor,
+              includeArchived: input.includeArchived,
+            })
+            .pipe(Effect.mapError(mapLinearError("listNotifications")));
+          const filtered =
+            input.unreadOnly === true
+              ? page.nodes.filter((item) => item.readAt === null)
+              : page.nodes;
+          return {
+            notifications: filtered.map((item) => ({
+              id: item.id,
+              type: item.type,
+              category: String(item.category),
+              title: item.title,
+              subtitle: item.subtitle,
+              url: item.url,
+              readAt: item.readAt ?? null,
+              snoozedUntilAt: item.snoozedUntilAt ?? null,
+              createdAt: item.createdAt,
+              actor: item.actor === null ? null : mapUser(item.actor),
+            })),
+            nextCursor: page.nextCursor,
+          };
+        }),
+      ),
+    ),
+
+    linear_mark_notification_read: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const readAt =
+            input.read === false
+              ? null
+              : input.read === true || input.snoozedUntilAt === undefined
+                ? DateTime.formatIso(yield* DateTime.now)
+                : undefined;
+          yield* linear
+            .updateNotification(input.id, {
+              ...(readAt === undefined ? {} : { readAt }),
+              ...(input.snoozedUntilAt === undefined
+                ? {}
+                : { snoozedUntilAt: input.snoozedUntilAt }),
+            })
+            .pipe(Effect.mapError(mapLinearError("markNotificationRead")));
+          return { success: true };
+        }),
+      ),
+    ),
+
+    linear_graphql: McpToolAccess.writesWithCapability((input) =>
+      runLinear(() =>
+        linear
+          .graphql({
+            query: input.query,
+            variables: input.variables,
+            operationName: input.operationName,
+          })
+          .pipe(Effect.mapError(mapLinearError("graphql"))),
       ),
     ),
   } satisfies McpToolAccess.Handlers<typeof LinearToolkit.tools>;

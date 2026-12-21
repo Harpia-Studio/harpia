@@ -208,14 +208,33 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   list_thread_issues: tool(["Check", "Checking", "Checked", "linked issues"], "list-thread-issues"),
   linear_get_viewer: tool(["Read", "Reading", "Read", "Linear viewer"], "list-issues"),
   linear_list_issues: tool(["List", "Listing", "Listed", "Linear issues"], "list-issues"),
+  linear_search_issues: tool(["Search", "Searching", "Searched", "Linear issues"], "list-issues"),
   linear_get_issue: tool(["Read", "Reading", "Read", "a Linear issue"], "read-issue"),
+  linear_get_issue_history: tool(["Read", "Reading", "Read", "Linear issue history"], "read-issue"),
   linear_create_issue: tool(["Create", "Creating", "Created", "a Linear issue"], "create-issue"),
   linear_update_issue: tool(["Update", "Updating", "Updated", "a Linear issue"], "set-issue-state"),
+  linear_batch_update_issues: tool(
+    ["Batch update", "Batch updating", "Batch updated", "Linear issues"],
+    "set-issue-state",
+  ),
   linear_archive_issue: tool(
     ["Archive", "Archiving", "Archived", "a Linear issue"],
     "set-issue-state",
   ),
+  linear_unarchive_issue: tool(
+    ["Restore", "Restoring", "Restored", "a Linear issue"],
+    "set-issue-state",
+  ),
   linear_delete_issue: tool(["Delete", "Deleting", "Deleted", "a Linear issue"], "set-issue-state"),
+  linear_subscribe_issue: tool(
+    ["Subscribe to", "Subscribing to", "Subscribed to", "a Linear issue"],
+    "set-issue-state",
+  ),
+  linear_unsubscribe_issue: tool(
+    ["Unsubscribe from", "Unsubscribing from", "Unsubscribed from", "a Linear issue"],
+    "set-issue-state",
+  ),
+  linear_list_comments: tool(["List", "Listing", "Listed", "Linear comments"], "read-issue"),
   linear_create_comment: tool(
     ["Comment on", "Commenting on", "Commented on", "a Linear issue"],
     "comment-issue",
@@ -228,6 +247,14 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Delete", "Deleting", "Deleted", "a Linear comment"],
     "comment-issue",
   ),
+  linear_resolve_comment: tool(
+    ["Resolve", "Resolving", "Resolved", "a Linear comment"],
+    "comment-issue",
+  ),
+  linear_unresolve_comment: tool(
+    ["Unresolve", "Unresolving", "Unresolved", "a Linear comment"],
+    "comment-issue",
+  ),
   linear_add_reaction: tool(["React to", "Reacting to", "Reacted to", "Linear"], "comment-issue"),
   linear_remove_reaction: tool(
     ["Remove reaction on", "Removing reaction on", "Removed reaction on", "Linear"],
@@ -238,8 +265,20 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Unlink", "Unlinking", "Unlinked", "Linear issues"],
     "unlink-issue",
   ),
+  linear_upload_file: tool(
+    ["Upload file to", "Uploading file to", "Uploaded file to", "Linear"],
+    "comment-issue",
+  ),
+  linear_prepare_file_upload: tool(
+    ["Prepare upload for", "Preparing upload for", "Prepared upload for", "Linear"],
+    "comment-issue",
+  ),
   linear_create_attachment: tool(
     ["Attach link to", "Attaching link to", "Attached link to", "a Linear issue"],
+    "comment-issue",
+  ),
+  linear_update_attachment: tool(
+    ["Update attachment on", "Updating attachment on", "Updated attachment on", "a Linear issue"],
     "comment-issue",
   ),
   linear_delete_attachment: tool(
@@ -256,6 +295,20 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "list-issues",
   ),
   linear_create_label: tool(["Create", "Creating", "Created", "a Linear label"], "create-issue"),
+  linear_update_label: tool(["Update", "Updating", "Updated", "a Linear label"], "set-issue-state"),
+  linear_delete_label: tool(["Delete", "Deleting", "Deleted", "a Linear label"], "set-issue-state"),
+  linear_create_workflow_state: tool(
+    ["Create", "Creating", "Created", "a Linear workflow state"],
+    "create-issue",
+  ),
+  linear_update_workflow_state: tool(
+    ["Update", "Updating", "Updated", "a Linear workflow state"],
+    "set-issue-state",
+  ),
+  linear_archive_workflow_state: tool(
+    ["Archive", "Archiving", "Archived", "a Linear workflow state"],
+    "set-issue-state",
+  ),
   linear_list_projects: tool(["List", "Listing", "Listed", "Linear projects"], "list-issues"),
   linear_get_project: tool(["Read", "Reading", "Read", "a Linear project"], "read-issue"),
   linear_create_project: tool(
@@ -266,7 +319,71 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Update", "Updating", "Updated", "a Linear project"],
     "set-issue-state",
   ),
+  linear_archive_project: tool(
+    ["Archive", "Archiving", "Archived", "a Linear project"],
+    "set-issue-state",
+  ),
+  linear_unarchive_project: tool(
+    ["Restore", "Restoring", "Restored", "a Linear project"],
+    "set-issue-state",
+  ),
+  linear_delete_project: tool(
+    ["Delete", "Deleting", "Deleted", "a Linear project"],
+    "set-issue-state",
+  ),
+  linear_list_project_milestones: tool(
+    ["List", "Listing", "Listed", "Linear project milestones"],
+    "list-issues",
+  ),
+  linear_create_project_milestone: tool(
+    ["Create", "Creating", "Created", "a Linear project milestone"],
+    "create-issue",
+  ),
+  linear_update_project_milestone: tool(
+    ["Update", "Updating", "Updated", "a Linear project milestone"],
+    "set-issue-state",
+  ),
+  linear_delete_project_milestone: tool(
+    ["Delete", "Deleting", "Deleted", "a Linear project milestone"],
+    "set-issue-state",
+  ),
+  linear_list_project_updates: tool(
+    ["List", "Listing", "Listed", "Linear project updates"],
+    "list-issues",
+  ),
+  linear_create_project_update: tool(
+    ["Post", "Posting", "Posted", "a Linear project update"],
+    "comment-issue",
+  ),
+  linear_update_project_update: tool(
+    ["Update", "Updating", "Updated", "a Linear project update"],
+    "comment-issue",
+  ),
+  linear_archive_project_update: tool(
+    ["Archive", "Archiving", "Archived", "a Linear project update"],
+    "set-issue-state",
+  ),
   linear_list_cycles: tool(["List", "Listing", "Listed", "Linear cycles"], "list-issues"),
+  linear_get_cycle: tool(["Read", "Reading", "Read", "a Linear cycle"], "read-issue"),
+  linear_update_cycle: tool(["Update", "Updating", "Updated", "a Linear cycle"], "set-issue-state"),
+  linear_archive_cycle: tool(
+    ["Archive", "Archiving", "Archived", "a Linear cycle"],
+    "set-issue-state",
+  ),
+  linear_list_initiatives: tool(["List", "Listing", "Listed", "Linear initiatives"], "list-issues"),
+  linear_get_initiative: tool(["Read", "Reading", "Read", "a Linear initiative"], "read-issue"),
+  linear_create_initiative: tool(
+    ["Create", "Creating", "Created", "a Linear initiative"],
+    "create-issue",
+  ),
+  linear_update_initiative: tool(
+    ["Update", "Updating", "Updated", "a Linear initiative"],
+    "set-issue-state",
+  ),
+  linear_delete_initiative: tool(
+    ["Delete", "Deleting", "Deleted", "a Linear initiative"],
+    "set-issue-state",
+  ),
   linear_list_users: tool(["List", "Listing", "Listed", "Linear users"], "list-issues"),
   linear_list_documents: tool(["List", "Listing", "Listed", "Linear documents"], "list-issues"),
   linear_get_document: tool(["Read", "Reading", "Read", "a Linear document"], "read-issue"),
@@ -278,6 +395,27 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Update", "Updating", "Updated", "a Linear document"],
     "set-issue-state",
   ),
+  linear_delete_document: tool(
+    ["Delete", "Deleting", "Deleted", "a Linear document"],
+    "set-issue-state",
+  ),
+  linear_unarchive_document: tool(
+    ["Restore", "Restoring", "Restored", "a Linear document"],
+    "set-issue-state",
+  ),
+  linear_list_custom_views: tool(
+    ["List", "Listing", "Listed", "Linear custom views"],
+    "list-issues",
+  ),
+  linear_list_notifications: tool(
+    ["List", "Listing", "Listed", "Linear notifications"],
+    "list-issues",
+  ),
+  linear_mark_notification_read: tool(
+    ["Update", "Updating", "Updated", "a Linear notification"],
+    "set-issue-state",
+  ),
+  linear_graphql: tool(["Run", "Running", "Ran", "a Linear GraphQL query"], "list-issues"),
   pull_request_read: tool(["Read", "Reading", "Read", "a pull request"], "read-pr", "pull-request"),
   pull_request_list: tool(
     ["List", "Listing", "Listed", "pull requests"],
