@@ -4,6 +4,7 @@ import {
   type TaskFolder,
   type TaskFolderError,
   MessageId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
   ProviderSessionId,
   WorktreeMcpFailure,
@@ -42,6 +43,7 @@ import * as Schema from "effect/Schema";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { assertCheckoutIdle } from "../git/sharedCheckoutGuard.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { PendingWorktreeClear } from "../orchestration-v2/worktreeIsolation.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -145,6 +147,7 @@ const make = Effect.gen(function* () {
   const providerSessions = yield* Effect.serviceOption(
     ProviderSessionManager.ProviderSessionManagerV2,
   );
+  const threadLaunches = yield* Effect.serviceOption(ThreadLaunchService.ThreadLaunchService);
   const terminalManager = yield* Effect.serviceOption(TerminalManager.TerminalManager);
   // The administrator's limit, fixed for the server's life as it is where turns start.
   const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
@@ -1542,6 +1545,7 @@ const make = Effect.gen(function* () {
                         ),
                         Effect.catchCause((cause) => {
                           const detail = errorMessage(Cause.squash(cause));
+                          keptWorktreePaths.add(path.resolve(worktreePath));
                           for (const merged of mergedRepos) {
                             keptWorktreePaths.add(path.resolve(merged.target.worktreePath));
                           }
@@ -1559,35 +1563,6 @@ const make = Effect.gen(function* () {
                         }),
                       ),
               );
-            }
-
-            if (landedDispatch !== null && worktreeRemoved) {
-              yield* threadManagement
-                .dispatch({
-                  type: "thread.metadata.update",
-                  commandId: CommandId.make(`${landCommandId}:clear-worktree`),
-                  threadId: scope.thread.threadId,
-                  expectedWorktreePath: worktreePath,
-                  worktreePath: null,
-                  branch: primaryMerged.result.targetBranch,
-                })
-                .pipe(
-                  Effect.provideService(PendingWorktreeClear, true),
-                  Effect.catchCause((cause) => {
-                    const detail = errorMessage(Cause.squash(cause));
-                    warnings.push(
-                      `Worktree removed, but clearing thread worktree metadata failed (${detail}).`,
-                    );
-                    return Effect.logWarning(
-                      "worktree land failed to clear thread worktree metadata after removal",
-                      {
-                        threadId: scope.thread.threadId,
-                        worktreePath,
-                        detail,
-                      },
-                    );
-                  }),
-                );
             }
 
             const repoResults: Array<WorktreeMcpLandRepositoryResult> = [];
@@ -1655,6 +1630,158 @@ const make = Effect.gen(function* () {
               });
             }
 
+            const allBranchesDeleted = repoResults.every((repo) => repo.branchDeleted);
+            const buildContinuationText = () => {
+              const currentWarning = warnings.length === 0 ? undefined : warnings.join(" ");
+              const landSummary =
+                taskFolder === null || repoResults.length <= 1
+                  ? `Worktree landed: merged '${primaryMerged.target.sourceBranch}' into '${primaryMerged.result.targetBranch}' (${strategy}, commit ${primaryMerged.result.mergedHeadSha}). Worktree removed: ${worktreeRemoved ? "yes" : "no"}. Branch deleted: ${allBranchesDeleted ? "yes" : "no"}.`
+                  : `Worktree landed (${strategy}): ${repoResults
+                      .map(
+                        (repo) =>
+                          `${repo.name}: '${repo.branch}' -> '${repo.targetBranch}' (${repo.mergedCommitSha}, branchDeleted=${repo.branchDeleted ? "yes" : "no"})`,
+                      )
+                      .join("; ")}. Worktree removed: ${worktreeRemoved ? "yes" : "no"}.`;
+              const full = [
+                landSummary,
+                ...(currentWarning === undefined ? [] : [`Cleanup warnings: ${currentWarning}`]),
+                input.continuationPrompt ??
+                  "Report the landing result to the user and finish any remaining steps from their request.",
+              ].join("\n\n");
+              return full.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+                ? full
+                : full.slice(0, PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
+            };
+
+            if (landedDispatch !== null) {
+              const continuationCommandId = CommandId.make(`${landCommandId}:continuation`);
+              const continuationMessageId = MessageId.make(
+                [
+                  "message",
+                  "mcp",
+                  encodeURIComponent(scope.thread.providerSessionId),
+                  "worktree-land-continuation",
+                  uuid,
+                ].join(":"),
+              );
+              const resolvedWorktreePath = path.resolve(worktreePath);
+              const hasKeptInsideWorktree = [...keptWorktreePaths].some((keptPath) => {
+                const relative = path.relative(resolvedWorktreePath, keptPath);
+                return (
+                  relative === "" ||
+                  (relative !== ".." &&
+                    !relative.startsWith(`..${path.sep}`) &&
+                    !path.isAbsolute(relative))
+                );
+              });
+              const rootWorktreeRemoved = worktreeRemoved || !hasKeptInsideWorktree;
+              let worktreeRestoreFailed = false;
+              // On projects with worktreeIsolation: "required", atomically swap the removed
+              // worktree for a fresh linked worktree before clearing metadata so `worktreePath`
+              // never transiently becomes `null` (avoiding RuntimePolicyWorktreeRequiredError).
+              if (rootWorktreeRemoved && Option.isSome(threadLaunches)) {
+                const replacementRepositories =
+                  taskFolder !== null && taskFolder.repositories.length > 0
+                    ? taskFolder.repositories.map((repo) => ({ path: repo.repositoryPath }))
+                    : undefined;
+                worktreeRestoreFailed = yield* threadLaunches.value
+                  .ensureRequiredWorktreeForThread({
+                    threadId: scope.thread.threadId,
+                    commandId: continuationCommandId,
+                    createdBy: "agent",
+                    replaceWorktreePath: worktreePath,
+                    ...(replacementRepositories === undefined
+                      ? {}
+                      : { repositories: replacementRepositories }),
+                  })
+                  .pipe(
+                    Effect.as(false),
+                    Effect.catchCause((cause) => {
+                      const detail = errorMessage(Cause.squash(cause));
+                      warnings.push(
+                        `Worktree landed, but preparing a fresh worktree for continuation failed (${detail}).`,
+                      );
+                      return Effect.logWarning(
+                        "worktree land failed to ensure required worktree before continuation",
+                        {
+                          threadId: scope.thread.threadId,
+                          worktreePath,
+                          detail,
+                        },
+                      ).pipe(Effect.as(true));
+                    }),
+                  );
+              }
+
+              let clearWorktreeFailed = false;
+              if (rootWorktreeRemoved) {
+                const recheckAfterRestore = yield* loadThread(scope).pipe(Effect.option);
+                const stillPointingAtOldWorktree =
+                  Option.isNone(recheckAfterRestore) ||
+                  recheckAfterRestore.value.thread.worktreePath === worktreePath;
+                if (stillPointingAtOldWorktree) {
+                  clearWorktreeFailed = yield* threadManagement
+                    .dispatch({
+                      type: "thread.metadata.update",
+                      commandId: CommandId.make(`${landCommandId}:clear-worktree`),
+                      threadId: scope.thread.threadId,
+                      expectedWorktreePath: worktreePath,
+                      worktreePath: null,
+                      branch: primaryMerged.result.targetBranch,
+                    })
+                    .pipe(
+                      Effect.provideService(PendingWorktreeClear, true),
+                      Effect.as(false),
+                      Effect.catchCause((cause) => {
+                        const detail = errorMessage(Cause.squash(cause));
+                        warnings.push(
+                          `Worktree removed, but clearing thread worktree metadata failed (${detail}).`,
+                        );
+                        return Effect.logWarning(
+                          "worktree land failed to clear thread worktree metadata after removal",
+                          {
+                            threadId: scope.thread.threadId,
+                            worktreePath,
+                            detail,
+                          },
+                        ).pipe(Effect.as(true));
+                      }),
+                    );
+                }
+              }
+
+              if (!worktreeRestoreFailed && !clearWorktreeFailed) {
+                yield* threadManagement
+                  .dispatch({
+                    type: "message.dispatch",
+                    commandId: continuationCommandId,
+                    threadId: scope.thread.threadId,
+                    messageId: continuationMessageId,
+                    text: buildContinuationText(),
+                    attachments: [],
+                    dispatchMode: { type: "queue_after_active" },
+                    createdBy: "agent",
+                    creationSource: "server",
+                  })
+                  .pipe(
+                    Effect.catchCause((cause) => {
+                      const detail = errorMessage(Cause.squash(cause));
+                      warnings.push(
+                        `Worktree landed, but scheduling the continuation turn failed (${detail}).`,
+                      );
+                      return Effect.logWarning(
+                        "worktree land failed to schedule continuation after detach",
+                        {
+                          threadId: scope.thread.threadId,
+                          worktreePath,
+                          detail,
+                        },
+                      );
+                    }),
+                  );
+              }
+            }
+
             const refreshRoots = [
               ...new Set(mergedRepos.map((entry) => entry.target.repositoryPath)),
             ];
@@ -1667,7 +1794,6 @@ const make = Effect.gen(function* () {
               { discard: true },
             );
 
-            const allBranchesDeleted = repoResults.every((repo) => repo.branchDeleted);
             const cleanupWarning = warnings.length === 0 ? undefined : warnings.join(" ");
             return {
               landed: true,
@@ -1681,7 +1807,7 @@ const make = Effect.gen(function* () {
               ...(taskFolder === null ? {} : { repositories: repoResults }),
               note:
                 cleanupWarning === undefined
-                  ? `Landed '${primaryMerged.target.sourceBranch}' into '${primaryMerged.result.targetBranch}' using '${strategy}', detached the thread session, removed the linked worktree, and deleted the merged local branch.`
+                  ? `Landed '${primaryMerged.target.sourceBranch}' into '${primaryMerged.result.targetBranch}' using '${strategy}', detached the thread session, removed the linked worktree, deleted the merged local branch, and queued a continuation turn.`
                   : `Landed '${primaryMerged.target.sourceBranch}' into '${primaryMerged.result.targetBranch}' using '${strategy}', with cleanup warnings: ${cleanupWarning}`,
             } satisfies WorktreeMcpLandResult;
           }),

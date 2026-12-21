@@ -31,6 +31,7 @@ import {
   OrchestratorProjectionError,
 } from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -131,6 +132,7 @@ interface HarnessOptions {
   readonly deleteLocalBranchFails?: boolean;
   readonly createWorktreeGate?: Effect.Effect<void>;
   readonly existsFails?: boolean;
+  readonly threadLaunches?: Partial<ThreadLaunchService.ThreadLaunchService["Service"]>;
 }
 
 const makeHarness = (options: HarnessOptions = {}) => {
@@ -398,6 +400,9 @@ const makeHarness = (options: HarnessOptions = {}) => {
           : [
               Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)(options.providerSessions),
             ]),
+        ...(options.threadLaunches === undefined
+          ? []
+          : [Layer.mock(ThreadLaunchService.ThreadLaunchService)(options.threadLaunches)]),
         Layer.mock(TerminalManager.TerminalManager)({
           closeOnSettle,
           ...options.terminalManager,
@@ -430,6 +435,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
     scope,
     listRefs,
     dispatch,
+    getThreadRecords,
     refreshAfterCheckout,
     fetchWorktreeBaseCommit,
     createWorktree,
@@ -991,6 +997,16 @@ describe("harpia_worktree_land", () => {
             branch: "main",
           }),
         );
+        expect(harness.dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "message.dispatch",
+            threadId,
+            createdBy: "agent",
+            creationSource: "server",
+            dispatchMode: { type: "queue_after_active" },
+            text: expect.stringContaining("Worktree landed: merged 'feat/land-me' into 'main'"),
+          }),
+        );
         expect(harness.removeWorktree).toHaveBeenCalledWith({
           cwd: workspaceRoot,
           path: "/worktrees/project/feat-land-me",
@@ -1462,7 +1478,158 @@ describe("harpia_worktree_land", () => {
             worktreePath: null,
           }),
         );
+        expect(harness.dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "message.dispatch",
+            threadId,
+            createdBy: "agent",
+            creationSource: "server",
+            dispatchMode: { type: "queue_after_active" },
+            text: expect.stringContaining("EBUSY"),
+          }),
+        );
       });
     },
+  );
+
+  it.effect(
+    "atomically swaps to a required worktree via ensureRequiredWorktreeForThread before dispatching continuation",
+    () =>
+      Effect.gen(function* () {
+        const order: Array<string> = [];
+        let currentWorktreePath: string | null = "/worktrees/project/feat-custom-cont";
+        const ensureRequiredWorktreeForThread = vi.fn(() => {
+          order.push("ensure-required-worktree");
+          currentWorktreePath = "/worktrees/project/harpia-fresh";
+          return Effect.void;
+        });
+        const harness = makeHarness({
+          thread: {
+            branch: "feat/custom-cont",
+            worktreePath: "/worktrees/project/feat-custom-cont",
+          },
+          currentBranch: "feat/custom-cont",
+          setupScript: "no-script",
+          threadLaunches: {
+            ensureRequiredWorktreeForThread,
+          },
+        });
+        const originalGetThreadRecords = harness.getThreadRecords.getMockImplementation()!;
+        harness.getThreadRecords.mockImplementation(
+          (...args: Parameters<typeof originalGetThreadRecords>) =>
+            Effect.gen(function* () {
+              const record = yield* originalGetThreadRecords(...args);
+              return {
+                ...record,
+                thread: { ...record.thread, worktreePath: currentWorktreePath },
+              };
+            }).pipe(Effect.orDie),
+        );
+        const originalDispatch = harness.dispatch.getMockImplementation()!;
+        harness.dispatch.mockImplementation((command: unknown) => {
+          order.push((command as { readonly type: string }).type);
+          return originalDispatch(command as never);
+        });
+        const result = yield* runLand(harness, {
+          targetBranch: "main",
+          continuationPrompt: "Run the release checklist on main.",
+        });
+        expect(result.landed).toBe(true);
+        expect(ensureRequiredWorktreeForThread).toHaveBeenCalledWith(
+          expect.objectContaining({
+            threadId,
+            createdBy: "agent",
+            replaceWorktreePath: "/worktrees/project/feat-custom-cont",
+          }),
+        );
+        expect(order).toEqual([
+          "thread.worktree.landed",
+          "ensure-required-worktree",
+          "message.dispatch",
+        ]);
+        expect(harness.dispatch).not.toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "thread.metadata.update",
+            worktreePath: null,
+          }),
+        );
+        expect(harness.dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "message.dispatch",
+            threadId,
+            createdBy: "agent",
+            creationSource: "server",
+            text: expect.stringContaining("Run the release checklist on main."),
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "skips continuation dispatch when ensureRequiredWorktreeForThread fails on a required-isolation project",
+    () =>
+      Effect.gen(function* () {
+        const harness = makeHarness({
+          thread: {
+            branch: "feat/restore-fail",
+            worktreePath: "/worktrees/project/feat-restore-fail",
+          },
+          currentBranch: "feat/restore-fail",
+          setupScript: "no-script",
+          threadLaunches: {
+            ensureRequiredWorktreeForThread: () =>
+              Effect.fail(
+                new ThreadManagementService.ThreadManagementWorktreeRestoreError({
+                  threadId,
+                  cause: new Error("disk full"),
+                }),
+              ),
+          },
+        });
+        const result = yield* runLand(harness, { targetBranch: "main" });
+        expect(result.landed).toBe(true);
+        expect(result.cleanupWarning).toContain("disk full");
+        expect(harness.dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "thread.metadata.update",
+            worktreePath: null,
+            branch: "main",
+          }),
+        );
+        expect(harness.dispatch).not.toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "message.dispatch",
+          }),
+        );
+      }),
+  );
+
+  it.effect("skips continuation dispatch when clearing worktree metadata fails after removal", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        thread: {
+          branch: "feat/clear-fail",
+          worktreePath: "/worktrees/project/feat-clear-fail",
+        },
+        currentBranch: "feat/clear-fail",
+        setupScript: "no-script",
+      });
+      const originalDispatch = harness.dispatch.getMockImplementation()!;
+      harness.dispatch.mockImplementation((command: unknown) => {
+        const typed = command as { readonly type: string };
+        if (typed.type === "thread.metadata.update") {
+          return Effect.fail("metadata update rejected") as never;
+        }
+        return originalDispatch(command as never);
+      });
+      const result = yield* runLand(harness, { targetBranch: "main" });
+      expect(result.landed).toBe(true);
+      expect(result.cleanupWarning).toContain("metadata update rejected");
+      expect(harness.dispatch).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "message.dispatch",
+        }),
+      );
+    }),
   );
 });
