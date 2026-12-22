@@ -5,8 +5,10 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Exit from "effect/Exit";
 import * as ExitRuntime from "effect/Exit";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Redactable from "effect/Redactable";
 import * as References from "effect/References";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
@@ -128,6 +130,18 @@ export interface OtlpTraceRecord extends BaseTraceRecord {
 
 export type TraceRecord = EffectTraceRecord | OtlpTraceRecord;
 
+export interface ErrorLogRecord {
+  readonly type: "error-log";
+  readonly timestamp: string;
+  readonly level: "Error" | "Fatal";
+  readonly message: unknown;
+  readonly cause?: string;
+  readonly annotations?: Readonly<Record<string, unknown>>;
+  readonly fiberId: number;
+}
+
+export type ErrorRecord = EffectTraceRecord | ErrorLogRecord;
+
 function isStructuralTag(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -173,19 +187,24 @@ export interface TraceSinkFlushStats {
   readonly durationMs: number;
 }
 
-export interface TraceSink {
+export interface NdjsonSink<TRecord> {
   readonly filePath: string;
-  push: (record: TraceRecord) => void;
+  push: (record: TRecord) => void;
   flush: Effect.Effect<void>;
   /** Appends buffered records synchronously, for process exit where async writes never land. */
   flushSync: () => void;
   close: () => Effect.Effect<void>;
 }
 
+export type TraceSink = NdjsonSink<TraceRecord>;
+export type ErrorSink = NdjsonSink<ErrorRecord>;
+
 export interface LocalFileTracerOptions extends TraceSinkOptions {
   readonly sampleRoutineSpans?: boolean;
   readonly delegate?: Tracer.Tracer;
   readonly sink?: TraceSink;
+  /** Called for every span ending in a non-interrupt Failure or Die, even if unsampled. */
+  readonly onError?: (record: EffectTraceRecord) => void;
 }
 
 type OtlpSpan = OtlpTracer.ScopeSpan["spans"][number];
@@ -234,7 +253,7 @@ function enterNode(value: object, state: NormalizeState): string | undefined {
   return undefined;
 }
 
-function normalizeJsonValue(value: unknown, state: NormalizeState): unknown {
+function normalizeJsonValue(value: unknown, state: NormalizeState, allowRedact = true): unknown {
   if (
     value === null ||
     value === undefined ||
@@ -249,6 +268,20 @@ function normalizeJsonValue(value: unknown, state: NormalizeState): unknown {
   }
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString();
+  }
+  if (allowRedact && Redactable.isRedactable(value)) {
+    const marker = enterNode(value, state);
+    if (marker) {
+      return marker;
+    }
+    try {
+      const redacted = Redactable.redact(value);
+      if (redacted !== value) {
+        return normalizeJsonValue(redacted, state, false);
+      }
+    } finally {
+      state.seen.delete(value);
+    }
   }
   if (value instanceof Error) {
     return {
@@ -422,7 +455,7 @@ const URL_CREDENTIAL_PARAMS = /(^|[?&"\s])(wsTicket|dpop)=[^&#"\\\s]*/g;
 const redactUrlCredentials = (text: string) =>
   text.replace(URL_CREDENTIAL_PARAMS, "$1$2=<redacted>");
 
-export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: TraceSinkOptions) {
+const makeNdjsonSink = Effect.fn("makeNdjsonSink")(function* <TRecord>(options: TraceSinkOptions) {
   const sink = yield* makeAsyncRotatingFileSink({
     filePath: options.filePath,
     maxBytes: options.maxBytes,
@@ -523,7 +556,7 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
       // Cancelled OS writes still finish; await completion before rotation or finalizer drain.
       Effect.uninterruptible,
       Effect.withTracerEnabled(false),
-      // Drop the ended makeTraceSink parent span so timed-fiber logs cannot accumulate on it.
+      // Drop the ended sink parent span so timed-fiber logs cannot accumulate on it.
       Effect.updateContext(Context.omit(Tracer.ParentSpan)<never>),
     );
 
@@ -580,8 +613,53 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
       }
     },
     close: () => flush,
-  } satisfies TraceSink;
+  } satisfies NdjsonSink<TRecord>;
 });
+
+export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: TraceSinkOptions) {
+  return yield* makeNdjsonSink<TraceRecord>(options);
+});
+
+export const makeErrorSink = Effect.fn("makeErrorSink")(function* (options: TraceSinkOptions) {
+  return yield* makeNdjsonSink<ErrorRecord>(options);
+});
+
+/** Writes Error/Fatal log records (including DefectReporter defects) to a dedicated rotating error sink. */
+export function makeErrorFileLogger(sink: ErrorSink): Logger.Logger<unknown, void> {
+  return Logger.make((options) => {
+    if (options.logLevel !== "Error" && options.logLevel !== "Fatal") {
+      return;
+    }
+    try {
+      const cause = redactCauseCredentials(options.cause);
+      const causeText =
+        cause.reasons.length === 0 || Cause.hasInterruptsOnly(cause)
+          ? undefined
+          : Cause.pretty(cause);
+      const annotations = options.fiber.getRef(References.CurrentLogAnnotations);
+      const normalizedAnnotations =
+        Object.keys(annotations).length > 0
+          ? truncateTraceAttributes(compactTraceAttributes(annotations))
+          : undefined;
+      const state: NormalizeState = {
+        seen: new WeakSet(),
+        remainingNodes: TRACE_ATTRIBUTE_MAX_NODES,
+      };
+      const message = truncateNestedValue(normalizeJsonValue(options.message, state));
+      sink.push({
+        type: "error-log",
+        timestamp: options.date.toISOString(),
+        level: options.logLevel,
+        message,
+        ...(causeText !== undefined ? { cause: causeText } : {}),
+        ...(normalizedAnnotations !== undefined ? { annotations: normalizedAnnotations } : {}),
+        fiberId: options.fiber.id,
+      });
+    } catch {
+      return;
+    }
+  });
+}
 
 // Effect's HTTP errors, including failed upgrades, put the request URL in their message.
 export function redactCauseCredentials(cause: Cause.Cause<unknown>): Cause.Cause<unknown> {
@@ -640,16 +718,19 @@ class LocalFileSpan implements Tracer.Span {
   private readonly delegate: Tracer.Span;
   private readonly sampleRoutineSpans: boolean;
   private readonly push: (record: EffectTraceRecord) => void;
+  private readonly onError: ((record: EffectTraceRecord) => void) | undefined;
 
   constructor(
     options: Parameters<Tracer.Tracer["span"]>[0],
     delegate: Tracer.Span,
     push: (record: EffectTraceRecord) => void,
     sampleRoutineSpans: boolean,
+    onError?: (record: EffectTraceRecord) => void,
   ) {
     this.delegate = delegate;
     this.sampleRoutineSpans = sampleRoutineSpans;
     this.push = push;
+    this.onError = onError;
     this.name = delegate.name;
     this.spanId = delegate.spanId;
     this.traceId = delegate.traceId;
@@ -677,8 +758,17 @@ class LocalFileSpan implements Tracer.Span {
     };
     this.delegate.end(endTime, redactExitCredentials(traceExit));
 
-    if (this.sampled && !(this.sampleRoutineSpans && this.isDroppableRoutine(endTime, traceExit))) {
-      this.push(spanToTraceRecord(this));
+    const shouldWriteTrace =
+      this.sampled && !(this.sampleRoutineSpans && this.isDroppableRoutine(endTime, traceExit));
+    const shouldWriteError =
+      this.onError !== undefined &&
+      ExitRuntime.isFailure(traceExit) &&
+      !Cause.hasInterruptsOnly(traceExit.cause);
+
+    if (shouldWriteTrace || shouldWriteError) {
+      const record = spanToTraceRecord(this);
+      if (shouldWriteTrace) this.push(record);
+      if (shouldWriteError) this.onError!(record);
     }
   }
 
@@ -745,6 +835,7 @@ export const makeLocalFileTracer = Effect.fn("makeLocalFileTracer")(function* (
         delegate.span(spanOptions),
         sink.push,
         options.sampleRoutineSpans === true,
+        options.onError,
       );
     },
     ...(delegate.context ? { context: delegate.context } : {}),

@@ -139,6 +139,7 @@ export function makeReplayServerConfig(
       logsDir,
       serverLogPath: path.join(logsDir, "server.log"),
       serverTracePath: path.join(logsDir, "server.trace.ndjson"),
+      serverErrorsPath: path.join(logsDir, "server.errors.ndjson"),
       providerLogsDir,
       providerEventLogPath: path.join(providerLogsDir, "events.log"),
       terminalLogsDir,

@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
+import * as Redactable from "effect/Redactable";
 import * as Ref from "effect/Ref";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
@@ -17,8 +18,11 @@ import * as Tracer from "effect/Tracer";
 import {
   compactTraceAttributes,
   errorTag,
+  makeErrorFileLogger,
+  makeErrorSink,
   makeLocalFileTracer,
   makeTraceSink,
+  type ErrorRecord,
   type TraceRecord,
   OtlpHeadersFromString,
 } from "./observability.ts";
@@ -154,16 +158,30 @@ describe("observability", () => {
     const set = new Set<unknown>();
     set.add(set);
 
+    const makeCloningRedactable = (label: string): Record<string, unknown> => ({
+      label,
+      [Redactable.symbolRedactable]: () => makeCloningRedactable("<redacted>"),
+    });
+
+    const cycleA: Record<PropertyKey, unknown> = { name: "a" };
+    const cycleB: Record<PropertyKey, unknown> = { name: "b", ref: cycleA };
+    cycleA[Redactable.symbolRedactable] = () => cycleB;
+    cycleB[Redactable.symbolRedactable] = () => cycleA;
+
     assert.deepStrictEqual(
       compactTraceAttributes({
         array,
         map,
         set,
+        cloning: makeCloningRedactable("secret"),
+        cycle: cycleA,
       }),
       {
         array: ["alpha", "[Circular]"],
         map: { self: "[Circular]" },
         set: ["[Circular]"],
+        cloning: { label: "<redacted>" },
+        cycle: { name: "b", ref: "[Circular]" },
       },
     );
   });
@@ -398,6 +416,144 @@ describe("observability", () => {
           true,
         );
       }),
+    );
+  });
+
+  it.layer(NodeServices.layer)("dedicated error log sink and logger", (it) => {
+    it.effect(
+      "mirrors Failure and Die spans to onError while ignoring Success and Interrupted spans",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const tempDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "harpia-error-log-test-",
+          });
+          const tracePath = path.join(tempDir, "server.trace.ndjson");
+          const errorsPath = path.join(tempDir, "server.errors.ndjson");
+
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const errorSink = yield* makeErrorSink({
+                filePath: errorsPath,
+                maxBytes: 1024 * 1024,
+                maxFiles: 3,
+                batchWindowMs: 5,
+              });
+              const tracer = yield* makeLocalFileTracer({
+                filePath: tracePath,
+                maxBytes: 1024 * 1024,
+                maxFiles: 3,
+                batchWindowMs: 5,
+                onError: errorSink.push,
+              });
+
+              const program = Effect.gen(function* () {
+                yield* Effect.void.pipe(Effect.withSpan("ok-span"));
+                yield* Effect.fail("boom-typed").pipe(
+                  Effect.withSpan("failed-span"),
+                  Effect.ignore,
+                );
+                yield* Effect.die(new Error("boom-defect")).pipe(
+                  Effect.withSpan("defect-span"),
+                  Effect.catchDefect(() => Effect.void),
+                );
+                const fiber = yield* Effect.never.pipe(
+                  Effect.withSpan("interrupted-span"),
+                  Effect.forkChild,
+                );
+                yield* Fiber.interrupt(fiber);
+              });
+
+              yield* program.pipe(Effect.provideService(Tracer.Tracer, tracer));
+            }),
+          );
+
+          const raw = yield* fs.readFileString(errorsPath);
+          const records = raw
+            .trim()
+            .split("\n")
+            .filter((line) => line.length > 0)
+            .map((line) => JSON.parse(line) as ErrorRecord);
+
+          const spanNames = records
+            .filter((record) => record.type === "effect-span")
+            .map((record) => record.name);
+          assert.deepStrictEqual(spanNames, ["failed-span", "defect-span"]);
+        }),
+    );
+
+    it.effect(
+      "writes Error and Fatal logs with credential and Redactable redaction while skipping Info/Warning",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const tempDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "harpia-error-logger-test-",
+          });
+          const errorsPath = path.join(tempDir, "server.errors.ndjson");
+
+          const redactableSecret = {
+            token: "SECRET_TOKEN_XYZ",
+            [Redactable.symbolRedactable]: () => "redacted-payload",
+          };
+          const throwingRedactable = {
+            [Redactable.symbolRedactable]: () => {
+              throw new Error("redactor exploded");
+            },
+          };
+
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const errorSink = yield* makeErrorSink({
+                filePath: errorsPath,
+                maxBytes: 1024 * 1024,
+                maxFiles: 3,
+                batchWindowMs: 5,
+              });
+              const loggerLayer = Logger.layer([makeErrorFileLogger(errorSink)], {
+                mergeWithExisting: false,
+              });
+
+              yield* Effect.gen(function* () {
+                yield* Effect.logInfo("ignore-info");
+                yield* Effect.logWarning("ignore-warning");
+                yield* Effect.logError(
+                  "request failed",
+                  redactableSecret,
+                  Cause.die(new Error("GET /ws?wsTicket=ticket-123&dpop=proof-456")),
+                );
+                yield* Effect.logError(throwingRedactable);
+                yield* Effect.logFatal("fatal crash");
+              }).pipe(Effect.provide(loggerLayer));
+            }),
+          );
+
+          const raw = yield* fs.readFileString(errorsPath);
+          assert.notInclude(raw, "ticket-123");
+          assert.notInclude(raw, "proof-456");
+          assert.notInclude(raw, "SECRET_TOKEN_XYZ");
+          assert.include(raw, "wsTicket=<redacted>&dpop=<redacted>");
+          assert.include(raw, "redacted-payload");
+
+          const records = raw
+            .trim()
+            .split("\n")
+            .filter((line) => line.length > 0)
+            .map((line) => JSON.parse(line) as ErrorRecord);
+
+          assert.strictEqual(records.length, 2);
+          assert.strictEqual(records[0]?.type, "error-log");
+          if (records[0]?.type === "error-log") {
+            assert.strictEqual(records[0].level, "Error");
+            assert.include(records[0].cause ?? "", "wsTicket=<redacted>&dpop=<redacted>");
+          }
+          assert.strictEqual(records[1]?.type, "error-log");
+          if (records[1]?.type === "error-log") {
+            assert.strictEqual(records[1].level, "Fatal");
+          }
+        }),
     );
   });
 });

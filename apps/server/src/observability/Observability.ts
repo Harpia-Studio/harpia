@@ -1,6 +1,6 @@
 import * as HostProcess from "@harpia/shared/HostProcess";
 import * as HttpObservability from "@harpia/shared/httpObservability";
-import { makeLocalFileTracer, makeTraceSink } from "@harpia/shared/observability";
+import { makeErrorSink, makeLocalFileTracer, makeTraceSink } from "@harpia/shared/observability";
 import * as SharedObservability from "@harpia/shared/observability";
 import * as OtelEnvironment from "@harpia/shared/otelEnvironment";
 import * as Effect from "effect/Effect";
@@ -18,6 +18,9 @@ import * as ServerLogger from "../serverLogger.ts";
 import * as BrowserTraceCollector from "./BrowserTraceCollector.ts";
 import * as HeapAttribution from "./HeapAttribution.ts";
 import * as OtlpExportFailures from "./OtlpExportFailures.ts";
+
+const SERVER_ERRORS_MAX_BYTES = 5 * 1024 * 1024;
+const SERVER_ERRORS_MAX_FILES = 5;
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
@@ -37,6 +40,21 @@ export const layer = Layer.unwrap(
       Layer.succeed(Statement.SpanPropagationEnabled, true),
       HttpObservability.layer,
     );
+
+    const errorSink = yield* makeErrorSink({
+      filePath: config.serverErrorsPath,
+      maxBytes: SERVER_ERRORS_MAX_BYTES,
+      maxFiles: SERVER_ERRORS_MAX_FILES,
+      batchWindowMs: config.traceBatchWindowMs,
+      onFlush: (stats) =>
+        attribution.record({
+          component: "server-errors",
+          operation: "append",
+          logicalWriteBytes: stats.logicalWriteBytes,
+          count: stats.count,
+          durationMs: stats.durationMs,
+        }),
+    });
 
     const layerTracer = Layer.unwrap(
       Effect.gen(function* () {
@@ -71,6 +89,7 @@ export const layer = Layer.unwrap(
           maxFiles: config.traceMaxFiles,
           batchWindowMs: config.traceBatchWindowMs,
           sink,
+          onError: errorSink.push,
           sampleRoutineSpans,
           ...(delegate ? { delegate } : {}),
         });
@@ -104,7 +123,12 @@ export const layer = Layer.unwrap(
 
     return layerOtelWarnings.pipe(
       Layer.provideMerge(
-        Layer.mergeAll(ServerLogger.layer, layerTraceReferences, layerTracer, metricsLayer),
+        Layer.mergeAll(
+          ServerLogger.makeLayer(errorSink),
+          layerTraceReferences,
+          layerTracer,
+          metricsLayer,
+        ),
       ),
       Layer.provide(
         OtelEnvironment.layerResourceAttributes(config.otelEnvironment.resourceAttributes),

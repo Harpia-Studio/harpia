@@ -49,34 +49,44 @@ function prettyCauseFields(value: unknown): unknown {
   return changed ? Object.create(prototype, descriptors) : value;
 }
 
-export const layer = Effect.gen(function* () {
-  const config = yield* ServerConfig.ServerConfig;
-  const hostName = yield* HostProcess.Hostname;
-  const layerMinimumLogLevel = Layer.succeed(References.MinimumLogLevel, config.logLevel);
+export const makeLayer = (errorSink?: SharedObservability.ErrorSink) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const hostName = yield* HostProcess.Hostname;
+      const layerMinimumLogLevel = Layer.succeed(References.MinimumLogLevel, config.logLevel);
 
-  const logs = config.otlpLogsExport;
-  const otlpLogger =
-    config.otlpLogsUrl === undefined
-      ? undefined
-      : OtlpLogger.make({
-          url: config.otlpLogsUrl,
-          exportInterval: `${logs.exportIntervalMs} millis`,
-          headers: logs.headers,
-          resource: ServerConfig.otlpResource(config, hostName),
-        }).pipe(Effect.map(redactingCredentials));
+      const logs = config.otlpLogsExport;
+      const otlpLogger =
+        config.otlpLogsUrl === undefined
+          ? undefined
+          : OtlpLogger.make({
+              url: config.otlpLogsUrl,
+              exportInterval: `${logs.exportIntervalMs} millis`,
+              headers: logs.headers,
+              resource: ServerConfig.otlpResource(config, hostName),
+            }).pipe(Effect.map(redactingCredentials));
 
-  // Logger.layer replaces the whole set; name every logger here.
-  // OTLP includes traced messages as log records, so also using tracerLogger would duplicate in-span exports.
-  const layerLogger = Logger.layer(
-    otlpLogger === undefined
-      ? [consolePretty(), Logger.tracerLogger]
-      : [consolePretty(), otlpLogger],
-    { mergeWithExisting: false },
-  ).pipe(
-    Layer.provide(OtlpExporter.layerFlusher),
-    Layer.provide(OtlpExportFailures.layer("logs")),
-    Layer.provide(SharedObservability.layerOtlpSerialization(logs.protocol)),
+      const errorLogger =
+        errorSink === undefined ? undefined : SharedObservability.makeErrorFileLogger(errorSink);
+
+      // Logger.layer replaces the whole set; name every logger here.
+      // OTLP includes traced messages as log records, so also using tracerLogger would duplicate in-span exports.
+      const layerLogger = Logger.layer(
+        [
+          consolePretty(),
+          ...(otlpLogger === undefined ? [Logger.tracerLogger] : [otlpLogger]),
+          ...(errorLogger === undefined ? [] : [errorLogger]),
+        ],
+        { mergeWithExisting: false },
+      ).pipe(
+        Layer.provide(OtlpExporter.layerFlusher),
+        Layer.provide(OtlpExportFailures.layer("logs")),
+        Layer.provide(SharedObservability.layerOtlpSerialization(logs.protocol)),
+      );
+
+      return Layer.mergeAll(layerLogger, layerMinimumLogLevel);
+    }),
   );
 
-  return Layer.mergeAll(layerLogger, layerMinimumLogLevel);
-}).pipe(Layer.unwrap);
+export const layer = makeLayer();
