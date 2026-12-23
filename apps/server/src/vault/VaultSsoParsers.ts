@@ -266,7 +266,7 @@ export function isUrlAllowedByOrigins(url: string, allowedOrigins: ReadonlyArray
 }
 
 const AWS_REGION_HOST_PATTERNS: ReadonlyArray<RegExp> = [
-  /^(?:device|oidc|portal)\.sso\.([a-z]{2}(?:-[a-z]+)+-\d+)\.amazonaws\.com$/i,
+  /^(?:(?:device|portal)\.sso|oidc)\.([a-z]{2}(?:-[a-z]+)+-\d+)\.amazonaws\.com$/i,
   /^([a-z]{2}(?:-[a-z]+)+-\d+)\.signin\.aws(?:\.amazon\.com)?$/i,
 ];
 

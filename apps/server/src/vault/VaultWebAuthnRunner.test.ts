@@ -55,6 +55,7 @@ interface FakeBrowserHarness {
 function createFakeHttpBrowserHarness(options: {
   readonly onPasskeyTrigger?: () => string;
   readonly throwOnStepContaining?: { readonly selector: string; readonly errorMessage: string };
+  readonly revealHtmlAfterPolls?: number;
 }): FakeBrowserHarness {
   const state = {
     closed: false,
@@ -65,9 +66,20 @@ function createFakeHttpBrowserHarness(options: {
 
   let currentUrl = "about:blank";
   let currentHtml = "";
+  let pollsSinceNavigation = 0;
   const formValues = new Map<string, string>();
   let routeHandler: ((route: Route) => Promise<void> | void) | null = null;
   const mainFrame = { name: () => "" };
+
+  const visibleHtml = (): string => {
+    if (
+      options.revealHtmlAfterPolls !== undefined &&
+      pollsSinceNavigation < options.revealHtmlAfterPolls
+    ) {
+      return '<div id="root">Loading...</div>';
+    }
+    return currentHtml;
+  };
 
   const runRouteGuard = async (targetUrl: string): Promise<boolean> => {
     if (routeHandler === null) return true;
@@ -125,6 +137,7 @@ function createFakeHttpBrowserHarness(options: {
       }
       currentUrl = nextUrl;
       currentHtml = await response.text();
+      pollsSinceNavigation = 0;
       formValues.clear();
       return;
     }
@@ -132,28 +145,38 @@ function createFakeHttpBrowserHarness(options: {
   };
 
   const matchSelectorInHtml = (selector: string): boolean => {
-    if (selector === "body") return currentHtml.length > 0;
+    const html = visibleHtml();
+    if (selector === "body") return html.length > 0;
     const nameMatch = /\[name="([^"]+)"\]/.exec(selector);
     if (nameMatch?.[1] !== undefined) {
-      return currentHtml.includes(`name="${nameMatch[1]}"`);
+      return html.includes(`name="${nameMatch[1]}"`);
+    }
+    if (selector.includes('input#awsui-input-0:not([type="password"])')) {
+      return html.includes('id="awsui-input-0"') && !html.includes('type="password"');
+    }
+    if (selector === 'input[type="password"]') {
+      return html.includes('type="password"');
+    }
+    if (selector === 'input[id^="awsui-input-"][type="text"]') {
+      return html.includes('id="awsui-input-') && html.includes('type="text"');
     }
     const idMatch = /#([A-Za-z0-9_-]+)/.exec(selector);
     if (idMatch?.[1] !== undefined) {
-      return currentHtml.includes(`id="${idMatch[1]}"`);
+      return html.includes(`id="${idMatch[1]}"`);
     }
     const testIdMatch = /\[data-testid="([^"]+)"\]/.exec(selector);
     if (testIdMatch?.[1] !== undefined) {
-      return currentHtml.includes(`data-testid="${testIdMatch[1]}"`);
+      return html.includes(`data-testid="${testIdMatch[1]}"`);
     }
     const srcMatch = /iframe\[src\*="([^"]+)"\]/.exec(selector);
     if (srcMatch?.[1] !== undefined) {
-      return currentHtml.includes("<iframe") && currentHtml.includes(srcMatch[1]);
+      return html.includes("<iframe") && html.includes(srcMatch[1]);
     }
     if (selector === "[data-captcha]") {
-      return currentHtml.includes("data-captcha");
+      return html.includes("data-captcha");
     }
     if (selector === 'button[type="submit"]') {
-      return currentHtml.includes('type="submit"');
+      return html.includes('type="submit"');
     }
     return false;
   };
@@ -163,6 +186,8 @@ function createFakeHttpBrowserHarness(options: {
     if (nameMatch?.[1] !== undefined) return nameMatch[1];
     const idMatch = /#([A-Za-z0-9_-]+)/.exec(selector);
     if (idMatch?.[1] !== undefined) return idMatch[1];
+    const htmlIdMatch = /<input[^>]*id="([^"]+)"/i.exec(visibleHtml());
+    if (htmlIdMatch?.[1] !== undefined) return htmlIdMatch[1];
     return selector;
   };
 
@@ -181,7 +206,10 @@ function createFakeHttpBrowserHarness(options: {
       .trim();
 
   const page = {
-    url: () => currentUrl,
+    url: () => {
+      pollsSinceNavigation += 1;
+      return currentUrl;
+    },
     mainFrame: () => mainFrame,
     route: async (_pattern: string, handler: (route: Route) => Promise<void> | void) => {
       routeHandler = handler;
@@ -194,7 +222,7 @@ function createFakeHttpBrowserHarness(options: {
         first: () => api,
         count: async () => (matchSelectorInHtml(selector) ? 1 : 0),
         isVisible: async () => matchSelectorInHtml(selector),
-        innerText: async () => stripHtmlToText(currentHtml),
+        innerText: async () => stripHtmlToText(visibleHtml()),
         fill: async (value: string) => {
           if (
             options.throwOnStepContaining !== undefined &&
@@ -419,6 +447,61 @@ function startLocalFixtureServer(handlers: {
       );
       return;
     }
+    if (req.method === "GET" && url === "/aws-spa-user") {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(
+        '<form action="/aws-spa-user" method="post"><input id="awsui-input-0" type="text" /><button data-testid="test-primary-button" type="submit">Next</button></form>',
+      );
+      return;
+    }
+    if (req.method === "POST" && url === "/aws-spa-user") {
+      const form = await readForm(req);
+      received.username = form.get("awsui-input-0");
+      res.writeHead(302, { location: "/aws-spa-pass" });
+      res.end();
+      return;
+    }
+    if (req.method === "GET" && url === "/aws-spa-pass") {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(
+        '<form action="/aws-spa-pass" method="post"><input id="awsui-input-0" type="password" /><button data-testid="test-primary-button" type="submit">Sign in</button></form>',
+      );
+      return;
+    }
+    if (req.method === "POST" && url === "/aws-spa-pass") {
+      const form = await readForm(req);
+      received.password = form.get("awsui-input-0");
+      res.writeHead(302, { location: "/aws-spa-totp" });
+      res.end();
+      return;
+    }
+    if (req.method === "GET" && url === "/aws-spa-totp") {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(
+        '<form action="/aws-spa-totp" method="post"><input id="awsui-input-0" type="text" /><button data-testid="test-primary-button" type="submit">Verify</button></form>',
+      );
+      return;
+    }
+    if (req.method === "POST" && url === "/aws-spa-totp") {
+      const form = await readForm(req);
+      received.totp = form.get("awsui-input-0");
+      if (
+        handlers.totpSecret !== undefined &&
+        received.totp !== generateTotp(handlers.totpSecret)
+      ) {
+        res.writeHead(401, { "content-type": "text/html" });
+        res.end("<p>Invalid TOTP</p>");
+        return;
+      }
+      res.writeHead(302, { location: "/confirm" });
+      res.end();
+      return;
+    }
+    if (req.method === "GET" && url.startsWith("/unrecognized")) {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end("<h1>Custom interstitial</h1><p>Nothing automated here</p>");
+      return;
+    }
     res.writeHead(404);
     res.end("Not found");
   });
@@ -476,6 +559,7 @@ function makeTestLayers(options: {
   readonly initialSignCounter?: number;
   readonly allowLoopbackHttpForTest?: boolean;
   readonly webCredentialAllowedOrigins?: ReadonlyArray<string>;
+  readonly idleStepTimeoutMs?: number;
 }) {
   const audits: Array<VaultSsoAuditEntryInput> = [];
   const signCounterUpdates: Array<{ readonly id: VaultPasskeyId; readonly signCounter: number }> =
@@ -526,6 +610,9 @@ function makeTestLayers(options: {
       : layerWithOptions({
           allowLoopbackHttpForTest: options.allowLoopbackHttpForTest ?? true,
           stepTimeoutMs: 2_000,
+          ...(options.idleStepTimeoutMs !== undefined
+            ? { idleStepTimeoutMs: options.idleStepTimeoutMs }
+            : {}),
           totalTimeoutMs: 5_000,
         });
 
@@ -747,6 +834,90 @@ describe("VaultWebAuthnRunner", () => {
             assert.include(failure.detail, "[REDACTED:PRIVATE_KEY]");
           }
         }
+      }),
+  );
+
+  it.live(
+    "waits for delayed SPA hydration and advances through Cloudscape awsui-input-0 username, password, and TOTP steps",
+    () =>
+      Effect.gen(function* () {
+        const totpSecret = "JBSWY3DPEHPK3PXP";
+        const fixture = yield* Effect.promise(() =>
+          startLocalFixtureServer({
+            expectedUsername: "dev@example.com",
+            expectedPassword: "S3cr3t-Passw0rd!",
+            totpSecret,
+          }),
+        );
+
+        const harness = createFakeHttpBrowserHarness({
+          revealHtmlAfterPolls: 5,
+        });
+        const testEnv = makeTestLayers({
+          harness,
+          password: "S3cr3t-Passw0rd!",
+          totpSecret,
+          webCredentialAllowedOrigins: [fixture.origin],
+          idleStepTimeoutMs: 1_500,
+        });
+
+        const result = yield* Effect.gen(function* () {
+          const runner = yield* VaultWebAuthnRunner;
+          return yield* runner.runAutoLogin({
+            challenge: makeChallenge(`${fixture.origin}/aws-spa-user`, null),
+            allowedAuthOrigins: [fixture.origin],
+            idpAdapter: "aws_sso",
+          });
+        }).pipe(
+          Effect.provide(testEnv.layer),
+          Effect.ensuring(Effect.promise(() => fixture.close())),
+        );
+
+        assert.strictEqual(result.outcome, "approved");
+        assert.strictEqual(fixture.received.username, "dev@example.com");
+        assert.strictEqual(fixture.received.password, "S3cr3t-Passw0rd!");
+        assert.strictEqual(fixture.received.totp, generateTotp(totpSecret));
+        assert.isTrue(fixture.received.confirmed);
+        assert.isTrue(harness.state.closed);
+      }),
+  );
+
+  it.live(
+    "reports safe origin+pathname without query params when a sign-in step remains unrecognized",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* Effect.promise(() => startLocalFixtureServer({}));
+        const harness = createFakeHttpBrowserHarness({});
+        const testEnv = makeTestLayers({
+          harness,
+          idleStepTimeoutMs: 150,
+        });
+
+        const result = yield* Effect.gen(function* () {
+          const runner = yield* VaultWebAuthnRunner;
+          return yield* runner.runAutoLogin({
+            challenge: makeChallenge(
+              `${fixture.origin}/unrecognized?client_secret=topsecret123`,
+              null,
+            ),
+            allowedAuthOrigins: [fixture.origin],
+            idpAdapter: "aws_sso",
+          });
+        }).pipe(
+          Effect.provide(testEnv.layer),
+          Effect.ensuring(Effect.promise(() => fixture.close())),
+        );
+
+        assert.strictEqual(result.outcome, "failed");
+        if (result.outcome === "failed") {
+          assert.include(
+            result.detail,
+            `Unrecognized AWS IAM Identity Center sign-in step at ${fixture.origin}/unrecognized`,
+          );
+          assert.notInclude(result.detail, "topsecret123");
+          assert.notInclude(result.detail, "client_secret");
+        }
+        assert.isTrue(harness.state.closed);
       }),
   );
 });

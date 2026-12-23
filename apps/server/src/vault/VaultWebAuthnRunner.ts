@@ -30,8 +30,47 @@ import { expandTrustedAuthOrigins } from "./VaultSsoParsers.ts";
 import { generateTotp, generateTotpWindow } from "./VaultTotp.ts";
 
 const MAX_STEP_ITERATIONS = 20;
-const IDLE_POLL_DELAY_MS = 120;
-const MAX_IDLE_POLLS = 3;
+const DEFAULT_IDLE_STEP_TIMEOUT_MS = 10_000;
+const DEFAULT_IDLE_POLL_DELAY_MS = 200;
+
+const AWS_COOKIE_DECLINE_SELECTORS: ReadonlyArray<string> = [
+  '[data-id="awsccc-cb-btn-decline"]',
+  '#awsccc-cb-c button:has-text("Decline")',
+  '[role="dialog"] button:has-text("Decline")',
+  '[aria-label*="cookie" i] button:has-text("Decline")',
+];
+
+const AWS_MFA_SWITCHER_SELECTORS: ReadonlyArray<string> = [
+  'a:has-text("Choose another")',
+  'button:has-text("Choose another")',
+  'a:has-text("another MFA")',
+  'button:has-text("another MFA")',
+  'a:has-text("different MFA")',
+  'button:has-text("different MFA")',
+  'a:has-text("Sign in another way")',
+  'button:has-text("Sign in another way")',
+  'a:has-text("Try another way")',
+  'button:has-text("Try another way")',
+  'a:has-text("Use a different")',
+  'button:has-text("Use a different")',
+  'a:has-text("Authenticator app")',
+  'button:has-text("Authenticator app")',
+];
+
+const AWS_TOTP_RADIO_SELECTORS: ReadonlyArray<string> = [
+  'input[type="radio"][value="TOTP"]',
+  'label:has-text("Authenticator app")',
+];
+
+const AWS_PASSKEY_RADIO_SELECTORS: ReadonlyArray<string> = [
+  'input[type="radio"][value="WEBAUTHN_PLATFORM_AUTHENTICATOR"]',
+  'input[type="radio"][value="WEBAUTHN_SECURITY_KEY"]',
+  'label:has-text("Built-in authenticator")',
+  'label:has-text("Security key")',
+  'label:has-text("Passkey")',
+  'input[value*="WEBAUTHN" i]',
+  'input[value*="FIDO" i]',
+];
 
 export interface VaultWebAuthnRunnerOptions {
   /**
@@ -40,6 +79,7 @@ export interface VaultWebAuthnRunnerOptions {
    */
   readonly allowLoopbackHttpForTest?: boolean | undefined;
   readonly stepTimeoutMs?: number | undefined;
+  readonly idleStepTimeoutMs?: number | undefined;
   readonly totalTimeoutMs?: number | undefined;
 }
 
@@ -182,6 +222,66 @@ function formatBlockedOriginSummary(rawUrl: string): string {
   }
 }
 
+function formatSafeLocation(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+async function readSafePageHeading(page: Page): Promise<string | null> {
+  if (typeof page.evaluate !== "function") return null;
+  try {
+    const heading = await page.evaluate(() => {
+      const doc = (
+        globalThis as {
+          readonly document?: {
+            readonly querySelectorAll?: (selector: string) => Iterable<{
+              readonly textContent?: string | null;
+              readonly offsetParent?: unknown;
+            }>;
+          };
+          readonly getComputedStyle?: (el: unknown) => {
+            readonly display?: string;
+            readonly visibility?: string;
+          };
+        }
+      ).document;
+      if (typeof doc?.querySelectorAll !== "function") return null;
+      const getStyle = (
+        globalThis as {
+          readonly getComputedStyle?: (el: unknown) => {
+            readonly display?: string;
+            readonly visibility?: string;
+          };
+        }
+      ).getComputedStyle;
+      for (const el of doc.querySelectorAll("h1, h2")) {
+        const style = typeof getStyle === "function" ? getStyle(el) : null;
+        if (style?.display === "none" || style?.visibility === "hidden") continue;
+        if ("offsetParent" in el && el.offsetParent === null) continue;
+        const text = el.textContent?.trim();
+        if (text && text.length > 0) return text.slice(0, 80);
+      }
+      return null;
+    });
+    return typeof heading === "string" && heading.length > 0 ? heading : null;
+  } catch {
+    return null;
+  }
+}
+
+async function isLocatorDisabled(locator: Locator): Promise<boolean> {
+  if (typeof locator.isDisabled !== "function") return false;
+  try {
+    return await locator.isDisabled({ timeout: 250 });
+  } catch {
+    return false;
+  }
+}
+
 async function findFirstVisibleLocator(
   page: Page,
   selectors: ReadonlyArray<string>,
@@ -190,6 +290,7 @@ async function findFirstVisibleLocator(
     try {
       const locator = page.locator(selector).first();
       if ((await locator.count()) > 0 && (await locator.isVisible())) {
+        if (await isLocatorDisabled(locator)) continue;
         return locator;
       }
     } catch {
@@ -197,6 +298,30 @@ async function findFirstVisibleLocator(
     }
   }
   return null;
+}
+
+async function selectFirstVisibleRadio(
+  page: Page,
+  selectors: ReadonlyArray<string>,
+  timeoutMs: number,
+): Promise<boolean> {
+  for (const selector of selectors) {
+    try {
+      const locator = page.locator(selector).first();
+      if ((await locator.count()) === 0) continue;
+      if (await isLocatorDisabled(locator)) continue;
+      if (selector.startsWith("input") && typeof locator.check === "function") {
+        await locator.check({ force: true, timeout: timeoutMs });
+        return true;
+      }
+      if (!(await locator.isVisible())) continue;
+      await locator.click({ force: true, timeout: timeoutMs });
+      return true;
+    } catch {
+      // Try next selector.
+    }
+  }
+  return false;
 }
 
 async function clickFirstVisible(
@@ -250,6 +375,12 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
     const adapter: IdpAdapter = resolveIdpAdapter(challenge.provider, input.idpAdapter);
     const allowedAuthOrigins = expandTrustedAuthOrigins(input.allowedAuthOrigins, adapter.id);
     const stepTimeoutMs = options.stepTimeoutMs ?? adapter.stepTimeoutMs;
+    const idleStepTimeoutMs =
+      options.idleStepTimeoutMs ?? Math.min(stepTimeoutMs, DEFAULT_IDLE_STEP_TIMEOUT_MS);
+    const idlePollDelayMs = Math.min(
+      DEFAULT_IDLE_POLL_DELAY_MS,
+      Math.max(25, Math.floor(idleStepTimeoutMs / 5)),
+    );
     const totalTimeoutMs = options.totalTimeoutMs ?? adapter.totalTimeoutMs;
 
     if (challenge.verificationUrl === null || challenge.verificationUrl.trim().length === 0) {
@@ -518,11 +649,18 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
       }
 
       const deadlineMs = DateTime.toEpochMillis(DateTime.nowUnsafe()) + totalTimeoutMs;
-      let idlePolls = 0;
+      let actionCount = 0;
+      let idleStartedAtMs: number | null = null;
+      let lastObservedUrl = landedUrl;
       let lastStepSignature = "";
       let repeatedStepCount = 0;
+      let submittedUsername = false;
+      let submittedPassword = false;
+      let submittedTotp = false;
+      let switchedMfaMethod = false;
+      let dismissedCookieBanner = false;
 
-      for (let iteration = 0; iteration < MAX_STEP_ITERATIONS; iteration += 1) {
+      while (actionCount < MAX_STEP_ITERATIONS) {
         if (blockedOriginUrl !== null) {
           return yield* failOriginBlocked(blockedOriginUrl);
         }
@@ -543,7 +681,8 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
           } satisfies VaultWebAuthnRunResult;
         }
 
-        if (DateTime.toEpochMillis(DateTime.nowUnsafe()) > deadlineMs) {
+        const nowMs = DateTime.toEpochMillis(DateTime.nowUnsafe());
+        if (nowMs > deadlineMs) {
           return {
             outcome: "failed",
             detail: scrubMessage(
@@ -592,6 +731,14 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
         // Execute one matching interactive step on the current page.
         const stepAction = yield* Effect.tryPromise({
           try: async (): Promise<string | null> => {
+            // 0. Dismiss AWS cookie consent modal if covering the page
+            if (adapter.id === "aws_sso" && !dismissedCookieBanner) {
+              if (await clickFirstVisible(page, AWS_COOKIE_DECLINE_SELECTORS, stepTimeoutMs)) {
+                dismissedCookieBanner = true;
+                return `cookie_banner:${currentUrl}`;
+              }
+            }
+
             // 1. Device code step
             if (challenge.userCode !== null && challenge.userCode.length > 0) {
               const codeInput = await findFirstVisibleLocator(
@@ -605,7 +752,7 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
               }
             }
 
-            // 2. Username / Password step (gated on webCredential's own allowedAuthOrigins)
+            // 2. Username / Password / TOTP steps (gated on webCredential's own allowedAuthOrigins)
             const webCredentialOriginAllowed =
               material.webCredential !== null &&
               isOriginAllowed(
@@ -615,14 +762,15 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
               );
 
             if (webCredentialOriginAllowed) {
-              const usernameInput =
-                material.webCredential?.username !== undefined
-                  ? await findFirstVisibleLocator(page, adapter.selectors.usernameInput)
-                  : null;
               const passwordInput =
+                !submittedPassword &&
                 material.webCredential?.password !== null &&
                 material.webCredential?.password !== undefined
                   ? await findFirstVisibleLocator(page, adapter.selectors.passwordInput)
+                  : null;
+              const usernameInput =
+                !submittedUsername && material.webCredential?.username !== undefined
+                  ? await findFirstVisibleLocator(page, adapter.selectors.usernameInput)
                   : null;
 
               if (usernameInput !== null && passwordInput !== null) {
@@ -632,28 +780,51 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
                 await passwordInput.fill(material.webCredential!.password!, {
                   timeout: stepTimeoutMs,
                 });
-                await clickFirstVisible(page, adapter.selectors.passwordSubmit, stepTimeoutMs);
+                const clicked = await clickFirstVisible(
+                  page,
+                  adapter.selectors.passwordSubmit,
+                  stepTimeoutMs,
+                );
+                if (!clicked) return null;
+                submittedUsername = true;
+                submittedPassword = true;
                 return `username_password:${currentUrl}`;
-              }
-
-              if (usernameInput !== null) {
-                await usernameInput.fill(material.webCredential!.username, {
-                  timeout: stepTimeoutMs,
-                });
-                await clickFirstVisible(page, adapter.selectors.usernameSubmit, stepTimeoutMs);
-                return `username:${currentUrl}`;
               }
 
               if (passwordInput !== null) {
                 await passwordInput.fill(material.webCredential!.password!, {
                   timeout: stepTimeoutMs,
                 });
-                await clickFirstVisible(page, adapter.selectors.passwordSubmit, stepTimeoutMs);
+                const clicked = await clickFirstVisible(
+                  page,
+                  adapter.selectors.passwordSubmit,
+                  stepTimeoutMs,
+                );
+                if (!clicked) return null;
+                submittedPassword = true;
                 return `password:${currentUrl}`;
+              }
+
+              if (usernameInput !== null) {
+                await usernameInput.fill(material.webCredential!.username, {
+                  timeout: stepTimeoutMs,
+                });
+                const clicked = await clickFirstVisible(
+                  page,
+                  adapter.selectors.usernameSubmit,
+                  stepTimeoutMs,
+                );
+                if (!clicked) return null;
+                submittedUsername = true;
+                return `username:${currentUrl}`;
               }
 
               // 3. TOTP step
               if (
+                !submittedTotp &&
+                (adapter.id !== "aws_sso" ||
+                  submittedPassword ||
+                  !material.webCredential?.password) &&
                 material.webCredential?.totpSecret !== null &&
                 material.webCredential?.totpSecret !== undefined
               ) {
@@ -666,8 +837,67 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
                   const activeCode = generateTotp(totpSecret);
                   addDynamicSecret("TOTP_CODE", activeCode);
                   await totpInput.fill(activeCode, { timeout: stepTimeoutMs });
-                  await clickFirstVisible(page, adapter.selectors.totpSubmit, stepTimeoutMs);
+                  const clicked = await clickFirstVisible(
+                    page,
+                    adapter.selectors.totpSubmit,
+                    stepTimeoutMs,
+                  );
+                  if (!clicked) return null;
+                  submittedTotp = true;
                   return `totp:${currentUrl}`;
+                }
+              }
+
+              // 3b. AWS IAM Identity Center MFA method picker / switcher
+              if (adapter.id === "aws_sso" && submittedPassword) {
+                if (injectedPasskeys.length > 0) {
+                  const pickedPasskey = await selectFirstVisibleRadio(
+                    page,
+                    AWS_PASSKEY_RADIO_SELECTORS,
+                    stepTimeoutMs,
+                  );
+                  if (pickedPasskey) {
+                    await clickFirstVisible(
+                      page,
+                      [
+                        'button[data-testid="test-next-button"]',
+                        'button:has-text("Next")',
+                        ...adapter.selectors.totpSubmit,
+                      ],
+                      stepTimeoutMs,
+                    );
+                    return `aws_mfa_passkey_radio:${currentUrl}`;
+                  }
+                }
+                if (
+                  !submittedTotp &&
+                  material.webCredential?.totpSecret !== null &&
+                  material.webCredential?.totpSecret !== undefined
+                ) {
+                  const pickedTotp = await selectFirstVisibleRadio(
+                    page,
+                    AWS_TOTP_RADIO_SELECTORS,
+                    stepTimeoutMs,
+                  );
+                  if (pickedTotp) {
+                    await clickFirstVisible(
+                      page,
+                      [
+                        'button[data-testid="test-next-button"]',
+                        'button:has-text("Next")',
+                        ...adapter.selectors.totpSubmit,
+                      ],
+                      stepTimeoutMs,
+                    );
+                    return `aws_mfa_totp_radio:${currentUrl}`;
+                  }
+                  if (
+                    !switchedMfaMethod &&
+                    (await clickFirstVisible(page, AWS_MFA_SWITCHER_SELECTORS, stepTimeoutMs))
+                  ) {
+                    switchedMfaMethod = true;
+                    return `aws_mfa_switch:${currentUrl}`;
+                  }
                 }
               }
             }
@@ -717,20 +947,34 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
         }
 
         if (stepAction === null) {
-          idlePolls += 1;
-          if (idlePolls > MAX_IDLE_POLLS) {
+          if (currentUrl !== lastObservedUrl) {
+            lastObservedUrl = currentUrl;
+            idleStartedAtMs = nowMs;
+          } else if (idleStartedAtMs === null) {
+            idleStartedAtMs = nowMs;
+          }
+
+          if (nowMs - idleStartedAtMs >= idleStepTimeoutMs) {
+            const safeLocation = formatSafeLocation(currentUrl);
+            const heading = yield* Effect.promise(() => readSafePageHeading(page));
+            const locationHint =
+              safeLocation !== null
+                ? ` at ${safeLocation}${heading !== null ? ` ("${heading}")` : ""}`
+                : "";
             return {
               outcome: "failed",
               detail: scrubMessage(
-                `Unrecognized ${adapter.displayName} sign-in step. Use Open in Browser to finish sign-in.`,
+                `Unrecognized ${adapter.displayName} sign-in step${locationHint}. Use Open in Browser to finish sign-in.`,
               ),
             } satisfies VaultWebAuthnRunResult;
           }
-          yield* Effect.sleep(Duration.millis(IDLE_POLL_DELAY_MS));
+          yield* Effect.sleep(Duration.millis(idlePollDelayMs));
           continue;
         }
 
-        idlePolls = 0;
+        idleStartedAtMs = null;
+        lastObservedUrl = currentUrl;
+        actionCount += 1;
         if (stepAction === lastStepSignature) {
           repeatedStepCount += 1;
           if (repeatedStepCount >= 2) {
@@ -747,7 +991,7 @@ export const makeVaultWebAuthnRunner = Effect.fn("VaultWebAuthnRunner.make")(fun
         }
 
         // Allow short settle window for form submissions / redirects.
-        yield* Effect.sleep(Duration.millis(IDLE_POLL_DELAY_MS));
+        yield* Effect.sleep(Duration.millis(idlePollDelayMs));
       }
 
       return {
