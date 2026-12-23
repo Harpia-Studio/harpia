@@ -154,6 +154,13 @@ export interface LinearUploadedAsset {
   readonly contentType: string;
   readonly size: number;
 }
+export interface LinearDownloadedAsset {
+  readonly url: string;
+  readonly bytes: Uint8Array;
+  readonly filename: string;
+  readonly contentType: string;
+  readonly size: number;
+}
 export interface LinearGraphqlResponse {
   readonly data: unknown;
   readonly errors: ReadonlyArray<{
@@ -165,6 +172,104 @@ export interface LinearGraphqlResponse {
 
 export const KIND = LINEAR_KIND;
 const DEFAULT_API_URL = "https://api.linear.app/graphql";
+const LINEAR_UPLOADS_HOST = "uploads.linear.app";
+const DEFAULT_MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
+
+const EXT_BY_MIME: Readonly<Record<string, string>> = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/webp": ".webp",
+  "image/gif": ".gif",
+  "image/svg+xml": ".svg",
+  "image/avif": ".avif",
+  "image/x-icon": ".ico",
+  "application/pdf": ".pdf",
+  "video/mp4": ".mp4",
+  "video/webm": ".webm",
+  "video/quicktime": ".mov",
+  "audio/mpeg": ".mp3",
+  "audio/wav": ".wav",
+  "text/plain": ".txt",
+  "text/markdown": ".md",
+  "application/json": ".json",
+  "text/csv": ".csv",
+  "text/html": ".html",
+  "application/xml": ".xml",
+  "application/zip": ".zip",
+  "application/gzip": ".gz",
+};
+
+function parseLinearUploadUrl(rawUrl: string): URL | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return null;
+  }
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.hostname.toLowerCase() !== LINEAR_UPLOADS_HOST ||
+    parsed.port !== "" ||
+    parsed.username !== "" ||
+    parsed.password !== ""
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
+function sanitizeDownloadFilename(raw: string): string {
+  const base = raw.replaceAll("\\", "/").split("/").pop() ?? "";
+  const cleaned = base
+    .replace(/[\u0000-\u001f\u007f<>:"|?*]+/g, "_")
+    .replace(/^\.+/, "")
+    .trim();
+  return cleaned.length > 0 ? cleaned.slice(0, 180) : "linear-file";
+}
+
+function filenameFromContentDisposition(header: string | undefined): string | null {
+  if (header === undefined || header.trim().length === 0) return null;
+  const starMatch = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;\r\n]+)/i.exec(header);
+  if (starMatch?.[1] !== undefined) {
+    try {
+      return decodeURIComponent(starMatch[1].trim());
+    } catch {
+      return starMatch[1].trim();
+    }
+  }
+  const quotedMatch = /filename\s*=\s*"([^"\r\n]+)"/i.exec(header);
+  if (quotedMatch?.[1] !== undefined) return quotedMatch[1].trim();
+  const bareMatch = /filename\s*=\s*([^;\r\n]+)/i.exec(header);
+  if (bareMatch?.[1] !== undefined) return bareMatch[1].trim();
+  return null;
+}
+
+function resolveDownloadFilename(
+  parsedUrl: URL,
+  contentDisposition: string | undefined,
+  contentType: string,
+): string {
+  const fromHeader = filenameFromContentDisposition(contentDisposition);
+  let candidate = fromHeader;
+  if (candidate === null) {
+    const lastSegment = parsedUrl.pathname
+      .split("/")
+      .filter((segment) => segment.length > 0)
+      .pop();
+    if (lastSegment !== undefined) {
+      try {
+        candidate = decodeURIComponent(lastSegment);
+      } catch {
+        candidate = lastSegment;
+      }
+    }
+  }
+  const safe = sanitizeDownloadFilename(candidate ?? "linear-file");
+  const hasExt = /\.[a-z0-9]{1,10}$/i.test(safe);
+  if (hasExt) return safe;
+  const inferredExt = EXT_BY_MIME[contentType];
+  return inferredExt !== undefined ? `${safe}${inferredExt}` : safe;
+}
 
 const LinearApiConfig = Config.all({
   apiUrl: Config.String("HARPIA_LINEAR_API_URL").pipe(Config.withDefault(DEFAULT_API_URL)),
@@ -363,6 +468,10 @@ export class LinearApi extends Context.Service<
       readonly bytes: Uint8Array;
       readonly makePublic?: boolean | undefined;
     }) => Effect.Effect<LinearUploadedAsset, IssueTrackerError>;
+    readonly downloadFile: (input: {
+      readonly url: string;
+      readonly maxBytes?: number | undefined;
+    }) => Effect.Effect<LinearDownloadedAsset, IssueTrackerError>;
     readonly updateAttachment: (
       id: string,
       input: AttachmentUpdateInput,
@@ -1046,6 +1155,103 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const downloadFile: LinearApi["Service"]["downloadFile"] = Effect.fn("LinearApi.downloadFile")(
+    function* (input) {
+      const parsed = parseLinearUploadUrl(input.url);
+      if (parsed === null) {
+        return yield* fail(
+          "downloadFile",
+          "failed",
+          "Only https://uploads.linear.app/ URLs can be downloaded with Linear credentials.",
+        );
+      }
+      const maxBytes = input.maxBytes ?? DEFAULT_MAX_DOWNLOAD_BYTES;
+      const key = yield* storedToken("downloadFile");
+      // Strictly scoped to uploads.linear.app so the Linear API key is never sent elsewhere.
+      const req = HttpClientRequest.get(parsed.toString()).pipe(
+        HttpClientRequest.setHeader("authorization", key),
+      );
+      const response = yield* httpClient.execute(req).pipe(
+        Effect.mapError((cause) =>
+          fail("downloadFile", "failed", "Failed to download file from Linear storage.", {
+            cause,
+          }),
+        ),
+      );
+      const now = yield* Clock.currentTimeMillis;
+      if (response.status === 429) {
+        const retryAt = resetAtFromHeader(
+          response.headers["x-ratelimit-requests-reset"] ??
+            response.headers["x-ratelimit-complexity-reset"],
+          now,
+        );
+        return yield* fail(
+          "downloadFile",
+          "rate-limited",
+          "Linear's rate limit was reached.",
+          retryAt === undefined ? {} : { retryAt },
+        );
+      }
+      if (response.status === 401 || response.status === 403) {
+        return yield* fail(
+          "downloadFile",
+          "unauthenticated",
+          "Linear rejected the API key or denied access to this file.",
+        );
+      }
+      if (response.status === 404) {
+        return yield* fail("downloadFile", "not-found", "Linear file was not found.");
+      }
+      if (response.status < 200 || response.status >= 300) {
+        const bodyText = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
+        return yield* fail(
+          "downloadFile",
+          "failed",
+          `Linear file download failed with HTTP ${response.status}${bodyText ? `: ${bodyText.slice(0, 300)}` : "."}`,
+        );
+      }
+      const contentLengthHeader = response.headers["content-length"];
+      if (contentLengthHeader !== undefined) {
+        const declaredLength = Number(contentLengthHeader);
+        if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+          return yield* fail(
+            "downloadFile",
+            "failed",
+            `Linear file size (${declaredLength} bytes) exceeds the ${maxBytes} byte download limit.`,
+          );
+        }
+      }
+      const arrayBuffer = yield* response.arrayBuffer.pipe(
+        Effect.mapError((cause) =>
+          fail("downloadFile", "failed", "Failed to read Linear file response body.", { cause }),
+        ),
+      );
+      const bytes = new Uint8Array(arrayBuffer);
+      if (bytes.byteLength > maxBytes) {
+        return yield* fail(
+          "downloadFile",
+          "failed",
+          `Linear file size (${bytes.byteLength} bytes) exceeds the ${maxBytes} byte download limit.`,
+        );
+      }
+      const rawContentType = response.headers["content-type"] ?? "";
+      const contentType =
+        rawContentType.split(";")[0]?.trim().toLowerCase() || "application/octet-stream";
+      const filename = resolveDownloadFilename(
+        parsed,
+        response.headers["content-disposition"],
+        contentType,
+      );
+      return {
+        url: parsed.toString(),
+        bytes,
+        filename,
+        contentType,
+        size: bytes.byteLength,
+      };
+    },
+  );
+
   const updateAttachment: LinearApi["Service"]["updateAttachment"] = (id, input) =>
     call("updateAttachment", (linear) => linear.HarpiaAttachmentUpdate({ id, input })).pipe(
       Effect.flatMap(({ attachmentUpdate }) =>
@@ -1531,6 +1737,7 @@ export const make = Effect.gen(function* () {
     unarchiveDocument,
     fileUpload,
     uploadFile,
+    downloadFile,
     updateAttachment,
     searchIssues,
     unarchiveIssue,

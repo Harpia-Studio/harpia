@@ -964,6 +964,43 @@ const LinearPrepareFileUploadTool = Tool.make("linear_prepare_file_upload", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true);
 
+const LinearDownloadFileTool = Tool.make("linear_download_file", {
+  description:
+    "Download an authenticated file or image from Linear's asset storage (https://uploads.linear.app/...) using Harpia's Linear connection and save it to a local temp file so it can be read or inspected. Returns filePath, filename, contentType, and size (and optionally base64).",
+  parameters: Schema.Struct({
+    url: TrimmedNonEmptyString.annotate({
+      description:
+        "Linear asset URL (https://uploads.linear.app/...) from an issue description, comment, or attachment.",
+    }),
+    filename: Schema.optional(
+      TrimmedNonEmptyString.annotate({
+        description: "Optional filename override for the saved file.",
+      }),
+    ),
+    includeBase64: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "When true, also return base64-encoded bytes in the response (files up to 10 MB). Defaults to false; prefer reading the returned filePath.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    filePath: Schema.String,
+    url: Schema.String,
+    filename: Schema.String,
+    contentType: Schema.String,
+    size: Schema.Number,
+    base64: Schema.optional(Schema.String),
+  }),
+  failure: LinearToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Linear: Download file")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
 const LinearUpdateAttachmentTool = Tool.make("linear_update_attachment", {
   description: "Update an existing Linear attachment's title, subtitle, or iconUrl.",
   parameters: Schema.Struct({
@@ -1710,6 +1747,7 @@ export const LinearToolkit = Toolkit.make(
   LinearDeleteRelationTool,
   LinearUploadFileTool,
   LinearPrepareFileUploadTool,
+  LinearDownloadFileTool,
   LinearCreateAttachmentTool,
   LinearUpdateAttachmentTool,
   LinearDeleteAttachmentTool,

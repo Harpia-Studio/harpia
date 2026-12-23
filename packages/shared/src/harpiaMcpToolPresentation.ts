@@ -273,6 +273,10 @@ const HARPIA_MCP_TOOLS: Readonly<Record<string, HarpiaMcpToolDefinition>> = {
     ["Prepare upload for", "Preparing upload for", "Prepared upload for", "Linear"],
     "comment-issue",
   ),
+  linear_download_file: tool(
+    ["Download file from", "Downloading file from", "Downloaded file from", "Linear"],
+    "read-issue",
+  ),
   linear_create_attachment: tool(
     ["Attach link to", "Attaching link to", "Attached link to", "a Linear issue"],
     "comment-issue",

@@ -25,6 +25,16 @@ import { LinearToolkit } from "./tools.ts";
 const LINEAR_TRACKER = IssueTrackerKind.make("linear");
 const LINEAR_HOST = "linear.app";
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const MAX_DOWNLOAD_BASE64_BYTES = 10 * 1024 * 1024;
+
+function sanitizeDownloadFilenameOverride(raw: string): string {
+  const base = raw.replaceAll("\\", "/").split("/").pop() ?? "";
+  const cleaned = base
+    .replace(/[\u0000-\u001f\u007f<>:"|?*]+/g, "_")
+    .replace(/^\.+/, "")
+    .trim();
+  return cleaned.length > 0 ? cleaned.slice(0, 180) : "linear-file";
+}
 
 const MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".png": "image/png",
@@ -1300,6 +1310,67 @@ const make = Effect.gen(function* () {
             contentType: prepared.contentType,
             size: prepared.size,
             headers: prepared.headers.map((h) => ({ key: h.key, value: h.value })),
+          };
+        }),
+      ),
+    ),
+
+    linear_download_file: McpToolAccess.reads((input) =>
+      runLinear(() =>
+        Effect.gen(function* () {
+          const downloaded = yield* linear
+            .downloadFile({
+              url: input.url,
+              maxBytes: MAX_UPLOAD_BYTES,
+            })
+            .pipe(Effect.mapError(mapLinearError("downloadFile")));
+
+          const filename =
+            input.filename !== undefined
+              ? sanitizeDownloadFilenameOverride(input.filename)
+              : downloaded.filename;
+          const downloadDir = yield* fileSystem
+            .makeTempDirectory({ prefix: "harpia-linear-" })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new IssueOperationError({
+                    operation: "downloadFile",
+                    detail: `Could not create temp download directory: ${cause.message}`,
+                    cause,
+                  }),
+              ),
+            );
+          const filePath = pathService.join(downloadDir, filename);
+          yield* fileSystem.writeFile(filePath, downloaded.bytes).pipe(
+            Effect.mapError(
+              (cause) =>
+                new IssueOperationError({
+                  operation: "downloadFile",
+                  detail: `Could not write downloaded file to "${filePath}": ${cause.message}`,
+                  cause,
+                }),
+            ),
+          );
+
+          let base64: string | undefined;
+          if (input.includeBase64 === true) {
+            if (downloaded.size > MAX_DOWNLOAD_BASE64_BYTES) {
+              return yield* new IssueOperationError({
+                operation: "downloadFile",
+                detail: `Downloaded file (${downloaded.size} bytes) was saved to "${filePath}", which exceeds the 10 MB inline base64 limit. Read the saved filePath directly instead.`,
+              });
+            }
+            base64 = Buffer.from(downloaded.bytes).toString("base64");
+          }
+
+          return {
+            filePath,
+            url: downloaded.url,
+            filename,
+            contentType: downloaded.contentType,
+            size: downloaded.size,
+            ...(base64 === undefined ? {} : { base64 }),
           };
         }),
       ),

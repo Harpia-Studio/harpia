@@ -688,4 +688,131 @@ describe("LinearIssueTracker", () => {
       expect(limited.reason).toBe("rate-limited");
     }),
   );
+
+  it.effect("downloads authenticated files from uploads.linear.app and blocks other hosts", () =>
+    Effect.gen(function* () {
+      const seenRequests: Array<{
+        readonly method: string;
+        readonly url: string;
+        readonly authorization: string | undefined;
+      }> = [];
+      let mode: "ok" | "disposition" | "unauth" | "not-found" | "ratelimit" = "ok";
+      const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+
+      const http = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          seenRequests.push({
+            method: request.method,
+            url: request.url,
+            authorization: request.headers.authorization,
+          });
+          if (mode === "unauth") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response("Unauthorized", { status: 401 })),
+            );
+          }
+          if (mode === "not-found") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response("Not Found", { status: 404 })),
+            );
+          }
+          if (mode === "ratelimit") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response("Too Many Requests", { status: 429 }),
+              ),
+            );
+          }
+          const headers: Record<string, string> = {
+            "content-type": "image/png; charset=binary",
+            "content-length": String(pngBytes.byteLength),
+          };
+          if (mode === "disposition") {
+            headers["content-disposition"] = 'attachment; filename="email-screenshot.png"';
+          }
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response(pngBytes, { status: 200, headers })),
+          );
+        }),
+      );
+
+      const host = Layer.succeed(IssueTrackerHost.IssueTrackerHost, {
+        credentials: {
+          get: () => Effect.succeedSome({ token: "lin_api_secret", fields: {} }),
+        },
+      });
+      const linearApi = yield* LinearApi.LinearApi.pipe(
+        Effect.provide(LinearApi.layer.pipe(Layer.provide(Layer.mergeAll(http, host)))),
+      );
+
+      // Rejects non-uploads.linear.app URLs before sending any HTTP request or leaking the token.
+      for (const badUrl of [
+        "https://evil.example.com/file.png",
+        "https://uploads.linear.app.evil.com/file.png",
+        "http://uploads.linear.app/ws/file.png",
+        "https://user:pass@uploads.linear.app/ws/file.png",
+        "https://uploads.linear.app:8443/ws/file.png",
+        "not-a-url",
+      ]) {
+        const rejected = yield* Effect.flip(linearApi.downloadFile({ url: badUrl }));
+        expect(rejected.reason).toBe("failed");
+        expect(rejected.detail).toContain("uploads.linear.app");
+      }
+      expect(seenRequests).toHaveLength(0);
+
+      // Downloads valid uploads.linear.app URL with Authorization header and infers extension.
+      const downloaded = yield* linearApi.downloadFile({
+        url: "https://uploads.linear.app/ws/abc-123",
+      });
+      expect(downloaded.url).toBe("https://uploads.linear.app/ws/abc-123");
+      expect(downloaded.filename).toBe("abc-123.png");
+      expect(downloaded.contentType).toBe("image/png");
+      expect(downloaded.size).toBe(pngBytes.byteLength);
+      expect(Array.from(downloaded.bytes)).toEqual(Array.from(pngBytes));
+      expect(seenRequests[0]).toEqual({
+        method: "GET",
+        url: "https://uploads.linear.app/ws/abc-123",
+        authorization: "lin_api_secret",
+      });
+
+      // Uses filename from Content-Disposition when present.
+      mode = "disposition";
+      const withDisposition = yield* linearApi.downloadFile({
+        url: "https://uploads.linear.app/ws/opaque-id",
+      });
+      expect(withDisposition.filename).toBe("email-screenshot.png");
+
+      // Enforces maxBytes limit.
+      mode = "ok";
+      const tooBig = yield* Effect.flip(
+        linearApi.downloadFile({
+          url: "https://uploads.linear.app/ws/abc-123",
+          maxBytes: 4,
+        }),
+      );
+      expect(tooBig.reason).toBe("failed");
+      expect(tooBig.detail).toContain("exceeds");
+
+      // Maps HTTP error statuses to IssueTrackerError reasons.
+      mode = "unauth";
+      expect(
+        (yield* Effect.flip(linearApi.downloadFile({ url: "https://uploads.linear.app/ws/a" })))
+          .reason,
+      ).toBe("unauthenticated");
+
+      mode = "not-found";
+      expect(
+        (yield* Effect.flip(linearApi.downloadFile({ url: "https://uploads.linear.app/ws/a" })))
+          .reason,
+      ).toBe("not-found");
+
+      mode = "ratelimit";
+      expect(
+        (yield* Effect.flip(linearApi.downloadFile({ url: "https://uploads.linear.app/ws/a" })))
+          .reason,
+      ).toBe("rate-limited");
+    }),
+  );
 });
