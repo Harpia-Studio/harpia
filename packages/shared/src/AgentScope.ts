@@ -40,6 +40,12 @@ export interface AgentScopeShape {
    */
   readonly controlGroups: Effect.Effect<AgentControlGroups | undefined>;
   /**
+   * True when any owned thread scope still holds a live process reparented outside
+   * the scope's process tree (e.g. a setsid/nohup job or GUI app) alongside the agent.
+   * Idle session release defers while true so closing the scope does not kill it.
+   */
+  readonly hasDetachedProcesses: (threadIds: ReadonlySet<string>) => Effect.Effect<boolean>;
+  /**
    * Forgets the thread's scope. The session manager calls it before it opens
    * a provider session, so a scope only answers for the session that launched
    * it, even when the next session runs without one (Cursor, OpenCode).
@@ -76,6 +82,7 @@ export const AgentScope = Context.Reference<AgentScopeShape>("@harpia/shared/Age
     hold: () => Effect.void,
     kill: () => Effect.succeed(false),
     controlGroups: Effect.undefined,
+    hasDetachedProcesses: () => Effect.succeed(false),
     clear: () => Effect.void,
   }),
 });

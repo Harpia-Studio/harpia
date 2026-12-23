@@ -92,6 +92,22 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
   return match === null ? undefined : Number(match[1]);
 }
 
+function parseProcStat(
+  text: string,
+): { readonly state: string; readonly ppid: number } | undefined {
+  const commEnd = text.lastIndexOf(")");
+  if (commEnd < 0) return undefined;
+  const fields = text
+    .slice(commEnd + 1)
+    .trim()
+    .split(/\s+/);
+  const state = fields[0];
+  const ppidRaw = fields[1];
+  if (state === undefined || ppidRaw === undefined) return undefined;
+  const ppid = Number(ppidRaw);
+  return Number.isInteger(ppid) ? { state, ppid } : undefined;
+}
+
 // systemd's default 90 s stop timeout would outlast our leftover-agent wait.
 // Delegation lets rootless containers (Podman, kind) manage their own cgroups.
 const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
@@ -165,6 +181,34 @@ export const make = Effect.gen(function* () {
     fileSystem
       .readFileString(path.join("/sys/fs/cgroup", controlGroup, file))
       .pipe(Effect.orElseSucceed(() => ""));
+
+  const readCgroupPids = Effect.fn("agentScope.readCgroupPids")(function* (controlGroup: string) {
+    const pids = new Set<number>();
+    const queue = [controlGroup];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      const procs = yield* readCgroupFile(current, "cgroup.procs");
+      for (const line of procs.split("\n")) {
+        const trimmed = line.trim();
+        if (trimmed.length === 0) continue;
+        const pid = Number(trimmed);
+        if (Number.isInteger(pid) && pid > 0) pids.add(pid);
+      }
+      const entries = yield* fileSystem
+        .readDirectory(path.join("/sys/fs/cgroup", current))
+        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+      for (const entry of entries) {
+        const childGroup = path.join(current, entry);
+        const stat = yield* fileSystem
+          .stat(path.join("/sys/fs/cgroup", childGroup))
+          .pipe(Effect.option);
+        if (stat._tag === "Some" && stat.value.type === "Directory") {
+          queue.push(childGroup);
+        }
+      }
+    }
+    return pids as ReadonlySet<number>;
+  });
 
   // Old agents keep their scopes when the server is killed, and the restarted
   // server resumes their sessions. Stop them first, so two copies of one
@@ -506,6 +550,53 @@ export const make = Effect.gen(function* () {
     } satisfies AgentControlGroups;
   });
 
+  const hasDetachedProcesses: AgentScopeShape["hasDetachedProcesses"] = Effect.fn(
+    "agentScope.hasDetachedProcesses",
+  )(function* (threadIds) {
+    if (threadIds.size === 0) return false;
+    const scope = yield* systemd;
+    if (scope === undefined) return false;
+    const units = new Set<string>();
+    for (const threadId of threadIds) {
+      const tracked = scopeByThread.get(threadId);
+      if (tracked !== undefined && !tracked.shared) {
+        units.add(tracked.unit);
+      }
+    }
+    for (const unit of units) {
+      const shown = yield* run(scope.systemctl, [
+        "--user",
+        "show",
+        unit,
+        "--property=ActiveState,ControlGroup",
+      ]);
+      if (shown._tag === "None" || shown.value.code !== 0) continue;
+      const values = parseKeyValues(shown.value.stdout);
+      if (values.get("ActiveState") !== "active") continue;
+      const controlGroup = values.get("ControlGroup") ?? "";
+      if (controlGroup.length === 0) continue;
+      const pids = yield* readCgroupPids(controlGroup);
+      if (pids.size <= 1) continue;
+      const liveProcesses = new Map<number, number>();
+      for (const pid of pids) {
+        const statText = yield* fileSystem
+          .readFileString(`/proc/${pid}/stat`)
+          .pipe(Effect.orElseSucceed(() => ""));
+        const parsed = parseProcStat(statText);
+        if (parsed === undefined || parsed.state === "Z" || parsed.state === "X") continue;
+        liveProcesses.set(pid, parsed.ppid);
+      }
+      let rootCount = 0;
+      for (const ppid of liveProcesses.values()) {
+        if (!liveProcesses.has(ppid)) {
+          rootCount += 1;
+          if (rootCount > 1) return true;
+        }
+      }
+    }
+    return false;
+  });
+
   const clear: AgentScopeShape["clear"] = Effect.fn("agentScope.clear")(function* (threadId) {
     if (!scopeByThread.has(threadId)) return;
     const scope = yield* systemd;
@@ -559,6 +650,7 @@ export const make = Effect.gen(function* () {
     hold: () => Effect.void,
     kill,
     controlGroups,
+    hasDetachedProcesses,
     clear,
   } satisfies AgentScopeShape;
 });

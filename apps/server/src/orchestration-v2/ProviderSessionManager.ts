@@ -2172,13 +2172,20 @@ export const layerWithOptions = (
           const runtimeProcessBound =
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a
-          // dev server the agent started while its thread is still active.
+          // dev server or detached process the agent started while its thread is still active.
           const hasListeningAgentServer = runtimeProcessBound
             ? false
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          const hasDetachedScopeProcess =
+            runtimeProcessBound || hasListeningAgentServer
+              ? false
+              : yield* agentScope
+                  .hasDetachedProcesses(entry.attachedThreadIds)
+                  .pipe(Effect.catchCause(() => Effect.succeed(false)));
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
+            hasDetachedScopeProcess ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
@@ -2191,7 +2198,8 @@ export const layerWithOptions = (
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
             // Closing the process would kill work that ends with it, so only cap pins it would survive.
-            const processBound = runtimeProcessBound || hasListeningAgentServer;
+            const processBound =
+              runtimeProcessBound || hasListeningAgentServer || hasDetachedScopeProcess;
             if (processBound || now - pinnedSinceMs < maxIdlePinMs) {
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
@@ -2214,6 +2222,7 @@ export const layerWithOptions = (
                 providerSessionId: input.providerSessionId,
                 pinnedForMs: now - pinnedSinceMs,
                 ...(hasListeningAgentServer ? { listeningAgentServer: true } : {}),
+                ...(hasDetachedScopeProcess ? { detachedScopeProcess: true } : {}),
               });
               // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
               yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
@@ -2820,7 +2829,10 @@ export const layerWithOptions = (
               if (
                 hasPendingWork ||
                 (input.archiveOnly !== true &&
-                  (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
+                  ((yield* hasListeningAgentServerFor(new Set([input.threadId]))) ||
+                    (yield* agentScope
+                      .hasDetachedProcesses(new Set([input.threadId]))
+                      .pipe(Effect.catchCause(() => Effect.succeed(false))))))
               ) {
                 return { retryAfterMs: idleTimeoutFor(entry.runtime) };
               }

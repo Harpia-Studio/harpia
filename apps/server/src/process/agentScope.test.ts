@@ -42,6 +42,7 @@ const withFakeSystemd = <A, E>(
     readonly failingVerbs: Set<string>;
     readonly stateDir: string;
     readonly cgroupRoot: string;
+    readonly procStats: Map<number, string>;
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
   {
@@ -70,6 +71,7 @@ const withFakeSystemd = <A, E>(
     const cgroupRoot = NodePath.join(bin, "cgroup");
     const searchPath = relativePath ? NodePath.relative(process.cwd(), bin) : bin;
     const units = new Map<string, FakeUnit>();
+    const procStats = new Map<number, string>();
     const calls: Array<ReadonlyArray<string>> = [];
     const failingVerbs = new Set<string>();
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
@@ -126,17 +128,29 @@ const withFakeSystemd = <A, E>(
         ...fileSystem,
         exists: (path) =>
           noBinSh && path === "/bin/sh" ? Effect.succeed(false) : fileSystem.exists(path),
-        readFileString: (path, encoding) =>
-          path === "/proc/meminfo"
-            ? Effect.sync(() => `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`)
-            : fileSystem.readFileString(path.replace("/sys/fs/cgroup", cgroupRoot), encoding),
+        readFileString: (path, encoding) => {
+          if (path === "/proc/meminfo") {
+            return Effect.sync(
+              () => `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`,
+            );
+          }
+          const procMatch = /^\/proc\/(\d+)\/stat$/.exec(path);
+          if (procMatch !== null) {
+            const stat = procStats.get(Number(procMatch[1]));
+            return stat !== undefined
+              ? Effect.succeed(stat)
+              : fileSystem.readFileString(path, encoding);
+          }
+          return fileSystem.readFileString(path.replace("/sys/fs/cgroup", cgroupRoot), encoding);
+        },
         readDirectory: (path, options) =>
           fileSystem.readDirectory(path.replace("/sys/fs/cgroup", cgroupRoot), options),
+        stat: (path) => fileSystem.stat(path.replace("/sys/fs/cgroup", cgroupRoot)),
         writeFileString: (path, data, options) =>
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
     );
-    return yield* body({ scope, units, calls, failingVerbs, stateDir, cgroupRoot }).pipe(
+    return yield* body({ scope, units, calls, failingVerbs, stateDir, cgroupRoot, procStats }).pipe(
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
     );
   }).pipe(
@@ -396,5 +410,40 @@ describe("AgentScope service", () => {
         expect(yield* scope.oomKilled("a")).toBe(false);
       }),
     ),
+  );
+
+  it.effect(
+    "detects live reparented detached processes in an owned scope without false positives",
+    () =>
+      withFakeSystemd(({ scope, units, cgroupRoot, procStats }) =>
+        Effect.gen(function* () {
+          const agent = yield* scope.wrap({
+            command: "agent",
+            args: [],
+            name: "acp",
+            threadId: "t1",
+          });
+          const unit = unitOf(agent);
+          const controlGroup = `/user.slice/${unit}`;
+          const scopeDir = NodePath.join(cgroupRoot, controlGroup);
+          NodeFS.mkdirSync(scopeDir, { recursive: true });
+          units.set(unit, { activeState: "active", result: "success", controlGroup });
+
+          // Normal idle agent + its own MCP helper child: single root inside the scope.
+          NodeFS.writeFileSync(NodePath.join(scopeDir, "cgroup.procs"), "1000\n1001\n");
+          procStats.set(1000, "1000 (agy) S 500 1000 1000 0 -1");
+          procStats.set(1001, "1001 (ai-memory) S 1000 1000 1000 0 -1");
+          expect(yield* scope.hasDetachedProcesses(new Set(["t1"]))).toBe(false);
+
+          // Detached setsid/nohup process reparented to systemd --user (ppid 500 outside scope).
+          NodeFS.writeFileSync(NodePath.join(scopeDir, "cgroup.procs"), "1000\n1001\n2000\n");
+          procStats.set(2000, "2000 (SPT Installer (GUI)) S 500 2000 2000 0 -1");
+          expect(yield* scope.hasDetachedProcesses(new Set(["t1"]))).toBe(true);
+
+          // Zombie detached process does not pin the scope.
+          procStats.set(2000, "2000 (SPTInstaller) Z 500 2000 2000 0 -1");
+          expect(yield* scope.hasDetachedProcesses(new Set(["t1"]))).toBe(false);
+        }),
+      ),
   );
 });
