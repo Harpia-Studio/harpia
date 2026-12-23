@@ -1,3 +1,4 @@
+import { generateSpreadPinOrderKeys, pinOrderKeyBetween } from "@harpia/shared/pinOrderKey";
 import { scopedProjectKey, scopeProjectRef } from "../environment/scoped.ts";
 import {
   repositoryGroupingDisplayNameOf,
@@ -367,15 +368,105 @@ export interface ProjectGroup<TProject extends EnvironmentProject = EnvironmentP
   readonly memberProjectRefs: ReadonlyArray<ScopedProjectRef>;
   /** Clients write every member together. When members still disagree, the project stays visible. */
   readonly pinned: boolean;
+  readonly pinOrderKey: string | null;
   readonly archived: boolean;
 }
 
 /** The groups a project picker offers: archived groups left out, pinned ones first. */
 export function pickableProjectGroups<
-  TGroup extends { readonly pinned: boolean; readonly archived: boolean },
+  TGroup extends {
+    readonly pinned: boolean;
+    readonly archived: boolean;
+    readonly pinOrderKey?: string | null | undefined;
+  },
 >(groups: ReadonlyArray<TGroup>): TGroup[] {
   const open = groups.filter((group) => !group.archived);
-  return [...open.filter((group) => group.pinned), ...open.filter((group) => !group.pinned)];
+  const pinned = open
+    .filter((group) => group.pinned)
+    .map((group, index) => ({ group, index }))
+    .sort((left, right) => {
+      const leftKey = left.group.pinOrderKey ?? null;
+      const rightKey = right.group.pinOrderKey ?? null;
+      if (leftKey !== null && rightKey !== null) {
+        if (leftKey < rightKey) return -1;
+        if (leftKey > rightKey) return 1;
+      } else if (leftKey !== null) {
+        return -1;
+      } else if (rightKey !== null) {
+        return 1;
+      }
+      return left.index - right.index;
+    })
+    .map(({ group }) => group);
+  return [...pinned, ...open.filter((group) => !group.pinned)];
+}
+
+/** Order key for a newly pinned project: appended after any manually ordered pinned projects. */
+export function bottomOfPinnedProjectOrderKey(
+  existingKeys: Iterable<string | null | undefined>,
+): string | null {
+  let lastKey: string | null = null;
+  for (const key of existingKeys) {
+    if (key == null) continue;
+    if (lastKey === null || key > lastKey) lastKey = key;
+  }
+  return lastKey === null ? null : pinOrderKeyBetween(lastKey, null);
+}
+
+/**
+ * Computes the minimal `pinOrderKey` updates needed so `orderedPinnedKeys` sorts in that exact
+ * order under `pickableProjectGroups`. Updates only `movedKey` when surrounding keys are valid;
+ * otherwise spreads fresh keys across the pinned list.
+ */
+export function planPinnedProjectReorder(
+  orderedPinnedKeys: ReadonlyArray<string>,
+  movedKey: string,
+  currentKeysByKey: ReadonlyMap<string, string | null | undefined>,
+): ReadonlyArray<{ readonly key: string; readonly pinOrderKey: string }> {
+  const movedIndex = orderedPinnedKeys.indexOf(movedKey);
+  if (movedIndex < 0) return [];
+
+  let othersSorted = true;
+  let seenNull = false;
+  let previousKey: string | null = null;
+  for (let i = 0; i < orderedPinnedKeys.length; i += 1) {
+    if (i === movedIndex) continue;
+    const key = currentKeysByKey.get(orderedPinnedKeys[i]!) ?? null;
+    if (key === null) {
+      if (i < movedIndex || seenNull) {
+        othersSorted = false;
+        break;
+      }
+      seenNull = true;
+      continue;
+    }
+    if (seenNull || (previousKey !== null && key <= previousKey)) {
+      othersSorted = false;
+      break;
+    }
+    previousKey = key;
+  }
+
+  if (othersSorted) {
+    const beforeKey =
+      movedIndex > 0 ? (currentKeysByKey.get(orderedPinnedKeys[movedIndex - 1]!) ?? null) : null;
+    const afterKey =
+      movedIndex + 1 < orderedPinnedKeys.length
+        ? (currentKeysByKey.get(orderedPinnedKeys[movedIndex + 1]!) ?? null)
+        : null;
+    const candidate = pinOrderKeyBetween(beforeKey, afterKey);
+    if (candidate !== null) {
+      return currentKeysByKey.get(movedKey) === candidate
+        ? []
+        : [{ key: movedKey, pinOrderKey: candidate }];
+    }
+  }
+
+  const spread = generateSpreadPinOrderKeys(orderedPinnedKeys.length);
+  return orderedPinnedKeys.flatMap((key, index) => {
+    const pinOrderKey = spread[index]!;
+    return currentKeysByKey.get(key) === pinOrderKey ? [] : [{ key, pinOrderKey }];
+  });
 }
 
 export function isPickableProjectMember(member: Pick<EnvironmentProject, "archivedAt">): boolean {
@@ -552,6 +643,12 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       members,
       memberProjectRefs: projectRefsByLogicalKey.get(key) ?? [],
       pinned: members.some((member) => member.project.pinnedAt != null),
+      pinOrderKey: members.reduce<string | null>((best, member) => {
+        if (member.project.pinnedAt == null) return best;
+        const key = member.project.pinOrderKey ?? null;
+        if (key === null) return best;
+        return best === null || key < best ? key : best;
+      }, null),
       archived: pickableProjects.length === 0,
     };
   });
@@ -564,6 +661,7 @@ export function sortProjectsByGroupOrder<
   groups: ReadonlyArray<{
     readonly memberProjectRefs: ReadonlyArray<ScopedProjectRef>;
     readonly pinned: boolean;
+    readonly pinOrderKey?: string | null | undefined;
     readonly archived: boolean;
   }>,
 ): TProject[] {

@@ -8580,6 +8580,7 @@
   "efebda9f5ae6d428": [["environment"], " 上的 ", ["title"]],
   "1f0b4e11d0f21fc5": "无法置顶项目",
   "8f7b84b12d9832f2": "无法取消置顶项目",
+  "ed62cb145ba3f0eb": "重新排序已固定的项目失败",
   "df6cb24194da05fb": "此连接无法更改此环境中的项目。",
   "fef3136e5ce500e1": ["此连接无法更改 ", ["environment"], " 中的项目。"],
   "3dbc99316ad469fa": "此环境中无法使用该 pull request。",

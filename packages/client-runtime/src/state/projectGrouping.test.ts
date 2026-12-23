@@ -5,8 +5,11 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import {
+  bottomOfPinnedProjectOrderKey,
   buildProjectGroups,
   derivePhysicalProjectKey,
+  pickableProjectGroups,
+  planPinnedProjectReorder,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
   type ProjectGroupingSettings,
@@ -353,5 +356,67 @@ describe("project pins and archives", () => {
     const partial = group({ ...local, pinnedAt: at, archivedAt: at }, other);
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
+  });
+
+  it("sorts pinned project groups by pinOrderKey ahead of unkeyed pins and unpinned projects", () => {
+    const groups = [
+      { key: "unpinned", pinned: false, archived: false, pinOrderKey: null },
+      { key: "unkeyed-pin", pinned: true, archived: false, pinOrderKey: null },
+      { key: "second-pin", pinned: true, archived: false, pinOrderKey: "t" },
+      { key: "first-pin", pinned: true, archived: false, pinOrderKey: "g" },
+      { key: "archived-pin", pinned: true, archived: true, pinOrderKey: "b" },
+    ];
+    expect(pickableProjectGroups(groups).map((entry) => entry.key)).toEqual([
+      "first-pin",
+      "second-pin",
+      "unkeyed-pin",
+      "unpinned",
+    ]);
+  });
+
+  it("plans single-write reorders when neighbors are keyed and spreads keys for unkeyed pins", () => {
+    const singleWrite = planPinnedProjectReorder(
+      ["c", "a", "b"],
+      "c",
+      new Map([
+        ["a", "g"],
+        ["b", "t"],
+        ["c", "z"],
+      ]),
+    );
+    expect(singleWrite).toHaveLength(1);
+    expect(singleWrite[0]?.key).toBe("c");
+    expect(singleWrite[0]!.pinOrderKey < "g").toBe(true);
+
+    const spread = planPinnedProjectReorder(
+      ["b", "c", "a"],
+      "c",
+      new Map([
+        ["a", null],
+        ["b", null],
+        ["c", null],
+      ]),
+    );
+    expect(spread.map((entry) => entry.key)).toEqual(["b", "c", "a"]);
+    expect(spread[0]!.pinOrderKey < spread[1]!.pinOrderKey).toBe(true);
+    expect(spread[1]!.pinOrderKey < spread[2]!.pinOrderKey).toBe(true);
+
+    const spreadMoveToTop = planPinnedProjectReorder(
+      ["c", "a", "b"],
+      "c",
+      new Map([
+        ["a", null],
+        ["b", null],
+        ["c", null],
+      ]),
+    );
+    expect(spreadMoveToTop.map((entry) => entry.key)).toEqual(["c", "a", "b"]);
+    expect(spreadMoveToTop[0]!.pinOrderKey < spreadMoveToTop[1]!.pinOrderKey).toBe(true);
+    expect(spreadMoveToTop[1]!.pinOrderKey < spreadMoveToTop[2]!.pinOrderKey).toBe(true);
+
+    expect(bottomOfPinnedProjectOrderKey([null, undefined])).toBeNull();
+    const appended = bottomOfPinnedProjectOrderKey(["g", "t", null]);
+    expect(appended).not.toBeNull();
+    expect(appended! > "t").toBe(true);
   });
 });

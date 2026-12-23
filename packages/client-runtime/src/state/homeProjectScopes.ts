@@ -28,6 +28,7 @@ export interface HomeProjectScope {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly projectRefs: ReadonlyArray<ScopedProjectRef>;
   readonly pinned: boolean;
+  readonly pinOrderKey: string | null;
   readonly archived: boolean;
 }
 
@@ -74,6 +75,7 @@ export function buildHomeProjectScopes(
       projects: group.members.map((member) => member.project),
       projectRefs: group.memberProjectRefs,
       pinned: group.pinned,
+      pinOrderKey: group.pinOrderKey,
       archived: group.archived,
     };
   });

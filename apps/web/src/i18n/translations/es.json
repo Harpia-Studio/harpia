@@ -9333,6 +9333,7 @@
   "efebda9f5ae6d428": [["title"], " en ", ["environment"]],
   "1f0b4e11d0f21fc5": "No se pudo fijar el proyecto",
   "8f7b84b12d9832f2": "No se pudo desfijar el proyecto",
+  "ed62cb145ba3f0eb": "No se pudieron reordenar los proyectos fijados",
   "df6cb24194da05fb": "Esta conexión no puede cambiar proyectos en este entorno.",
   "fef3136e5ce500e1": ["Esta conexión no puede cambiar proyectos en ", ["environment"], "."],
   "3dbc99316ad469fa": "La pull request no está disponible en este entorno.",

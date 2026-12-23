@@ -26,6 +26,7 @@ const row = (overrides: Partial<ProjectRow> = {}): ProjectRow => ({
   scripts: [],
   trackedFolders: [],
   pinnedAt: null,
+  pinOrderKey: null,
   archivedAt: null,
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
@@ -54,7 +55,10 @@ const failureOf = (result: ReturnType<typeof plan>) => {
 describe("planProjectCommand", () => {
   it("keeps the first pin and archive time, and clears both on undo", () => {
     const earlier = "2025-12-01T00:00:00.000Z";
-    const update = (project: ProjectRow, change: { pinned?: boolean; archived?: boolean }) =>
+    const update = (
+      project: ProjectRow,
+      change: { pinned?: boolean; pinOrderKey?: string | null; archived?: boolean },
+    ) =>
       payloadOf(
         plan(
           {
@@ -66,21 +70,31 @@ describe("planProjectCommand", () => {
           { project },
         ),
       );
-    assert.deepInclude(update(row(), { pinned: true, archived: true }), {
+    assert.deepInclude(update(row(), { pinned: true, pinOrderKey: "n", archived: true }), {
       pinnedAt: "2026-01-01T00:00:00.000Z",
+      pinOrderKey: "n",
       archivedAt: "2026-01-01T00:00:00.000Z",
     });
-    const organized = row({ pinnedAt: earlier, archivedAt: earlier });
+    const organized = row({ pinnedAt: earlier, pinOrderKey: "n", archivedAt: earlier });
     assert.deepInclude(update(organized, { pinned: true, archived: true }), {
       pinnedAt: earlier,
       archivedAt: earlier,
     });
+    assert.notProperty(update(organized, { pinned: true, archived: true }), "pinOrderKey");
+    assert.deepInclude(update(organized, { pinOrderKey: "g" }), {
+      pinOrderKey: "g",
+    });
     assert.deepInclude(update(organized, { pinned: false, archived: false }), {
       pinnedAt: null,
+      pinOrderKey: null,
       archivedAt: null,
+    });
+    assert.deepInclude(update(row(), { pinOrderKey: "g" }), {
+      pinOrderKey: null,
     });
     const untouched = update(organized, {});
     assert.notProperty(untouched, "pinnedAt");
+    assert.notProperty(untouched, "pinOrderKey");
     assert.notProperty(untouched, "archivedAt");
   });
 

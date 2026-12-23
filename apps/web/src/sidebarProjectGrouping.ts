@@ -233,6 +233,7 @@ export function buildSidebarProjectSnapshots(
       memberProjectRefs: group.memberProjectRefs,
       remoteEnvironmentLabels,
       pinned: group.pinned,
+      pinOrderKey: group.pinOrderKey,
       archived: group.archived,
     };
   });

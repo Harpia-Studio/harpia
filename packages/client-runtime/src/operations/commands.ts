@@ -88,6 +88,7 @@ export interface UpdateProjectInput extends CommandMetadata {
   readonly trackFolders?: ReadonlyArray<ProjectTrackedFolder>;
   readonly untrackFolders?: ReadonlyArray<string>;
   readonly pinned?: boolean;
+  readonly pinOrderKey?: string | null;
   readonly archived?: boolean;
 }
 
@@ -495,6 +496,9 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
         readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
         readonly trackFolders?: ReadonlyArray<ProjectTrackedFolder>;
         readonly untrackFolders?: ReadonlyArray<string>;
+        readonly pinned?: boolean;
+        readonly pinOrderKey?: string | null;
+        readonly archived?: boolean;
       }
     | {
         readonly type: "project.delete";
@@ -549,6 +553,7 @@ export const updateProject = Effect.fn("EnvironmentCommands.updateProject")(func
     ...(input.trackFolders === undefined ? {} : { trackFolders: input.trackFolders }),
     ...(input.untrackFolders === undefined ? {} : { untrackFolders: input.untrackFolders }),
     ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+    ...(input.pinOrderKey === undefined ? {} : { pinOrderKey: input.pinOrderKey }),
     ...(input.archived === undefined ? {} : { archived: input.archived }),
   });
 });

@@ -9197,6 +9197,7 @@
   "efebda9f5ae6d428": [["title"], " on ", ["environment"]],
   "1f0b4e11d0f21fc5": "Failed to pin project",
   "8f7b84b12d9832f2": "Failed to unpin project",
+  "ed62cb145ba3f0eb": "Failed to reorder pinned projects",
   "df6cb24194da05fb": "This connection cannot change projects in this environment.",
   "fef3136e5ce500e1": ["This connection cannot change projects in ", ["environment"], "."],
   "3dbc99316ad469fa": "The pull request is not available in this environment.",

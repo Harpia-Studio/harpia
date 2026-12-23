@@ -11,6 +11,7 @@ import { buildHomeProjectScopes, sortHomeProjectScopes } from "./homeThreadList"
 type ProjectOrder = readonly {
   readonly memberProjectRefs: readonly ScopedProjectRef[];
   readonly pinned: boolean;
+  readonly pinOrderKey: string | null;
   readonly archived: boolean;
 }[];
 const sameProjectOrder = (previous: ProjectOrder, next: ProjectOrder) =>
@@ -19,6 +20,7 @@ const sameProjectOrder = (previous: ProjectOrder, next: ProjectOrder) =>
     const members = next[index]!.memberProjectRefs;
     return (
       group.pinned === next[index]!.pinned &&
+      group.pinOrderKey === next[index]!.pinOrderKey &&
       group.archived === next[index]!.archived &&
       group.memberProjectRefs.length === members.length &&
       group.memberProjectRefs.every(
@@ -45,6 +47,7 @@ const sidebarProjectOrderFamily = Atom.family((mode: SidebarProjectGroupingMode)
     }).map((scope) => ({
       memberProjectRefs: scope.projectRefs,
       pinned: scope.pinned,
+      pinOrderKey: scope.pinOrderKey,
       archived: scope.archived,
     })),
   ).pipe(Atom.withEquality(sameProjectOrder)),

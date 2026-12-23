@@ -193,6 +193,7 @@ export const Project = Schema.Struct({
   // Absent from older servers; that means a single-folder project.
   trackedFolders: Schema.optional(ProjectTrackedFolders),
   pinnedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -231,6 +232,7 @@ export const ProjectUpdatePayload = Schema.Struct({
     }),
   ),
   pinned: Schema.optional(Schema.Boolean),
+  pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   archived: Schema.optional(
     Schema.Boolean.annotate({
       description: "Threads and files are kept.",

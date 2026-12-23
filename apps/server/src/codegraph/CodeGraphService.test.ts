@@ -60,6 +60,7 @@ function makeProjectRow(input: {
     scripts: [],
     trackedFolders: input.trackedFolders ?? [],
     pinnedAt: null,
+    pinOrderKey: null,
     archivedAt: null,
     createdAt: now,
     updatedAt: now,

@@ -242,6 +242,7 @@ export const make = Effect.gen(function* () {
     scripts: row.scripts,
     trackedFolders: row.trackedFolders,
     pinnedAt: row.pinnedAt,
+    pinOrderKey: row.pinOrderKey,
     archivedAt: row.archivedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -712,6 +713,7 @@ export const make = Effect.gen(function* () {
           : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
         ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+        ...(input.pinOrderKey === undefined ? {} : { pinOrderKey: input.pinOrderKey }),
         ...(input.archived === undefined ? {} : { archived: input.archived }),
       } as const;
       // Checked against the row under the lock: an update that ran meanwhile may have moved the
