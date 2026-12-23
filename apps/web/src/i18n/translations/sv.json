@@ -9286,6 +9286,7 @@
   "efebda9f5ae6d428": [["title"], " på ", ["environment"]],
   "1f0b4e11d0f21fc5": "Det gick inte att fästa projektet",
   "8f7b84b12d9832f2": "Det gick inte att lossa projektet",
+  "ed62cb145ba3f0eb": "Det gick inte att ändra ordning på fästa projekt",
   "df6cb24194da05fb": "Den här anslutningen kan inte ändra projekt i den här miljön.",
   "fef3136e5ce500e1": ["Den här anslutningen kan inte ändra projekt i ", ["environment"], "."],
   "3dbc99316ad469fa": "Pull requesten är inte tillgänglig i den här miljön.",

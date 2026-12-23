@@ -9385,6 +9385,7 @@
   "efebda9f5ae6d428": [["title"], " sur ", ["environment"]],
   "1f0b4e11d0f21fc5": "Échec de l’épinglage du projet",
   "8f7b84b12d9832f2": "Échec du désépinglage du projet",
+  "ed62cb145ba3f0eb": "Impossible de réorganiser les projets épinglés",
   "df6cb24194da05fb": "Cette connexion ne peut pas modifier les projets de cet environnement.",
   "fef3136e5ce500e1": [
     "Cette connexion ne peut pas modifier les projets de ",

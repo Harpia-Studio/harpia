@@ -43,6 +43,7 @@ export interface ProjectMetaUpdateCommand {
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
   readonly pinned?: boolean;
+  readonly pinOrderKey?: string | null;
   readonly archived?: boolean;
 }
 
@@ -214,6 +215,20 @@ export function planProjectCommand(input: {
         const conflict = requireWorkspaceAvailable(command.workspaceRoot);
         if (conflict !== undefined) return Result.fail(conflict);
       }
+      const nextPinnedAt =
+        command.pinned === undefined
+          ? project.pinnedAt
+          : command.pinned
+            ? (project.pinnedAt ?? occurredAt)
+            : null;
+      const nextPinOrderKey =
+        command.pinned === false
+          ? null
+          : command.pinOrderKey !== undefined
+            ? nextPinnedAt !== null
+              ? command.pinOrderKey
+              : null
+            : undefined;
       return Result.succeed({
         ...base,
         type: "project.meta-updated",
@@ -235,9 +250,8 @@ export function planProjectCommand(input: {
             ? {}
             : { trackedFolders: command.trackedFolders }),
           // Repeating a pin or archive keeps the original time.
-          ...(command.pinned === undefined
-            ? {}
-            : { pinnedAt: command.pinned ? (project.pinnedAt ?? occurredAt) : null }),
+          ...(command.pinned === undefined ? {} : { pinnedAt: nextPinnedAt }),
+          ...(nextPinOrderKey === undefined ? {} : { pinOrderKey: nextPinOrderKey }),
           ...(command.archived === undefined
             ? {}
             : { archivedAt: command.archived ? (project.archivedAt ?? occurredAt) : null }),

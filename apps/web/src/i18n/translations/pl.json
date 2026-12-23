@@ -10316,6 +10316,7 @@
   "efebda9f5ae6d428": [["title"], " na ", ["environment"]],
   "1f0b4e11d0f21fc5": "Nie udało się przypiąć projektu",
   "8f7b84b12d9832f2": "Nie udało się odpiąć projektu",
+  "ed62cb145ba3f0eb": "Nie udało się zmienić kolejności przypiętych projektów",
   "df6cb24194da05fb": "To połączenie nie może zmieniać projektów w tym środowisku.",
   "fef3136e5ce500e1": ["To połączenie nie może zmieniać projektów w ", ["environment"], "."],
   "3dbc99316ad469fa": "Pull request nie jest dostępny w tym środowisku.",

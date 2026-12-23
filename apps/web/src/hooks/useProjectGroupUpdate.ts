@@ -1,4 +1,8 @@
 import { thrownErrorMessage } from "@harpia/client-runtime/errors";
+import {
+  bottomOfPinnedProjectOrderKey,
+  planPinnedProjectReorder,
+} from "@harpia/client-runtime/state/project-grouping";
 import { AuthOrchestrationOperateScope, type ProjectIconOverride } from "@harpia/contracts";
 import {
   isAtomCommandInterrupted,
@@ -24,6 +28,7 @@ export type ProjectGroupUpdate = Partial<{
   faviconPath: string | null;
   projectIcon: ProjectIconOverride | null;
   pinned: boolean;
+  pinOrderKey: string | null;
   archived: boolean;
 }>;
 
@@ -104,7 +109,8 @@ export function useProjectGroupUpdate() {
 /** Pin state for a project group, shared by every list that can pin or unpin a project. */
 export function useProjectPin() {
   const { updateProjectGroup, canOrganizeProjectGroup } = useProjectGroupUpdate();
-  const environments = [...new Set(useProjects().map((project) => project.environmentId))].map(
+  const projects = useProjects();
+  const environments = [...new Set(projects.map((project) => project.environmentId))].map(
     (environmentId) => ({ environmentId }),
   );
   const operableEnvironmentIds = useEnvironmentsWithScope(
@@ -115,19 +121,55 @@ export function useProjectPin() {
     readonly memberProjects: ReadonlyArray<ProjectGroupMember>;
     readonly pinned: boolean;
   };
+  type ReorderablePinnedGroup = PinnableGroup & {
+    readonly projectKey: string;
+    readonly pinOrderKey?: string | null | undefined;
+  };
   const canPinProjectGroup = (group: PinnableGroup) =>
     canOrganizeProjectGroup(group.memberProjects) &&
     group.memberProjects.every((member) => operableEnvironmentIds.has(member.environmentId));
   const setProjectGroupPinned = (group: PinnableGroup, pinned: boolean) => {
+    const pinOrderKey = pinned
+      ? bottomOfPinnedProjectOrderKey(
+          projects
+            .filter((project) => project.pinnedAt != null)
+            .map((project) => project.pinOrderKey),
+        )
+      : undefined;
     void updateProjectGroup(
       group.memberProjects,
-      { pinned },
+      { pinned, ...(pinOrderKey != null ? { pinOrderKey } : {}) },
       pinned ? m(msg("Failed to pin project")) : m(msg("Failed to unpin project")),
     );
+  };
+  const reorderPinnedProjectGroups = async (
+    orderedPinnedGroups: ReadonlyArray<ReorderablePinnedGroup>,
+    movedProjectKey: string,
+  ): Promise<AtomCommandResult<void, unknown>> => {
+    const assignments = planPinnedProjectReorder(
+      orderedPinnedGroups.map((group) => group.projectKey),
+      movedProjectKey,
+      new Map(orderedPinnedGroups.map((group) => [group.projectKey, group.pinOrderKey] as const)),
+    );
+    const groupByKey = new Map(
+      orderedPinnedGroups.map((group) => [group.projectKey, group] as const),
+    );
+    for (const assignment of assignments) {
+      const group = groupByKey.get(assignment.key);
+      if (!group) continue;
+      const result = await updateProjectGroup(
+        group.memberProjects,
+        { pinned: true, pinOrderKey: assignment.pinOrderKey },
+        m(msg("Failed to reorder pinned projects")),
+      );
+      if (result._tag === "Failure") return result;
+    }
+    return AsyncResult.success(undefined);
   };
   return {
     canPinProjectGroup,
     setProjectGroupPinned,
+    reorderPinnedProjectGroups,
     toggleProjectGroupPin: (group: PinnableGroup) => setProjectGroupPinned(group, !group.pinned),
   };
 }

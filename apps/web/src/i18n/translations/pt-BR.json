@@ -9370,6 +9370,7 @@
   "efebda9f5ae6d428": [["title"], " em ", ["environment"]],
   "1f0b4e11d0f21fc5": "Falha ao fixar o projeto",
   "8f7b84b12d9832f2": "Falha ao desafixar o projeto",
+  "ed62cb145ba3f0eb": "Falha ao reordenar projetos fixados",
   "df6cb24194da05fb": "Esta conexão não pode alterar projetos neste ambiente.",
   "fef3136e5ce500e1": ["Esta conexão não pode alterar projetos em ", ["environment"], "."],
   "3dbc99316ad469fa": "O pull request não está disponível neste ambiente.",

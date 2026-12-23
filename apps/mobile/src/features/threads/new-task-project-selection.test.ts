@@ -56,6 +56,7 @@ function makeScope(projects: ReadonlyArray<EnvironmentProject>): HomeProjectScop
       projectId: project.id,
     })),
     pinned: false,
+    pinOrderKey: null,
     archived: false,
   };
 }
