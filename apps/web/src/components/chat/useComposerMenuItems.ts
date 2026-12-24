@@ -32,9 +32,12 @@ import type { ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
 import { basenameOfPath } from "../../pierre-icons";
 import {
+  classifySkillForSlashMenuSection,
   dedupeSlashMenuItems,
+  findSkillForProviderSlashCommand,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
+  orderSlashMenuItemsForBrowsing,
 } from "@harpia/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
@@ -324,14 +327,18 @@ export function useComposerMenuItems({
         selectedProviderSkills,
         selectedProvider,
         showSkillsInSlashMenu,
-      ).map((command) => ({
-        id: `provider-slash-command:${selectedProvider}:${command.name}`,
-        type: "provider-slash-command" as const,
-        provider: selectedProvider,
-        command,
-        label: `/${command.name}`,
-        description: command.description ?? command.input?.hint ?? gt`Run provider command`,
-      }));
+      ).map((command) => {
+        const matchedSkill = findSkillForProviderSlashCommand(command.name, selectedProviderSkills);
+        return {
+          id: `provider-slash-command:${selectedProvider}:${command.name}`,
+          type: "provider-slash-command" as const,
+          provider: selectedProvider,
+          command,
+          ...(matchedSkill ? { matchedSkill } : {}),
+          label: `/${command.name}`,
+          description: command.description ?? command.input?.hint ?? gt`Run provider command`,
+        };
+      });
       const query = composerTrigger.query.trim().toLowerCase();
       const skillItems = slashMenuSkills.map((skill) => ({
         id: `skill:${selectedProvider}:${skill.name}`,
@@ -354,20 +361,53 @@ export function useComposerMenuItems({
         [...builtInSlashCommandItems, ...visibleProviderSlashCommandItems, ...skillItems],
         slashCommandAtPromptStart,
       );
-      return dedupeSlashMenuItems(searchSlashCommandItems(slashCommandItems, query));
+      const deduped = dedupeSlashMenuItems(searchSlashCommandItems(slashCommandItems, query));
+      if (query.length === 0) {
+        return orderSlashMenuItemsForBrowsing(deduped, (item) => {
+          if (item.type === "slash-command") {
+            return { section: { key: "harpia", kind: "harpia" }, sortName: item.command };
+          }
+          if (item.type === "provider-slash-command") {
+            if (item.matchedSkill) {
+              return {
+                section: classifySkillForSlashMenuSection(item.matchedSkill),
+                sortName: item.command.name.toLowerCase(),
+              };
+            }
+            return {
+              section: { key: `provider:${item.provider}`, kind: "provider" },
+              sortName: item.command.name.toLowerCase(),
+            };
+          }
+          return {
+            section: classifySkillForSlashMenuSection(item.skill),
+            sortName: formatProviderSkillDisplayName(item.skill).toLowerCase(),
+          };
+        });
+      }
+      return deduped;
     }
     if (composerTrigger.kind === "skill") {
-      return searchProviderSkills(selectedProviderSkills, composerTrigger.query).map((skill) => ({
-        id: `skill:${selectedProvider}:${skill.name}`,
-        type: "skill" as const,
-        provider: selectedProvider,
-        skill,
-        label: formatProviderSkillDisplayName(skill),
-        description:
-          skill.shortDescription ??
-          skill.description ??
-          (skill.scope ? gt`${{ scope: skill.scope }} skill` : gt`Run provider skill`),
-      }));
+      const skillItems = searchProviderSkills(selectedProviderSkills, composerTrigger.query).map(
+        (skill) => ({
+          id: `skill:${selectedProvider}:${skill.name}`,
+          type: "skill" as const,
+          provider: selectedProvider,
+          skill,
+          label: formatProviderSkillDisplayName(skill),
+          description:
+            skill.shortDescription ??
+            skill.description ??
+            (skill.scope ? gt`${{ scope: skill.scope }} skill` : gt`Run provider skill`),
+        }),
+      );
+      if (composerTrigger.query.trim().length === 0) {
+        return orderSlashMenuItemsForBrowsing(skillItems, (item) => ({
+          section: classifySkillForSlashMenuSection(item.skill),
+          sortName: formatProviderSkillDisplayName(item.skill).toLowerCase(),
+        }));
+      }
+      return skillItems;
     }
     if (
       composerTrigger.kind === "pull-request" &&

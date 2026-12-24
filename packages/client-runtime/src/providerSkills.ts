@@ -8,6 +8,8 @@ import {
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
 } from "@harpia/contracts";
+import { formatProviderSkillDisplayName } from "@harpia/shared/inlineSkills";
+import { scoreQueryMatch } from "@harpia/shared/searchRanking";
 import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
@@ -122,6 +124,244 @@ export function resolveProviderSkillSourceKind(
     default:
       return "other";
   }
+}
+
+export function getProviderDisplayLabel(driver: string | null | undefined): string | undefined {
+  return getProviderClient(driver)?.label;
+}
+
+export function formatProviderSkillPluginLabel(
+  skill: Pick<ServerProviderSkill, "pluginName" | "sourceName">,
+): string | null {
+  const pluginName = skill.pluginName?.trim() || "";
+  const sourceName = skill.sourceName?.trim() || "";
+  if (sourceName && pluginName && sourceName.toLowerCase() !== pluginName.toLowerCase()) {
+    return `${sourceName} · ${pluginName}`;
+  }
+  if (pluginName) return pluginName;
+  if (sourceName) return sourceName;
+  return null;
+}
+
+export function findSkillForProviderSlashCommand(
+  commandName: string,
+  skills: ReadonlyArray<ServerProviderSkill>,
+): ServerProviderSkill | undefined {
+  const normalized = commandName.trim().toLowerCase();
+  if (!normalized) return undefined;
+  return skills.find((skill) => {
+    if (!isProviderSkillUserInvocable(skill)) return false;
+    return (
+      skill.name.trim().toLowerCase() === normalized ||
+      skill.displayName?.trim().toLowerCase() === normalized
+    );
+  });
+}
+
+export function scoreProviderSkillQuery(
+  skill: ServerProviderSkill,
+  rawQuery: string,
+): number | null {
+  const query = providerSkillSearchText(rawQuery);
+  if (!query) return 0;
+
+  const normalizedName = providerSkillSearchText(skill.name);
+  const normalizedLabel = providerSkillSearchText(formatProviderSkillDisplayName(skill));
+  const normalizedPlugin = providerSkillSearchText(skill.pluginName);
+  const normalizedSource = providerSkillSearchText(skill.sourceName);
+  const normalizedPluginLabel = providerSkillSearchText(
+    formatProviderSkillPluginLabel(skill) ?? undefined,
+  );
+  const normalizedShortDescription = providerSkillSearchText(skill.shortDescription);
+  const normalizedDescription = providerSkillSearchText(skill.description);
+  const normalizedScope = providerSkillSearchText(skill.scope);
+
+  const scores = [
+    scoreQueryMatch({
+      value: normalizedName,
+      query,
+      exactBase: 0,
+      prefixBase: 2,
+      boundaryBase: 4,
+      includesBase: 6,
+      fuzzyBase: 100,
+      boundaryMarkers: ["-", "_", "/"],
+    }),
+    scoreQueryMatch({
+      value: normalizedLabel,
+      query,
+      exactBase: 1,
+      prefixBase: 3,
+      boundaryBase: 5,
+      includesBase: 7,
+      fuzzyBase: 110,
+    }),
+    scoreQueryMatch({
+      value: normalizedPlugin,
+      query,
+      exactBase: 8,
+      prefixBase: 10,
+      boundaryBase: 12,
+      includesBase: 14,
+      boundaryMarkers: ["-", "_", "/"],
+    }),
+    scoreQueryMatch({
+      value: normalizedSource,
+      query,
+      exactBase: 9,
+      prefixBase: 11,
+      boundaryBase: 13,
+      includesBase: 15,
+      boundaryMarkers: ["-", "_", "/"],
+    }),
+    scoreQueryMatch({
+      value: normalizedPluginLabel,
+      query,
+      exactBase: 10,
+      prefixBase: 12,
+      boundaryBase: 14,
+      includesBase: 16,
+      boundaryMarkers: ["-", "_", "/", "·", " "],
+    }),
+    scoreQueryMatch({
+      value: normalizedShortDescription,
+      query,
+      exactBase: 20,
+      prefixBase: 22,
+      boundaryBase: 24,
+      includesBase: 26,
+    }),
+    scoreQueryMatch({
+      value: normalizedDescription,
+      query,
+      exactBase: 30,
+      prefixBase: 32,
+      boundaryBase: 34,
+      includesBase: 36,
+    }),
+    scoreQueryMatch({
+      value: normalizedScope,
+      query,
+      exactBase: 40,
+      prefixBase: 42,
+      boundaryBase: 44,
+    }),
+  ].filter((score): score is number => score !== null);
+
+  return scores.length > 0 ? Math.min(...scores) : null;
+}
+
+export type SlashMenuSectionKind = "harpia" | "provider" | "plugin" | "standalone-skill";
+
+export interface SlashMenuSectionMeta {
+  readonly key: string;
+  readonly kind: SlashMenuSectionKind;
+  readonly pluginLabel?: string;
+  readonly sourceKind?: ProviderSkillSourceKind;
+}
+
+const STANDALONE_SOURCE_ORDER: Record<ProviderSkillSourceKind, number> = {
+  project: 0,
+  repo: 1,
+  app: 2,
+  personal: 3,
+  system: 4,
+  other: 5,
+};
+
+export function classifySkillForSlashMenuSection(
+  skill: Pick<ServerProviderSkill, "path" | "scope" | "pluginName" | "sourceName">,
+): SlashMenuSectionMeta {
+  const pluginLabel = formatProviderSkillPluginLabel(skill);
+  if (pluginLabel !== null) {
+    return {
+      key: `plugin:${pluginLabel.toLowerCase()}`,
+      kind: "plugin",
+      pluginLabel,
+    };
+  }
+  const sourceKind = resolveProviderSkillSourceKind(skill);
+  return {
+    key: `standalone:${sourceKind}`,
+    kind: "standalone-skill",
+    sourceKind,
+  };
+}
+
+export function orderSlashMenuItemsForBrowsing<T>(
+  items: ReadonlyArray<T>,
+  classify: (item: T) => {
+    readonly section: SlashMenuSectionMeta;
+    readonly sortName: string;
+  },
+): T[] {
+  const indexed = items.map((item, index) => ({
+    item,
+    index,
+    ...classify(item),
+  }));
+
+  const sectionRank = (section: SlashMenuSectionMeta): number => {
+    switch (section.kind) {
+      case "harpia":
+        return 0;
+      case "provider":
+        return 1;
+      case "plugin":
+        return 2;
+      case "standalone-skill":
+        return 3;
+    }
+  };
+
+  indexed.sort((left, right) => {
+    const rankDiff = sectionRank(left.section) - sectionRank(right.section);
+    if (rankDiff !== 0) return rankDiff;
+    if (left.section.kind === "harpia" || left.section.kind === "provider") {
+      return left.index - right.index;
+    }
+    if (left.section.kind === "plugin" && right.section.kind === "plugin") {
+      const labelCmp = (left.section.pluginLabel ?? "").localeCompare(
+        right.section.pluginLabel ?? "",
+      );
+      if (labelCmp !== 0) return labelCmp;
+      return left.sortName.localeCompare(right.sortName);
+    }
+    if (left.section.kind === "standalone-skill" && right.section.kind === "standalone-skill") {
+      const sourceDiff =
+        STANDALONE_SOURCE_ORDER[left.section.sourceKind ?? "other"] -
+        STANDALONE_SOURCE_ORDER[right.section.sourceKind ?? "other"];
+      if (sourceDiff !== 0) return sourceDiff;
+      return left.sortName.localeCompare(right.sortName);
+    }
+    return left.index - right.index;
+  });
+
+  return indexed.map((entry) => entry.item);
+}
+
+export interface SlashMenuSection<T> {
+  readonly meta: SlashMenuSectionMeta;
+  readonly items: ReadonlyArray<T>;
+}
+
+export function splitSlashMenuSections<T>(
+  items: ReadonlyArray<T>,
+  classify: (item: T) => SlashMenuSectionMeta | null,
+): ReadonlyArray<SlashMenuSection<T>> | null {
+  if (items.length === 0) return null;
+  const sections: Array<{ readonly meta: SlashMenuSectionMeta; readonly items: T[] }> = [];
+  for (const item of items) {
+    const meta = classify(item);
+    if (meta === null) return null;
+    const current = sections.at(-1);
+    if (current && current.meta.key === meta.key) {
+      current.items.push(item);
+    } else {
+      sections.push({ meta, items: [item] });
+    }
+  }
+  return sections;
 }
 
 function resolveProviderWorkspaceSnapshot(

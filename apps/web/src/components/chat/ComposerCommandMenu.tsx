@@ -1,8 +1,13 @@
 import { formatProviderSkillDisplayName } from "@harpia/shared/inlineSkills";
 import type { ComposerPathSearchTarget } from "@harpia/client-runtime/state/threads";
 import {
+  classifySkillForSlashMenuSection,
+  formatProviderSkillPluginLabel,
+  getProviderDisplayLabel,
   resolveProviderSkillSourceKind,
+  splitSlashMenuSections,
   type ProviderSkillSourceKind,
+  type SlashMenuSectionMeta,
 } from "@harpia/client-runtime/providerSkills";
 import {
   type EnvironmentId,
@@ -17,10 +22,12 @@ import {
 } from "@harpia/contracts";
 import {
   BlocksIcon,
+  CommandIcon,
   FolderIcon,
   MessagesSquareIcon,
   PackageIcon,
   SettingsIcon,
+  TerminalIcon,
   UserRoundIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -61,6 +68,7 @@ export type ComposerCommandItem =
       type: "provider-slash-command";
       provider: ProviderDriverKind;
       command: ServerProviderSlashCommand;
+      matchedSkill?: ServerProviderSkill;
       label: string;
       description: string;
     }
@@ -150,12 +158,30 @@ function splitPathMenuSections(
   ];
 }
 
+function classifyComposerCommandItemSection(
+  item: ComposerCommandItem,
+): SlashMenuSectionMeta | null {
+  if (item.type === "slash-command") {
+    return { key: "harpia", kind: "harpia" };
+  }
+  if (item.type === "provider-slash-command") {
+    return item.matchedSkill
+      ? classifySkillForSlashMenuSection(item.matchedSkill)
+      : { key: `provider:${item.provider}`, kind: "provider" };
+  }
+  if (item.type === "skill") {
+    return classifySkillForSlashMenuSection(item.skill);
+  }
+  return null;
+}
+
 export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   listId: string;
   items: ComposerCommandItem[];
   resolvedTheme: "light" | "dark";
   isLoading: boolean;
   triggerKind: ComposerTriggerKind | null;
+  isQueryEmpty?: boolean;
   emptyStateText?: string;
   activeItemId: string | null;
   onHighlightedItemChange: (itemId: string | null) => void;
@@ -241,6 +267,11 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   }, [props.listId]);
 
   const pathSections = splitPathMenuSections(props.items, props.triggerKind);
+  const slashSections =
+    props.isQueryEmpty === true &&
+    (props.triggerKind === "slash-command" || props.triggerKind === "skill")
+      ? splitSlashMenuSections(props.items, classifyComposerCommandItemSection)
+      : null;
 
   return (
     <Command
@@ -304,6 +335,46 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   ))}
                 </CommandGroup>
               ))
+            ) : slashSections ? (
+              slashSections.map((section) => {
+                const firstItem = section.items[0];
+                const providerLabel =
+                  firstItem && firstItem.type === "provider-slash-command"
+                    ? (getProviderDisplayLabel(firstItem.provider) ?? gt`Provider`)
+                    : gt`Provider`;
+                const sectionTitle =
+                  section.meta.kind === "harpia"
+                    ? "Harpia"
+                    : section.meta.kind === "provider"
+                      ? providerLabel
+                      : section.meta.kind === "plugin"
+                        ? (section.meta.pluginLabel ?? gt`Plugin`)
+                        : m(
+                            SKILL_SOURCE_LABEL_BY_KIND[section.meta.sourceKind ?? "other"]
+                              .skillLabel,
+                          );
+                return (
+                  <CommandGroup key={section.meta.key}>
+                    <CommandGroupLabel>{sectionTitle}</CommandGroupLabel>
+                    {section.items.map((item) => (
+                      <ComposerCommandMenuItem
+                        key={item.id}
+                        optionId={composerSuggestionOptionId(props.listId, item.id)}
+                        item={item}
+                        triggerKind={props.triggerKind}
+                        resolvedTheme={props.resolvedTheme}
+                        isActive={props.activeItemId === item.id}
+                        descriptionDismissed={
+                          props.activeItemId === item.id && descriptionDismissed
+                        }
+                        onDescriptionDismissedChange={setDescriptionDismissed}
+                        onPointerHighlight={onPointerHighlight}
+                        onSelect={props.onSelect}
+                      />
+                    ))}
+                  </CommandGroup>
+                );
+              })
             ) : (
               <CommandGroup>
                 {props.items.map((item) => (
@@ -358,10 +429,21 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   onSelect: (item: ComposerCommandItem) => void;
 }) {
   const m = useMessages();
-  const skillSourceKind =
-    props.item.type === "skill" ? resolveProviderSkillSourceKind(props.item.skill) : null;
+  const gt = useGT();
+  const effectiveSkill =
+    props.item.type === "skill"
+      ? props.item.skill
+      : props.item.type === "provider-slash-command"
+        ? (props.item.matchedSkill ?? null)
+        : null;
+  const skillPluginLabel = effectiveSkill ? formatProviderSkillPluginLabel(effectiveSkill) : null;
+  const skillSourceKind = effectiveSkill ? resolveProviderSkillSourceKind(effectiveSkill) : null;
   const isSlashSkill =
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
+  const providerCommandLabel =
+    props.item.type === "provider-slash-command" && !effectiveSkill
+      ? (getProviderDisplayLabel(props.item.provider) ?? gt`Provider`)
+      : null;
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
   const descriptionRef = useRef<HTMLSpanElement>(null);
@@ -447,6 +529,27 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             props.item.label
           )}
         </span>
+        {skillPluginLabel ? (
+          <Badge className="max-w-[42%] shrink-0" variant="secondary">
+            <BlocksIcon aria-hidden="true" className="shrink-0 text-current" />
+            <span className="truncate">{skillPluginLabel}</span>
+          </Badge>
+        ) : skillSourceKind ? (
+          <SkillSourceBadge
+            kind={skillSourceKind}
+            showSkillSuffix={props.triggerKind === "skill"}
+          />
+        ) : props.item.type === "slash-command" ? (
+          <Badge className="shrink-0" variant="outline">
+            <CommandIcon aria-hidden="true" className="text-current" />
+            {"Harpia"}
+          </Badge>
+        ) : providerCommandLabel ? (
+          <Badge className="shrink-0" variant="outline">
+            <TerminalIcon aria-hidden="true" className="text-current" />
+            {providerCommandLabel}
+          </Badge>
+        ) : null}
         <Tooltip open={descriptionTruncated && !props.descriptionDismissed}>
           <TooltipTrigger
             tabIndex={-1}
@@ -461,12 +564,6 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           </TooltipTrigger>
           <TooltipPopup>{props.item.description}</TooltipPopup>
         </Tooltip>
-        {skillSourceKind ? (
-          <SkillSourceBadge
-            kind={skillSourceKind}
-            showSkillSuffix={props.triggerKind === "skill"}
-          />
-        ) : null}
       </span>
     </CommandItem>
   );
@@ -528,7 +625,7 @@ function SkillSourceBadge(props: { kind: ProviderSkillSourceKind; showSkillSuffi
   const Icon = SKILL_SOURCE_ICON_BY_KIND[props.kind];
   const labels = SKILL_SOURCE_LABEL_BY_KIND[props.kind];
   return (
-    <Badge className="ms-auto" variant="secondary">
+    <Badge className="shrink-0" variant="secondary">
       <Icon aria-hidden="true" className="text-current" />
       {m(props.showSkillSuffix ? labels.skillLabel : labels.label)}
     </Badge>

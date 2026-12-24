@@ -829,6 +829,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             <ComposerCommandPopover
               items={composerMenu.items}
               triggerKind={composerMenu.trigger.kind}
+              isQueryEmpty={composerMenu.trigger.query.trim().length === 0}
               isLoading={composerMenu.isLoading}
               error={composerMenu.error}
               onSelect={composerMenu.onSelect}

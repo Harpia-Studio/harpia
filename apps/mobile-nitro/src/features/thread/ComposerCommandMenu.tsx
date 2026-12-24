@@ -17,16 +17,23 @@ import {
   rankComposerModelMentions,
 } from "@harpia/client-runtime/composer-model-mentions";
 import {
+  classifySkillForSlashMenuSection,
   dedupeProviderSkillsByName,
   dedupeSlashMenuItems,
+  findSkillForProviderSlashCommand,
+  formatProviderSkillPluginLabel,
+  getProviderDisplayLabel,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
+  orderSlashMenuItemsForBrowsing,
   providerSkillSearchText,
   type ProviderSkillSourceKind,
   resolveProviderSkillSourceKind,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
+  scoreProviderSkillQuery,
+  type SlashMenuSectionMeta,
 } from "@harpia/client-runtime/providerSkills";
 import {
   AuthFilesystemReadScope,
@@ -35,6 +42,7 @@ import {
   type EnvironmentMachineKind,
   type ProjectId,
   type ProjectSearchEntriesResult,
+  type ProviderDriverKind,
   type PullRequestContextMetadata,
   type PullRequestListResult,
   resolveEnvironmentMachineKind,
@@ -60,11 +68,7 @@ import {
 } from "@harpia/shared/composerTrigger";
 import { sanitizeComposerContextLabel } from "@harpia/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@harpia/shared/inlineSkills";
-import {
-  insertRankedSearchResult,
-  normalizeSearchQuery,
-  scoreQueryMatch,
-} from "@harpia/shared/searchRanking";
+import { insertRankedSearchResult, normalizeSearchQuery } from "@harpia/shared/searchRanking";
 import { USAGE_LIMITS_COMMAND } from "@harpia/shared/usageLimits";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -122,7 +126,9 @@ type CommandItem =
   | {
       readonly id: string;
       readonly type: "provider-slash-command";
+      readonly provider?: ProviderDriverKind;
       readonly command: ServerProviderSlashCommand;
+      readonly matchedSkill?: ServerProviderSkill;
       readonly label: string;
       readonly description: string;
     }
@@ -202,42 +208,7 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
         ? normalizedQuery.slice("skill:".length)
         : normalizedQuery;
   if (!skillQuery) return 0;
-  const scores = [
-    scoreQueryMatch({
-      value: providerSkillSearchText(skill.name),
-      query: skillQuery,
-      exactBase: 0,
-      prefixBase: 2,
-      boundaryBase: 4,
-      includesBase: 6,
-      boundaryMarkers: ["-", "_", "/"],
-    }),
-    scoreQueryMatch({
-      value: providerSkillSearchText(skill.displayName),
-      query: skillQuery,
-      exactBase: 1,
-      prefixBase: 3,
-      boundaryBase: 5,
-      includesBase: 7,
-    }),
-    scoreQueryMatch({
-      value: providerSkillSearchText(skill.shortDescription),
-      query: skillQuery,
-      exactBase: 20,
-      prefixBase: 22,
-      boundaryBase: 24,
-      includesBase: 26,
-    }),
-    scoreQueryMatch({
-      value: providerSkillSearchText(skill.description),
-      query: skillQuery,
-      exactBase: 30,
-      prefixBase: 32,
-      boundaryBase: 34,
-      includesBase: 36,
-    }),
-  ].filter((score): score is number => score !== null);
-  return scores.length > 0 ? Math.min(...scores) : null;
+  return scoreProviderSkillQuery(skill, skillQuery);
 }
 
 function skillItem(skill: ServerProviderSkill, label: string): CommandItem {
@@ -308,7 +279,11 @@ function slashItems(input: {
       input.provider.driver,
     );
     for (const command of commands) {
-      if (!command.name.toLowerCase().includes(query)) continue;
+      const matchedSkill = findSkillForProviderSlashCommand(command.name, visibleSkills);
+      const matchesCommand = command.name.toLowerCase().includes(query);
+      const matchesSkill =
+        matchedSkill !== undefined && scoreSlashSkillQuery(matchedSkill, query) !== null;
+      if (!matchesCommand && !matchesSkill) continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
@@ -322,7 +297,9 @@ function slashItems(input: {
       items.push({
         id: `pcmd:${command.name}`,
         type: "provider-slash-command",
+        provider: input.provider.driver,
         command,
+        ...(matchedSkill ? { matchedSkill } : {}),
         label: `/${command.name}`,
         description: command.description ?? "",
       });
@@ -335,7 +312,53 @@ function slashItems(input: {
     })
     .sort((left, right) => left.score - right.score)
     .map(({ skill }) => skillItem(skill, `skill:${skill.name}`));
-  return dedupeSlashMenuItems([...items, ...ranked]);
+  const deduped = dedupeSlashMenuItems([...items, ...ranked]);
+  if (query.trim().length === 0) {
+    return orderSlashMenuItemsForBrowsing(deduped, (item) => {
+      if (item.type === "model-picker" || item.type === "command") {
+        return { section: { key: "harpia", kind: "harpia" }, sortName: item.label };
+      }
+      if (item.type === "provider-slash-command") {
+        if (item.matchedSkill) {
+          return {
+            section: classifySkillForSlashMenuSection(item.matchedSkill),
+            sortName: item.command.name.toLowerCase(),
+          };
+        }
+        return {
+          section: { key: `provider:${item.provider ?? "provider"}`, kind: "provider" },
+          sortName: item.command.name.toLowerCase(),
+        };
+      }
+      if (item.type === "skill") {
+        return {
+          section: classifySkillForSlashMenuSection(item.skill),
+          sortName: (item.skill.displayName ?? item.skill.name).toLowerCase(),
+        };
+      }
+      return { section: { key: "other", kind: "provider" }, sortName: item.label };
+    });
+  }
+  return deduped
+    .map((item, index) => {
+      const score =
+        item.type === "skill"
+          ? (scoreSlashSkillQuery(item.skill, query) ?? Number.MAX_SAFE_INTEGER)
+          : item.type === "provider-slash-command" && item.matchedSkill
+            ? (scoreSlashSkillQuery(item.matchedSkill, query) ?? Number.MAX_SAFE_INTEGER)
+            : item.type === "model-picker" ||
+                item.type === "command" ||
+                item.type === "provider-slash-command"
+              ? item.label.slice(1).toLowerCase() === query
+                ? 0
+                : item.label.slice(1).toLowerCase().startsWith(query)
+                  ? 2
+                  : 6
+              : Number.MAX_SAFE_INTEGER;
+      return { item, score, index };
+    })
+    .sort((left, right) => left.score - right.score || left.index - right.index)
+    .map((entry) => entry.item);
 }
 
 /** `$`: apps/mobile's skill ranking, 20 at most. */
@@ -349,54 +372,22 @@ function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, c
     normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
   );
   if (!query) {
-    return skills.slice(0, 20).map((skill) => skillItem(skill, skill.displayName ?? skill.name));
+    const ordered = orderSlashMenuItemsForBrowsing(skills, (skill) => ({
+      section: classifySkillForSlashMenuSection(skill),
+      sortName: (skill.displayName ?? skill.name).toLowerCase(),
+    }));
+    return ordered.slice(0, 40).map((skill) => skillItem(skill, skill.displayName ?? skill.name));
   }
   const ranked: Array<{ item: ServerProviderSkill; score: number; tieBreaker: string }> = [];
   for (const skill of skills) {
-    const displayLabel = providerSkillSearchText(skill.displayName ?? skill.name);
-    const scores = [
-      scoreQueryMatch({
-        value: providerSkillSearchText(skill.name),
-        query,
-        exactBase: 0,
-        prefixBase: 2,
-        boundaryBase: 4,
-        includesBase: 6,
-        fuzzyBase: 100,
-        boundaryMarkers: ["-", "_", "/"],
-      }),
-      scoreQueryMatch({
-        value: displayLabel,
-        query,
-        exactBase: 1,
-        prefixBase: 3,
-        boundaryBase: 5,
-        includesBase: 7,
-        fuzzyBase: 110,
-      }),
-      scoreQueryMatch({
-        value: providerSkillSearchText(skill.shortDescription),
-        query,
-        exactBase: 20,
-        prefixBase: 22,
-        boundaryBase: 24,
-        includesBase: 26,
-      }),
-      scoreQueryMatch({
-        value: providerSkillSearchText(skill.description),
-        query,
-        exactBase: 30,
-        prefixBase: 32,
-        boundaryBase: 34,
-        includesBase: 36,
-      }),
-    ].filter((score): score is number => score !== null);
-    if (scores.length > 0) {
+    const score = scoreProviderSkillQuery(skill, query);
+    if (score !== null) {
+      const displayLabel = providerSkillSearchText(skill.displayName ?? skill.name);
       insertRankedSearchResult(
         ranked,
         {
           item: skill,
-          score: Math.min(...scores),
+          score,
           tieBreaker: `${displayLabel}\u0000${skill.name}`,
         },
         20,
@@ -582,6 +573,64 @@ const SKILL_SOURCE_SYMBOL: Record<ProviderSkillSourceKind, string> = {
   other: "cube",
 };
 
+const SKILL_SOURCE_LABEL: Record<ProviderSkillSourceKind, string> = {
+  app: msg("App Skill"),
+  repo: msg("Repo Skill"),
+  project: msg("Project Skill"),
+  personal: msg("Personal Skill"),
+  system: msg("System Skill"),
+  other: msg("Provider Skill"),
+};
+
+function effectiveSkillOf(item: CommandItem): ServerProviderSkill | null {
+  if (item.type === "skill") return item.skill;
+  if (item.type === "provider-slash-command") return item.matchedSkill ?? null;
+  return null;
+}
+
+function classifySlashSection(item: CommandItem): SlashMenuSectionMeta | null {
+  if (item.type === "model-picker" || item.type === "command") {
+    return { key: "harpia", kind: "harpia" };
+  }
+  if (item.type === "provider-slash-command") {
+    return item.matchedSkill
+      ? classifySkillForSlashMenuSection(item.matchedSkill)
+      : { key: `provider:${item.provider ?? "provider"}`, kind: "provider" };
+  }
+  if (item.type === "skill") return classifySkillForSlashMenuSection(item.skill);
+  return null;
+}
+
+function slashSectionTitle(
+  meta: SlashMenuSectionMeta,
+  item: CommandItem,
+  resolve: MessageResolver,
+): string {
+  if (meta.kind === "harpia") return "Harpia";
+  if (meta.kind === "provider") {
+    return item.type === "provider-slash-command"
+      ? (getProviderDisplayLabel(item.provider) ?? resolve(msg("Provider")))
+      : resolve(msg("Provider"));
+  }
+  if (meta.kind === "plugin") return meta.pluginLabel ?? resolve(msg("Plugin"));
+  return resolve(SKILL_SOURCE_LABEL[meta.sourceKind ?? "other"]);
+}
+
+function itemBadgeLabel(item: CommandItem, resolve: MessageResolver): string | null {
+  const skill = effectiveSkillOf(item);
+  if (skill) {
+    return (
+      formatProviderSkillPluginLabel(skill) ??
+      resolve(SKILL_SOURCE_LABEL[resolveProviderSkillSourceKind(skill)])
+    );
+  }
+  if (item.type === "model-picker" || item.type === "command") return "Harpia";
+  if (item.type === "provider-slash-command") {
+    return getProviderDisplayLabel(item.provider) ?? resolve(msg("Provider"));
+  }
+  return null;
+}
+
 function ItemIcon(props: { readonly item: CommandItem; readonly theme: Theme }) {
   const { item, theme } = props;
   if (item.type === "model") return <ProviderIcon driver={item.option.driver} size={16} />;
@@ -593,14 +642,19 @@ function ItemIcon(props: { readonly item: CommandItem; readonly theme: Theme }) 
   if (item.type === "environment") {
     return <Icon name={MACHINE_SYMBOLS[item.machine]} size={14} color={theme.iconSubtle} />;
   }
+  const skill = effectiveSkillOf(item);
   const name =
     item.type === "path"
       ? item.kind === "directory"
         ? "folder"
         : fileIconName(item.path)
-      : item.type === "skill"
-        ? SKILL_SOURCE_SYMBOL[resolveProviderSkillSourceKind(item.skill)]
-        : "terminal";
+      : skill
+        ? formatProviderSkillPluginLabel(skill)
+          ? "square.grid.2x2"
+          : SKILL_SOURCE_SYMBOL[resolveProviderSkillSourceKind(skill)]
+        : item.type === "model-picker" || item.type === "command"
+          ? "bolt.circle"
+          : "terminal";
   return <Icon name={name} size={item.type === "path" ? 16 : 14} color={theme.iconSubtle} />;
 }
 
@@ -631,7 +685,9 @@ function Row(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const { item } = props;
+  const badgeLabel = itemBadgeLabel(item, m);
   return (
     <Pressable
       onPress={props.onPress}
@@ -677,6 +733,19 @@ function Row(props: {
           layout={{ flexShrink: item.type === "thread" ? 1 : 0 }}
         >
           {item.label}
+        </Text>
+      )}
+      {badgeLabel === null ? null : (
+        <Text
+          fontSize={11}
+          fontWeight="medium"
+          color={theme.muted}
+          numberOfLines={1}
+          iosRenderer="label"
+          ellipsizeMode="tail"
+          layout={{ flexShrink: 1, maxWidth: 140 }}
+        >
+          {badgeLabel}
         </Text>
       )}
       {item.description === "" ? null : (
@@ -855,8 +924,12 @@ function MenuPopover(props: {
           : m(msg("No matching pull requests."));
   if (items.length === 0 && pullRequestNotice === null) return null;
   const showPathSectionHeaders = trigger.kind === "path" && hasContiguousPathSections(items);
-  const label =
-    groupLabel(trigger.kind, items, showPathSectionHeaders, m)?.toLocaleUpperCase() ?? null;
+  const showSlashSectionHeaders =
+    trigger.query.trim().length === 0 &&
+    (trigger.kind === "slash-command" || trigger.kind === "skill");
+  const label = showSlashSectionHeaders
+    ? null
+    : (groupLabel(trigger.kind, items, showPathSectionHeaders, m)?.toLocaleUpperCase() ?? null);
   // Mentions put their chip in the text and the record it names in the draft's context.
   const attach = (record: ComposerContextRecord) => {
     if (!addComposerDraftRecord(props.draftKey, record)) {
@@ -935,7 +1008,7 @@ function MenuPopover(props: {
           <ScrollViewContent>
             {items.map((item, index) => {
               const previousItem = items[index - 1];
-              const sectionLabel =
+              const pathSectionLabel =
                 showPathSectionHeaders &&
                 item.type === "path" &&
                 !(previousItem?.type === "path" && previousItem.kind === item.kind)
@@ -944,6 +1017,16 @@ function MenuPopover(props: {
                       : m(msg("Files"))
                     ).toLocaleUpperCase()
                   : null;
+              const currentSlashSection = showSlashSectionHeaders
+                ? classifySlashSection(item)
+                : null;
+              const previousSlashSection =
+                showSlashSectionHeaders && previousItem ? classifySlashSection(previousItem) : null;
+              const slashHeader =
+                currentSlashSection && currentSlashSection.key !== previousSlashSection?.key
+                  ? slashSectionTitle(currentSlashSection, item, m).toLocaleUpperCase()
+                  : null;
+              const sectionLabel = pathSectionLabel ?? slashHeader;
               return (
                 <View key={item.id}>
                   {index === 0 ? null : (

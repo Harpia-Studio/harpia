@@ -9,15 +9,21 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  classifySkillForSlashMenuSection,
   createProviderWorkspaceSnapshotRefreshAtomFamily,
   dedupeSlashMenuItems,
+  findSkillForProviderSlashCommand,
+  formatProviderSkillPluginLabel,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
   isProviderWorkspaceSnapshotScanning,
+  orderSlashMenuItemsForBrowsing,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
+  scoreProviderSkillQuery,
+  splitSlashMenuSections,
 } from "./providerSkills.ts";
 
 const provider = {
@@ -288,5 +294,142 @@ describe("provider workspace snapshot refresh atom", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(false);
     unmount();
+  });
+});
+
+describe("plugin skill labels, search, and browsing sections", () => {
+  it("formats source and plugin labels and deduplicates identical names", () => {
+    expect(
+      formatProviderSkillPluginLabel({
+        sourceName: "bidchex-plugins",
+        pluginName: "bidchex-deploy",
+      }),
+    ).toBe("bidchex-plugins · bidchex-deploy");
+    expect(
+      formatProviderSkillPluginLabel({
+        sourceName: "bidchex",
+        pluginName: "BidChex",
+      }),
+    ).toBe("BidChex");
+    expect(formatProviderSkillPluginLabel({ pluginName: "git" })).toBe("git");
+    expect(formatProviderSkillPluginLabel({})).toBeNull();
+  });
+
+  it("matches shadowed provider slash commands back to user-invocable skills", () => {
+    const deploySkill = {
+      name: "deploy-release",
+      path: "/skills/deploy-release/SKILL.md",
+      enabled: true,
+      pluginName: "bidchex-deploy",
+      sourceName: "bidchex-plugins",
+    };
+    const disabledSkill = {
+      name: "hidden-skill",
+      path: "/skills/hidden-skill/SKILL.md",
+      enabled: false,
+    };
+
+    expect(findSkillForProviderSlashCommand("Deploy-Release", [deploySkill, disabledSkill])).toBe(
+      deploySkill,
+    );
+    expect(
+      findSkillForProviderSlashCommand("hidden-skill", [deploySkill, disabledSkill]),
+    ).toBeUndefined();
+  });
+
+  it("matches skills by pluginName and sourceName with name matches ranked ahead of plugin matches", () => {
+    const deployRelease = {
+      name: "deploy-release",
+      path: "/skills/deploy-release/SKILL.md",
+      enabled: true,
+      pluginName: "bidchex-deploy",
+      sourceName: "bidchex-plugins",
+      description: "Orchestrate releases",
+    };
+    const awsLambda = {
+      name: "aws-deploy-lambda",
+      path: "/skills/aws-deploy-lambda/SKILL.md",
+      enabled: true,
+      pluginName: "bidchex-deploy",
+      sourceName: "bidchex-plugins",
+      description: "Deploy lambdas",
+    };
+
+    const byPlugin = scoreProviderSkillQuery(awsLambda, "bidchex-deploy");
+    const bySource = scoreProviderSkillQuery(awsLambda, "bidchex-plugins");
+    const byName = scoreProviderSkillQuery(deployRelease, "deploy");
+    const byPluginOnly = scoreProviderSkillQuery(
+      {
+        name: "git-push-and-watch",
+        path: "/skills/git-push-and-watch/SKILL.md",
+        enabled: true,
+        pluginName: "bidchex-deploy",
+        sourceName: "bidchex-plugins",
+      },
+      "deploy",
+    );
+
+    expect(byPlugin).not.toBeNull();
+    expect(bySource).not.toBeNull();
+    expect(byName).not.toBeNull();
+    expect(byPluginOnly).not.toBeNull();
+    expect(byName!).toBeLessThan(byPluginOnly!);
+  });
+
+  it("orders empty-query slash menu items into Harpia, Provider, Plugin, and Standalone sections", () => {
+    type Item =
+      | { readonly kind: "harpia"; readonly name: string }
+      | { readonly kind: "provider"; readonly name: string }
+      | {
+          readonly kind: "skill";
+          readonly name: string;
+          readonly path: string;
+          readonly scope?: string;
+          readonly pluginName?: string;
+          readonly sourceName?: string;
+        };
+
+    const items: ReadonlyArray<Item> = [
+      { kind: "skill", name: "zeta", path: "/u/zeta/SKILL.md", scope: "user" },
+      {
+        kind: "skill",
+        name: "codify-correction",
+        path: "/p/codify/SKILL.md",
+        pluginName: "ai-trust-pyramid",
+        sourceName: "pster-plugins",
+      },
+      { kind: "provider", name: "compact" },
+      { kind: "harpia", name: "model" },
+      {
+        kind: "skill",
+        name: "deploy-release",
+        path: "/b/deploy/SKILL.md",
+        pluginName: "bidchex-deploy",
+        sourceName: "bidchex-plugins",
+      },
+      { kind: "skill", name: "local-check", path: "/repo/local/SKILL.md", scope: "project" },
+    ];
+
+    const classify = (item: Item) => {
+      if (item.kind === "harpia") return { key: "harpia", kind: "harpia" as const };
+      if (item.kind === "provider")
+        return { key: "provider:antigravity", kind: "provider" as const };
+      return classifySkillForSlashMenuSection(item);
+    };
+
+    const ordered = orderSlashMenuItemsForBrowsing(items, (item) => ({
+      section: classify(item),
+      sortName: item.name,
+    }));
+    const sections = splitSlashMenuSections(ordered, classify);
+
+    expect(sections?.map((section) => section.meta.key)).toEqual([
+      "harpia",
+      "provider:antigravity",
+      "plugin:bidchex-plugins · bidchex-deploy",
+      "plugin:pster-plugins · ai-trust-pyramid",
+      "standalone:project",
+      "standalone:personal",
+    ]);
   });
 });

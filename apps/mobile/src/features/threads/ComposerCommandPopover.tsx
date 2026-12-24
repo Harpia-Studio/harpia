@@ -1,11 +1,16 @@
 import { hasContiguousPathSections } from "@harpia/client-runtime/composerThreadItems";
 import {
+  classifySkillForSlashMenuSection,
+  formatProviderSkillPluginLabel,
+  getProviderDisplayLabel,
   resolveProviderSkillSourceKind,
   type ProviderSkillSourceKind,
+  type SlashMenuSectionMeta,
 } from "@harpia/client-runtime/providerSkills";
 import type {
   EnvironmentId,
   EnvironmentMachineKind,
+  ProviderDriverKind,
   PullRequestContextMetadata,
   ScopedThreadRef,
   ServerProviderSkill,
@@ -68,7 +73,9 @@ export type ComposerCommandItem =
   | {
       readonly id: string;
       readonly type: "provider-slash-command";
+      readonly provider?: ProviderDriverKind;
       readonly command: ServerProviderSlashCommand;
+      readonly matchedSkill?: ServerProviderSkill;
       readonly label: string;
       readonly description: string;
     }
@@ -90,6 +97,7 @@ export type ComposerCommandItem =
 interface ComposerCommandPopoverProps {
   readonly items: ReadonlyArray<ComposerCommandItem>;
   readonly triggerKind: ComposerTriggerKind | null;
+  readonly isQueryEmpty?: boolean;
   readonly isLoading: boolean;
   readonly error?: string | null;
   readonly onSelect: (item: ComposerCommandItem) => void;
@@ -122,15 +130,79 @@ const SKILL_SOURCE_SYMBOL_BY_KIND: Record<ProviderSkillSourceKind, AppSymbolName
   other: "cube",
 };
 
+const SKILL_SOURCE_LABEL_BY_KIND: Record<ProviderSkillSourceKind, string> = {
+  app: msg("App Skill"),
+  repo: msg("Repo Skill"),
+  project: msg("Project Skill"),
+  personal: msg("Personal Skill"),
+  system: msg("System Skill"),
+  other: msg("Provider Skill"),
+};
+
+function effectiveSkillOf(item: ComposerCommandItem): ServerProviderSkill | null {
+  if (item.type === "skill") return item.skill;
+  if (item.type === "provider-slash-command") return item.matchedSkill ?? null;
+  return null;
+}
+
+function classifySlashSection(item: ComposerCommandItem): SlashMenuSectionMeta | null {
+  if (item.type === "slash-command") return { key: "harpia", kind: "harpia" };
+  if (item.type === "provider-slash-command") {
+    return item.matchedSkill
+      ? classifySkillForSlashMenuSection(item.matchedSkill)
+      : { key: `provider:${item.provider ?? "provider"}`, kind: "provider" };
+  }
+  if (item.type === "skill") return classifySkillForSlashMenuSection(item.skill);
+  return null;
+}
+
+function slashSectionTitle(
+  meta: SlashMenuSectionMeta,
+  item: ComposerCommandItem,
+  resolve: MessageResolver,
+): string {
+  if (meta.kind === "harpia") return "Harpia";
+  if (meta.kind === "provider") {
+    return item.type === "provider-slash-command"
+      ? (getProviderDisplayLabel(item.provider) ?? resolve(msg("Provider")))
+      : resolve(msg("Provider"));
+  }
+  if (meta.kind === "plugin") return meta.pluginLabel ?? resolve(msg("Plugin"));
+  return resolve(SKILL_SOURCE_LABEL_BY_KIND[meta.sourceKind ?? "other"]);
+}
+
+function itemBadgeLabel(item: ComposerCommandItem, resolve: MessageResolver): string | null {
+  const skill = effectiveSkillOf(item);
+  if (skill) {
+    return (
+      formatProviderSkillPluginLabel(skill) ??
+      resolve(SKILL_SOURCE_LABEL_BY_KIND[resolveProviderSkillSourceKind(skill)])
+    );
+  }
+  if (item.type === "slash-command") return "Harpia";
+  if (item.type === "provider-slash-command") {
+    return getProviderDisplayLabel(item.provider) ?? resolve(msg("Provider"));
+  }
+  return null;
+}
+
 function itemIcon(item: ComposerCommandItem): AppSymbolName | null {
   switch (item.type) {
     case "pull-request":
       return pullRequestStatus(item.pullRequest).icon;
     case "slash-command":
+      return "bolt.circle";
     case "provider-slash-command":
+      if (item.matchedSkill) {
+        return formatProviderSkillPluginLabel(item.matchedSkill)
+          ? "square.grid.2x2"
+          : SKILL_SOURCE_SYMBOL_BY_KIND[resolveProviderSkillSourceKind(item.matchedSkill)];
+      }
       return "terminal";
     case "skill":
-      return SKILL_SOURCE_SYMBOL_BY_KIND[resolveProviderSkillSourceKind(item.skill)];
+      return formatProviderSkillPluginLabel(item.skill)
+        ? "square.grid.2x2"
+        : SKILL_SOURCE_SYMBOL_BY_KIND[resolveProviderSkillSourceKind(item.skill)];
     case "path":
     case "model":
       return null;
@@ -192,7 +264,9 @@ const CommandRow = memo(function CommandRow(props: {
   readonly isLast: boolean;
   readonly isSlashSkill: boolean;
 }) {
+  const m = useMessages();
   const iconName = itemIcon(props.item);
+  const badgeLabel = itemBadgeLabel(props.item, m);
 
   return (
     <Pressable
@@ -224,7 +298,7 @@ const CommandRow = memo(function CommandRow(props: {
       <Text
         className={cn(
           "shrink-0 text-base font-harpia-medium text-foreground",
-          props.item.type === "thread" && "max-w-[45%]",
+          (props.item.type === "thread" || badgeLabel !== null) && "max-w-[52%]",
         )}
         numberOfLines={1}
       >
@@ -237,6 +311,13 @@ const CommandRow = memo(function CommandRow(props: {
           props.item.label
         )}
       </Text>
+      {badgeLabel ? (
+        <View className="max-w-[38%] shrink-0 rounded-md bg-surface-muted px-1.5 py-0.5">
+          <Text className="text-3xs font-harpia-medium text-foreground-muted" numberOfLines={1}>
+            {badgeLabel}
+          </Text>
+        </View>
+      ) : null}
       {props.item.description ? (
         <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
           {props.item.description}
@@ -252,7 +333,12 @@ export const ComposerCommandPopover = memo(function ComposerCommandPopover(
   const m = useMessages();
   const showPathSectionHeaders =
     props.triggerKind === "path" && hasContiguousPathSections(props.items);
-  const label = groupLabel(props.triggerKind, props.items, showPathSectionHeaders, m);
+  const showSlashSectionHeaders =
+    props.isQueryEmpty === true &&
+    (props.triggerKind === "slash-command" || props.triggerKind === "skill");
+  const label = showSlashSectionHeaders
+    ? null
+    : groupLabel(props.triggerKind, props.items, showPathSectionHeaders, m);
 
   return (
     <PopoverSurface>
@@ -271,7 +357,7 @@ export const ComposerCommandPopover = memo(function ComposerCommandPopover(
         >
           {props.items.map((item, index) => {
             const previousItem = props.items[index - 1];
-            const sectionLabel =
+            const pathSectionLabel =
               showPathSectionHeaders &&
               item.type === "path" &&
               !(previousItem?.type === "path" && previousItem.kind === item.kind)
@@ -279,6 +365,14 @@ export const ComposerCommandPopover = memo(function ComposerCommandPopover(
                   ? m(msg("Directories"))
                   : m(msg("Files"))
                 : null;
+            const currentSlashSection = showSlashSectionHeaders ? classifySlashSection(item) : null;
+            const previousSlashSection =
+              showSlashSectionHeaders && previousItem ? classifySlashSection(previousItem) : null;
+            const slashHeader =
+              currentSlashSection && currentSlashSection.key !== previousSlashSection?.key
+                ? slashSectionTitle(currentSlashSection, item, m)
+                : null;
+            const sectionLabel = pathSectionLabel ?? slashHeader;
             return (
               <Fragment key={item.id}>
                 {sectionLabel ? (

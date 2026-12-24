@@ -69,6 +69,16 @@ function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | n
       boundaryBase: 24,
       includesBase: 26,
     }),
+    ...(item.type === "provider-slash-command" && item.matchedSkill
+      ? [
+          query === "skill"
+            ? 0
+            : (scoreProviderSkill(
+                item.matchedSkill,
+                query.startsWith("skill:") ? query.slice("skill:".length) : query,
+              ) ?? ("skill".startsWith(query) ? Number.MAX_SAFE_INTEGER : null)),
+        ]
+      : []),
   ].filter((score): score is number => score !== null);
 
   if (scores.length === 0) {

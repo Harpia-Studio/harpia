@@ -37,6 +37,7 @@ import * as HostProcess from "@harpia/shared/HostProcess";
 import * as ProviderLatestVersions from "@harpia/provider-core/server/ProviderLatestVersions";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
+import { applySkillsPluginAttribution } from "./skillPluginAttribution.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
@@ -563,10 +564,14 @@ const applyProviderSkillInvocationOverlay = (
   provider: ServerProvider,
   settings: ProviderSkillOverlaySettings,
 ): ServerProvider => {
-  const nextSkills = applySkillsInvocationOverlay(provider.skills, settings);
+  const nextSkills = applySkillsPluginAttribution(
+    applySkillsInvocationOverlay(provider.skills, settings),
+  );
   let snapshotsChanged = false;
   const nextWorkspaceSnapshots = provider.workspaceSnapshots?.map((snapshot) => {
-    const overlaidSkills = applySkillsInvocationOverlay(snapshot.skills, settings);
+    const overlaidSkills = applySkillsPluginAttribution(
+      applySkillsInvocationOverlay(snapshot.skills, settings),
+    );
     if (overlaidSkills === snapshot.skills) return snapshot;
     snapshotsChanged = true;
     return { ...snapshot, skills: overlaidSkills };
