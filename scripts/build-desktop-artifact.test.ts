@@ -385,6 +385,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ["harpia-preview"],
       );
       assert.equal((linuxPreview.deb as { packageName?: string }).packageName, "harpia-preview");
+      assert.isTrue(
+        (linuxPreview.deb as { appArmorProfile?: string }).appArmorProfile?.endsWith(
+          "apps/desktop/resources/linux/apparmor-profile.tpl",
+        ),
+      );
       assert.isFalse(
         (linuxPreview.deb as { fpm: string[] }).fpm.some((entry) =>
           entry.includes("dev.getharpia.harpia.metainfo.xml"),

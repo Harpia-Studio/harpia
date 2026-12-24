@@ -17,6 +17,10 @@ export const sandboxDisabled = (env: Readonly<Record<string, string | undefined>
 /** Set on Ubuntu 23.10+: unprivileged user namespaces need an AppArmor profile. */
 const USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 export const APPARMOR_PROFILE_PATH = "/etc/apparmor.d/harpia-chrome-headless-shell";
+const DESKTOP_APPARMOR_PROFILE_PATHS = [
+  "/etc/apparmor.d/harpia",
+  "/etc/apparmor.d/harpia-preview",
+] as const;
 
 /** Match Ubuntu's Chrome profile; unconfined adds nothing beyond userns. */
 export const APPARMOR_PROFILE = `# Written by \`harpia browser setup\`: lets Harpia's headless browser use Chrome's sandbox.
@@ -142,5 +146,12 @@ export const usernsRestricted = Effect.gen(function* () {
 export const sandboxBlocked = Effect.gen(function* () {
   if (!(yield* usernsRestricted)) return false;
   const fs = yield* FileSystem.FileSystem;
-  return !(yield* fs.exists(APPARMOR_PROFILE_PATH).pipe(Effect.orElseSucceed(() => false)));
+  if (yield* fs.exists(APPARMOR_PROFILE_PATH).pipe(Effect.orElseSucceed(() => false))) {
+    return false;
+  }
+  for (const profilePath of DESKTOP_APPARMOR_PROFILE_PATHS) {
+    const content = yield* fs.readFileString(profilePath).pipe(Effect.orElseSucceed(() => ""));
+    if (content.includes("chrome-headless-shell")) return false;
+  }
+  return true;
 }).pipe(Effect.withSpan("PreviewBrowserHost.sandboxBlocked"));

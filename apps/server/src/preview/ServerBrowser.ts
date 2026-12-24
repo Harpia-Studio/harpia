@@ -4323,7 +4323,16 @@ const isBinaryMissingCause = (cause: unknown): boolean => {
 };
 
 const makeHeadlessBrowserContextProvider = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
+  const env = yield* HostProcess.Environment;
+  const launchServices = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>();
+  // sudo resets the environment, so the command has to name this server's home.
+  const setupCommand = yield* resolveRootCliCommand(PreviewBrowserHost.SETUP_SUBCOMMAND, [
+    "--base-dir",
+    config.baseDir,
+  ]);
+  const chromiumSandbox = !PreviewBrowserHost.sandboxDisabled(env);
 
   const acquireEphemeralContext = Effect.fn(
     "HeadlessBrowserContextProvider.acquireEphemeralContext",
@@ -4332,8 +4341,7 @@ const makeHeadlessBrowserContextProvider = Effect.gen(function* () {
     if (Option.isNone(installed)) {
       return yield* new HeadlessBrowserError({
         code: "binary_missing",
-        detail:
-          "Headless Chromium binary (chrome-headless-shell) is not installed. Run 'harpia browser setup' or use Open in Browser.",
+        detail: `Headless Chromium binary (chrome-headless-shell) is not installed. Run \`${setupCommand}\` or use Open in Browser.`,
       });
     }
 
@@ -4347,7 +4355,7 @@ const makeHeadlessBrowserContextProvider = Effect.gen(function* () {
         const browser: Browser = await chromium.launch({
           executablePath,
           headless: true,
-          chromiumSandbox: !PreviewBrowserHost.sandboxDisabled(process.env),
+          chromiumSandbox,
           args: ["--disable-gpu", "--disable-blink-features=AutomationControlled"],
           ignoreDefaultArgs: ["--enable-automation"],
         });
@@ -4407,15 +4415,47 @@ const makeHeadlessBrowserContextProvider = Effect.gen(function* () {
         if (isBinaryMissingCause(cause)) {
           return new HeadlessBrowserError({
             code: "binary_missing",
-            detail: `Headless Chromium binary is missing (${reason}). Run 'harpia browser setup' or use Open in Browser.`,
+            detail: `Headless Chromium binary is missing (${reason}). Run \`${setupCommand}\` or use Open in Browser.`,
           });
         }
         return new HeadlessBrowserError({
           code: "launch_failed",
-          detail: `Failed to launch headless Chromium (${reason}). Run 'harpia browser setup' or use Open in Browser.`,
+          detail: reason,
         });
       },
-    });
+    }).pipe(
+      Effect.catchTags({
+        HeadlessBrowserError: (error) => {
+          if (error.code === "binary_missing") {
+            return Effect.fail(error);
+          }
+          const reason = error.detail;
+          const output =
+            /sandboxing failed/i.test(reason) &&
+            !reason.includes(PreviewBrowserHost.NO_SANDBOX_SIGNATURE)
+              ? PreviewBrowserHost.NO_SANDBOX_SIGNATURE
+              : reason;
+          return PreviewBrowserHost.diagnoseLaunchFailure({
+            executable: executablePath,
+            setupCommand,
+            output,
+          }).pipe(
+            Effect.provideContext(launchServices),
+            Effect.flatMap((diagnosed) =>
+              Effect.fail(
+                new HeadlessBrowserError({
+                  code: "launch_failed",
+                  detail:
+                    diagnosed !== undefined
+                      ? `${diagnosed.message} Or use Open in Browser.`
+                      : `Failed to launch headless Chromium (${reason}). Run \`${setupCommand}\` or use Open in Browser.`,
+                }),
+              ),
+            ),
+          );
+        },
+      }),
+    );
   });
 
   return HeadlessBrowserContextProvider.of({

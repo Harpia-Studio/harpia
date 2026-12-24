@@ -3097,6 +3097,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     }
     buildConfig.deb = {
       ...(isPreview ? { packageName: "harpia-preview" } : {}),
+      appArmorProfile: path.join(repoRoot, "apps/desktop/resources/linux/apparmor-profile.tpl"),
       // FPM runs outside the staged app directory, so source paths must be absolute.
       fpm: isPreview
         ? [`${path.join(repoRoot, "LICENSE")}=/usr/share/doc/harpia-preview/copyright`]
