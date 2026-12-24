@@ -147,12 +147,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: macOS arm64
-            runner: macos-26
-            platform: mac
-            target: dmg
-            arch: arm64
-            rust_target: aarch64-apple-darwin
           - label: Linux x64
             runner: ubuntu-24.04
             platform: linux
@@ -174,68 +168,9 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
 
-      - name: Setup dependencies
-        uses: ./.github/actions/setup-ci-deps
-        with:
-          install-args: --filter=@harpia/desktop... --filter=harpia... --filter=@harpia/scripts...
-
-      - name: Select Xcode 26+
-        if: matrix.platform == 'mac'
-        shell: bash
-        run: |
-          xcode_app="$(ls -d /Applications/Xcode_2[6-9]*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)"
-          if [[ -n "$xcode_app" ]]; then
-            echo "Selecting Xcode: $xcode_app"
-            sudo xcode-select -s "$xcode_app/Contents/Developer"
-          fi
-          xcodebuild -version
-
-      - name: Install Linux build dependencies
-        if: matrix.platform == 'linux'
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libsecret-1-dev pkg-config patchelf libgtk-3-0t64 libnss3 libasound2t64 libgbm1 imagemagick
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: stable
-          targets: ${{ matrix.rust_target }}
-
-      - name: Align package versions
-        run: node scripts/update-release-package-versions.ts "${{ needs.prepare.outputs.version }}"
-
-      - name: Download JS bundle
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: js-bundle
-          path: apps
-
-      - name: Restore Vite manifest
-        shell: bash
-        run: |
-          client=apps/server/dist/client
-          if [[ -f "$client/vite-manifest.release.json" ]]; then
-            mkdir -p "$client/.vite"
-            mv "$client/vite-manifest.release.json" "$client/.vite/manifest.json"
-          fi
-
-      - name: Build resource monitor
-        shell: bash
-        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "${{ matrix.rust_target }}"
-
-      - name: Build desktop artifact
-        shell: bash
+      - name: Build and upload artifact
+        uses: ./.github/actions/build-desktop-artifact
         env:
-          HARPIA_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
@@ -243,101 +178,160 @@ jobs:
           AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
           AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
           AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME }}
-        run: |
-          set -euo pipefail
-          args=(
-            --platform "${{ matrix.platform }}"
-            --target "${{ matrix.target }}"
-            --arch "${{ matrix.arch }}"
-            --build-version "${{ needs.prepare.outputs.version }}"
-            --skip-build
-            --verbose
-          )
-
-          has_all() {
-            for value in "$@"; do
-              if [[ -z "$value" ]]; then
-                return 1
-              fi
-            done
-            return 0
-          }
-
-          if [[ "${{ matrix.platform }}" == "mac" ]]; then
-            if has_all "$CSC_LINK" "$CSC_KEY_PASSWORD" "$APPLE_API_KEY" "$APPLE_API_KEY_ID" "$APPLE_API_ISSUER" "$APPLE_TEAM_ID" "$MACOS_PROVISIONING_PROFILE"; then
-              key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
-              printf '%s' "$APPLE_API_KEY" > "$key_path"
-              export APPLE_API_KEY="$key_path"
-
-              profile_path="$RUNNER_TEMP/harpia.provisionprofile"
-              printf '%s' "$MACOS_PROVISIONING_PROFILE" | base64 -D > "$profile_path"
-              security cms -D -i "$profile_path" >/dev/null
-              export HARPIA_APPLE_TEAM_ID="$APPLE_TEAM_ID"
-              export HARPIA_MACOS_PROVISIONING_PROFILE="$profile_path"
-
-              echo "macOS signing enabled."
-              args+=(--signed)
-            else
-              echo "macOS signing disabled (building ad-hoc signed bundle)."
-            fi
-          elif [[ "${{ matrix.platform }}" == "win" ]]; then
-            if has_all "$AZURE_TENANT_ID" "$AZURE_CLIENT_ID" "$AZURE_CLIENT_SECRET" "$AZURE_TRUSTED_SIGNING_ENDPOINT" "$AZURE_TRUSTED_SIGNING_ACCOUNT_NAME" "$AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME" "$AZURE_TRUSTED_SIGNING_PUBLISHER_NAME"; then
-              echo "Windows signing enabled."
-              args+=(--signed)
-            else
-              echo "Windows signing disabled (building unsigned NSIS installer)."
-            fi
-          fi
-
-          vp run dist:desktop:artifact "${args[@]}"
-
-      - name: Collect release assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p release-publish
-          shopt -s nullglob
-          patterns=(
-            "release/*.dmg"
-            "release/*.zip"
-            "release/*.AppImage"
-            "release/*.deb"
-            "release/*.exe"
-            "release/*.blockmap"
-            "release/*.yml"
-          )
-          for pattern in "${patterns[@]}"; do
-            for file in $pattern; do
-              [[ "$(basename "$file")" == "builder-debug.yml" ]] && continue
-              cp "$file" release-publish/
-            done
-          done
-          ls -la release-publish
-
-      - name: Upload release assets
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
-          path: release-publish/*
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
+          platform: ${{ matrix.platform }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          rust-target: ${{ matrix.rust_target }}
+          version: ${{ needs.prepare.outputs.version }}
+
+  # Primary macOS build uses macos-15 (larger hosted pool, Xcode 26 pre-installed).
+  # If it fails or gets cancelled for capacity, build_macos_fallback takes over on macos-26.
+  build_macos:
+    name: Build macOS arm64 (macos-15)
+    needs: [prepare]
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    continue-on-error: true
+    outputs:
+      built: ${{ steps.mark_built.outputs.built }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Build and upload artifact
+        uses: ./.github/actions/build-desktop-artifact
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
+        with:
+          platform: mac
+          target: dmg
+          arch: arm64
+          rust-target: aarch64-apple-darwin
+          version: ${{ needs.prepare.outputs.version }}
+
+      - name: Mark macOS build complete
+        id: mark_built
+        shell: bash
+        run: echo "built=true" >> "$GITHUB_OUTPUT"
+
+  build_macos_fallback:
+    name: Build macOS arm64 (macos-26 fallback)
+    needs: [prepare, build_macos]
+    if: always() && needs.prepare.outputs.should_release == 'true' && needs.build_macos.outputs.built != 'true'
+    runs-on: macos-26
+    timeout-minutes: 45
+    outputs:
+      built: ${{ steps.mark_built.outputs.built }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Build and upload artifact
+        uses: ./.github/actions/build-desktop-artifact
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
+        with:
+          platform: mac
+          target: dmg
+          arch: arm64
+          rust-target: aarch64-apple-darwin
+          version: ${{ needs.prepare.outputs.version }}
+
+      - name: Mark macOS fallback build complete
+        id: mark_built
+        shell: bash
+        run: echo "built=true" >> "$GITHUB_OUTPUT"
 
   publish:
-    name: Publish GitHub Release
+    name: Publish GitHub Release (Linux & Windows)
     needs: [prepare, build_desktop]
-    if: needs.prepare.outputs.should_release == 'true'
+    if: always() && needs.prepare.outputs.should_release == 'true' && (needs.build_desktop.result == 'success' || needs.build_desktop.result == 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - name: Download all desktop assets
+      - name: Download Linux assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: desktop-*
+          pattern: desktop-linux-*
           path: release-assets
           merge-multiple: true
+
+      - name: Download Windows assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-win-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$(ls -A release-assets 2>/dev/null)" ]]; then
+            echo "No Linux or Windows artifacts found; skipping publish."
+            exit 0
+          fi
+          ls -la release-assets
+
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --repo "$REPO" --clobber
+          else
+            flags=(--repo "$REPO" --target "$COMMIT_SHA" --title "Harpia $TAG" --generate-notes)
+            if [[ "$PRERELEASE" == "true" ]]; then
+              flags+=(--prerelease)
+            else
+              flags+=(--latest)
+            fi
+            gh release create "$TAG" release-assets/* "${flags[@]}"
+          fi
+
+  # Waits for `publish` (with always()) so release creation never races between platforms.
+  publish_macos:
+    name: Publish GitHub Release (macOS)
+    needs: [prepare, build_macos, build_macos_fallback, publish]
+    if: always() && needs.prepare.outputs.should_release == 'true' && (needs.build_macos.outputs.built == 'true' || needs.build_macos_fallback.outputs.built == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download macOS assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-mac-arm64
+          path: release-assets
 
       - name: Create or update GitHub Release
         env:

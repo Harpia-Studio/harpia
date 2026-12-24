@@ -1,0 +1,61 @@
+name: Desktop Release Auto-Retry
+
+on:
+  workflow_run:
+    workflows: ["Desktop Release"]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry_on_runner_capacity:
+    name: Retry failed Desktop Release on runner capacity
+    if: (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled') && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check for runner capacity cancellation and rerun
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+
+          # Only auto-retry when a required job was cancelled with 0 executed steps due to
+          # GitHub runner acquisition failure. Ignore the primary macos-15 job because
+          # build_macos_fallback (macos-26) already covers it inside the same run.
+          cancelled_ids="$(
+            gh api "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${ATTEMPT}/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion == "cancelled" and ((.steps // []) | length) == 0 and .name != "Build macOS arm64 (macos-15)") | .id'
+          )"
+
+          if [[ -z "$cancelled_ids" ]]; then
+            echo "No 0-step cancelled jobs found on attempt ${ATTEMPT}; skipping auto-retry."
+            exit 0
+          fi
+
+          capacity_hit="false"
+          for job_id in $cancelled_ids; do
+            annotations="$(
+              gh api "repos/${REPO}/check-runs/${job_id}/annotations" \
+                --jq '.[].message' 2>/dev/null || true
+            )"
+            if grep -qiE "not acquired by Runner|capacity constraints" <<< "$annotations"; then
+              echo "Job ${job_id} hit hosted runner capacity constraints."
+              capacity_hit="true"
+              break
+            fi
+          done
+
+          if [[ "$capacity_hit" != "true" ]]; then
+            echo "Cancelled job(s) were not runner-capacity cancellations (likely manual cancel); skipping auto-retry."
+            exit 0
+          fi
+
+          echo "Waiting 120s before triggering --failed rerun of run ${RUN_ID} (attempt ${ATTEMPT} -> $((ATTEMPT + 1)))..."
+          sleep 120
+          gh run rerun "${RUN_ID}" --failed --repo "${REPO}"

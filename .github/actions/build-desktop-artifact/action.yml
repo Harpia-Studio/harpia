@@ -1,0 +1,167 @@
+name: Build desktop artifact
+description: Build and upload a single-platform Harpia desktop release artifact.
+inputs:
+  platform:
+    description: Target platform (mac, linux, win)
+    required: true
+  target:
+    description: Electron builder target (dmg, AppImage, nsis)
+    required: true
+  arch:
+    description: Target CPU architecture (arm64, x64)
+    required: true
+  rust-target:
+    description: Rust target triple for native/resource-monitor
+    required: true
+  version:
+    description: Release version without leading v
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Setup dependencies
+      uses: ./.github/actions/setup-ci-deps
+      with:
+        install-args: --filter=@harpia/desktop... --filter=harpia... --filter=@harpia/scripts...
+
+    - name: Select Xcode 26+
+      if: inputs.platform == 'mac'
+      shell: bash
+      run: |
+        set -euo pipefail
+        xcode_app="$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+        if [[ -z "$xcode_app" && -d /Applications/Xcode.app ]]; then
+          xcode_app="/Applications/Xcode.app"
+        fi
+        if [[ -n "$xcode_app" ]]; then
+          echo "Selecting Xcode: $xcode_app"
+          sudo xcode-select -s "$xcode_app/Contents/Developer"
+        fi
+        xcodebuild -version
+        xcode_major="$(xcodebuild -version | awk '/^Xcode / { split($2, v, "."); print v[1] }')"
+        if [[ -z "$xcode_major" || "$xcode_major" -lt 26 ]]; then
+          echo "::error::Xcode 26+ is required for the Apple Speech helper, found: ${xcode_major:-unknown}"
+          exit 1
+        fi
+
+    - name: Install Linux build dependencies
+      if: inputs.platform == 'linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libsecret-1-dev pkg-config patchelf libgtk-3-0t64 libnss3 libasound2t64 libgbm1 imagemagick
+
+    - name: Setup Rust
+      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      with:
+        toolchain: stable
+        targets: ${{ inputs.rust-target }}
+
+    - name: Align package versions
+      shell: bash
+      run: node scripts/update-release-package-versions.ts "${{ inputs.version }}"
+
+    - name: Download JS bundle
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: js-bundle
+        path: apps
+
+    - name: Restore Vite manifest
+      shell: bash
+      run: |
+        client=apps/server/dist/client
+        if [[ -f "$client/vite-manifest.release.json" ]]; then
+          mkdir -p "$client/.vite"
+          mv "$client/vite-manifest.release.json" "$client/.vite/manifest.json"
+        fi
+
+    - name: Build resource monitor
+      shell: bash
+      run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "${{ inputs.rust-target }}"
+
+    - name: Build desktop artifact
+      shell: bash
+      env:
+        HARPIA_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+      run: |
+        set -euo pipefail
+        args=(
+          --platform "${{ inputs.platform }}"
+          --target "${{ inputs.target }}"
+          --arch "${{ inputs.arch }}"
+          --build-version "${{ inputs.version }}"
+          --skip-build
+          --verbose
+        )
+
+        has_all() {
+          for value in "$@"; do
+            if [[ -z "$value" ]]; then
+              return 1
+            fi
+          done
+          return 0
+        }
+
+        if [[ "${{ inputs.platform }}" == "mac" ]]; then
+          if has_all "${CSC_LINK:-}" "${CSC_KEY_PASSWORD:-}" "${APPLE_API_KEY:-}" "${APPLE_API_KEY_ID:-}" "${APPLE_API_ISSUER:-}" "${APPLE_TEAM_ID:-}" "${MACOS_PROVISIONING_PROFILE:-}"; then
+            key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+            printf '%s' "$APPLE_API_KEY" > "$key_path"
+            export APPLE_API_KEY="$key_path"
+
+            profile_path="$RUNNER_TEMP/harpia.provisionprofile"
+            printf '%s' "$MACOS_PROVISIONING_PROFILE" | base64 -D > "$profile_path"
+            security cms -D -i "$profile_path" >/dev/null
+            export HARPIA_APPLE_TEAM_ID="$APPLE_TEAM_ID"
+            export HARPIA_MACOS_PROVISIONING_PROFILE="$profile_path"
+
+            echo "macOS signing enabled."
+            args+=(--signed)
+          else
+            echo "macOS signing disabled (building ad-hoc signed bundle)."
+          fi
+        elif [[ "${{ inputs.platform }}" == "win" ]]; then
+          if has_all "${AZURE_TENANT_ID:-}" "${AZURE_CLIENT_ID:-}" "${AZURE_CLIENT_SECRET:-}" "${AZURE_TRUSTED_SIGNING_ENDPOINT:-}" "${AZURE_TRUSTED_SIGNING_ACCOUNT_NAME:-}" "${AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME:-}" "${AZURE_TRUSTED_SIGNING_PUBLISHER_NAME:-}"; then
+            echo "Windows signing enabled."
+            args+=(--signed)
+          else
+            echo "Windows signing disabled (building unsigned NSIS installer)."
+          fi
+        fi
+
+        vp run dist:desktop:artifact "${args[@]}"
+
+    - name: Collect release assets
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p release-publish
+        shopt -s nullglob
+        patterns=(
+          "release/*.dmg"
+          "release/*.zip"
+          "release/*.AppImage"
+          "release/*.deb"
+          "release/*.exe"
+          "release/*.blockmap"
+          "release/*.yml"
+        )
+        for pattern in "${patterns[@]}"; do
+          for file in $pattern; do
+            [[ "$(basename "$file")" == "builder-debug.yml" ]] && continue
+            cp "$file" release-publish/
+          done
+        done
+        ls -la release-publish
+
+    - name: Upload release assets
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: desktop-${{ inputs.platform }}-${{ inputs.arch }}
+        path: release-publish/*
+        if-no-files-found: error
+        retention-days: 7
+        compression-level: 0
+        overwrite: true
