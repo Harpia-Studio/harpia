@@ -2318,8 +2318,8 @@ const make = Effect.gen(function* () {
           ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
           ...taskFolder.repositories.map((repository) => repository.worktreePath),
         ];
-        if (cwds.length === 0 || input.oldBranch === input.newBranch)
-          return { branch: input.oldBranch };
+        if (input.oldBranch === input.newBranch) return { branch: input.oldBranch };
+        if (cwds.length === 0) return { branch: input.newBranch };
         const renameFailed = fail("create", "Could not rename the branch");
         const branch =
           input.exactName === true

@@ -871,6 +871,31 @@ it.live("gives every repository one branch name when one of them already has it"
   ),
 );
 
+it.live(
+  "returns the requested branch name when a multi-repo task folder has no attached repositories",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { path, tmp, repository } = yield* fixture;
+        const api = yield* repository("shop/api");
+        state.workspaceRoot = path.join(tmp, "shop");
+        state.trackedFolders = tracked(api);
+
+        const { taskFolder } = yield* create("harpia/47d26467", []);
+        assert.deepEqual(taskFolder.repositories, []);
+
+        assert.deepEqual(
+          yield* (yield* TaskFolders.TaskFolders).renameBranch({
+            root: taskFolder.root,
+            oldBranch: "harpia/47d26467",
+            newBranch: "jpster/bid-2377-zoom-followups",
+          }),
+          { branch: "jpster/bid-2377-zoom-followups" },
+        );
+      }),
+    ),
+);
+
 it.live("removes what it created when one repository fails", () =>
   withState((state) =>
     Effect.gen(function* () {
