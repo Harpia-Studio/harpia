@@ -1183,7 +1183,7 @@ export function sidebarFolderExpansionKeys(group: {
 }
 
 /**
- * Boring sidebar folders. Folders follow `groups` order and threads keep their
+ * Project sidebar folders. Folders follow `groups` order and threads keep their
  * input order. A project with no threads gets a folder only when `keepEmpty` says so.
  * A thread whose project is in no group has no folder and is left out.
  */
@@ -1199,8 +1199,13 @@ export function groupSidebarThreadsByProject<
   groups: readonly TGroup[],
   threads: readonly TThread[],
   keepEmpty: (group: TGroup) => boolean,
-): Array<{ group: TGroup; threads: TThread[] }> {
-  const folders = groups.map((group) => ({ group, threads: [] as TThread[] }));
+  workingThreads: readonly TThread[] = [],
+): Array<{ group: TGroup; threads: TThread[]; workingThreads: TThread[] }> {
+  const folders = groups.map((group) => ({
+    group,
+    threads: [] as TThread[],
+    workingThreads: [] as TThread[],
+  }));
   const folderByProject = new Map<string, (typeof folders)[number]>();
   for (const folder of folders) {
     for (const ref of folder.group.memberProjectRefs) {
@@ -1210,7 +1215,13 @@ export function groupSidebarThreadsByProject<
   for (const thread of threads) {
     folderByProject.get(`${thread.environmentId}:${thread.projectId}`)?.threads.push(thread);
   }
-  return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
+  for (const thread of workingThreads) {
+    folderByProject.get(`${thread.environmentId}:${thread.projectId}`)?.workingThreads.push(thread);
+  }
+  return folders.filter(
+    (folder) =>
+      folder.threads.length > 0 || folder.workingThreads.length > 0 || keepEmpty(folder.group),
+  );
 }
 
 export type SidebarV2TopStatusKind =

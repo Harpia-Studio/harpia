@@ -436,7 +436,7 @@ describe("sidebar render isolation", () => {
     // Search stays isolated from thread rows, commits via Enter, and deep reopen skips row 0..5.
     const beforeSearch = rowRenders();
     await userEvent.type(searchInput, "project-095");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "project-095" })).toBeVisible();
     expect(rowRenders() - beforeSearch, "searching projects re-rendered thread rows").toBe(0);
     await userEvent.keyboard("{Enter}");
     await expect.element(searchInput).not.toBeInTheDocument();
@@ -447,14 +447,14 @@ describe("sidebar render isolation", () => {
     vi.mocked(projectFaviconUrlAtom).mockClear();
     await userEvent.click(screen.getByRole("combobox", { name: "Projects: project-095" }));
     const reopenedSearch = page.getByPlaceholder("Search projects...");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "project-095" })).toBeVisible();
     await vi.waitFor(() => expect(requestedMenuProjectCwds().size).toBeGreaterThan(0));
     expect(requestedMenuProjectCwds().has("/projects/project-002")).toBe(false);
 
     await userEvent.type(reopenedSearch, "project-001");
-    await expect.element(page.getByText("project-001")).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "project-001" })).toBeVisible();
     await userEvent.clear(reopenedSearch);
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "project-095" })).toBeVisible();
 
     await userEvent.keyboard("{ArrowDown}{Shift>}{Enter}{/Shift}");
     await vi.waitFor(() =>
@@ -1002,7 +1002,11 @@ describe("sidebar thread card layout", () => {
     stack.defer(() => style.remove());
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: layout });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarRowLayout: layout,
+    });
     const shortProject = project("web");
     const longName = "a-project-name-long-enough-to-crowd-any-line-it-is-placed-on";
     const remoteId = EnvironmentId.make("remote");
@@ -1200,7 +1204,7 @@ describe("sidebar thread card layout", () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
     const proj = project("harpia");
     const workingWithSubagents = makeThreadFixture({
       environmentId: proj.environmentId,
@@ -1294,6 +1298,73 @@ describe("sidebar thread card layout", () => {
     expect(badge?.textContent).toBe("4");
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
   });
+
+  it("folds working threads into a per-folder Working row by default", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const proj = project("harpia");
+    const workingThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("thread-folder-working"),
+      projectId: proj.id,
+      title: "Folder working thread",
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-folder-working"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        lastError: null,
+        updatedAt: "2026-06-20T00:05:00.000Z",
+      },
+      latestRun: {
+        runId: RunId.make("run-folder-working"),
+        status: "running",
+        requestedAt: "2026-06-20T00:00:00.000Z",
+        startedAt: "2026-06-20T00:00:00.000Z",
+        completedAt: null,
+        assistantMessageId: null,
+      },
+    });
+
+    const finishedThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("folder-finished-1"),
+      projectId: proj.id,
+      title: "Folder finished thread",
+    });
+
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([finishedThread, workingThread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByTestId("sidebar-project-folder-finished")).toBeVisible();
+    const folderToggle = screen.getByTestId("sidebar-project-folder-working");
+    await expect.element(folderToggle).toBeVisible();
+    await expect.element(folderToggle).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(folderToggle);
+    await expect.element(folderToggle).toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByText(workingThread.title)).toBeVisible();
+  });
 });
 
 describe("sidebar thread group collapse", () => {
@@ -1310,6 +1381,10 @@ describe("sidebar thread group collapse", () => {
     }
     window.localStorage.removeItem("harpia:sidebar:collapsed-groups");
     window.localStorage.setItem("harpia:sidebar:snoozed-expanded", "true");
+
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
 
     const proj = project("harpia");
     const group = { id: "shared-group", name: "Shared Group" };

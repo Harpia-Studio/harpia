@@ -156,7 +156,9 @@ import {
   HomeEmptyState,
   ListEmptyCard,
   ProjectFolderHeader,
+  ProjectFolderFinishedRow,
   ProjectFolderMoreRow,
+  ProjectFolderWorkingRow,
   SHELF_MIN_HEIGHT,
   ShelfHeader,
   ShowMoreRow,
@@ -215,6 +217,16 @@ type Rows = {
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
   };
+  projectFolderFinished: {
+    readonly count: number;
+    readonly sidebarPane: boolean;
+  };
+  projectFolderWorking: {
+    readonly count: number;
+    readonly expanded: boolean;
+    readonly onToggle: () => void;
+    readonly sidebarPane: boolean;
+  };
   shelf: {
     readonly kind: ShelfKind;
     readonly count: number;
@@ -257,6 +269,8 @@ const chatRenderers: ListRenderers<Rows> = {
     return <ProjectFolderHeader {...headerProps} />;
   },
   projectFolderMore: ({ item }) => <ProjectFolderMoreRow {...item.data} />,
+  projectFolderFinished: ({ item }) => <ProjectFolderFinishedRow {...item.data} />,
+  projectFolderWorking: ({ item }) => <ProjectFolderWorkingRow {...item.data} />,
   shelf: ({ item }) => (
     <ShelfHeader
       kind={item.data.kind}
@@ -328,6 +342,8 @@ function measureChatRows(
     pending: measured("pending"),
     projectFolder: measured("projectFolder"),
     projectFolderMore: measured("projectFolderMore"),
+    projectFolderFinished: measured("projectFolderFinished"),
+    projectFolderWorking: measured("projectFolderWorking"),
     shelf: measured("shelf"),
     showMore: measured("showMore"),
   };
@@ -371,6 +387,12 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.sidebarPane === right.data.sidebarPane,
   projectFolderMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
+    left.data.sidebarPane === right.data.sidebarPane,
+  projectFolderFinished: (left, right) =>
+    left.data.count === right.data.count && left.data.sidebarPane === right.data.sidebarPane,
+  projectFolderWorking: (left, right) =>
+    left.data.count === right.data.count &&
+    left.data.expanded === right.data.expanded &&
     left.data.sidebarPane === right.data.sidebarPane,
   shelf: (left, right) =>
     left.data.count === right.data.count &&
@@ -786,6 +808,7 @@ function ChatsContent() {
         groups: toProjectFolderGroups(scopes, projectScope !== null),
         collapsedKeys: new Set(preferences.threadListCollapsedProjectFolders),
         showAllKeys: showAllFolderKeys,
+        expandedWorkingKeys: new Set(preferences.threadListExpandedWorkingProjectFolders),
       } satisfies ThreadListV2ProjectFolders,
     };
   }, [
@@ -794,6 +817,7 @@ function ChatsContent() {
     threads,
     projectScope,
     preferences.threadListCollapsedProjectFolders,
+    preferences.threadListExpandedWorkingProjectFolders,
     showAllFolderKeys,
   ]);
   // A thread can stop working when the threads change, or when its exit grace expires.
@@ -802,8 +826,8 @@ function ChatsContent() {
     threadListInboxReturns.getSnapshot,
   );
   const inbox = useMemo(
-    () => observeInbox(workingShelfEnabled && !boringSidebarEnabled ? threads : null, inboxVersion),
-    [threads, workingShelfEnabled, boringSidebarEnabled, inboxVersion],
+    () => observeInbox(workingShelfEnabled ? threads : null, inboxVersion),
+    [threads, workingShelfEnabled, inboxVersion],
   );
   const {
     settlementEnvironmentIds,
@@ -1173,6 +1197,11 @@ function ChatsContent() {
     if (!next.delete(folderKey)) next.add(folderKey);
     void savePreferences({ threadListCollapsedProjectFolders: [...next] });
   }, []);
+  const toggleProjectFolderWorking = useCallback((folderKey: string) => {
+    const next = new Set(readPreferences().threadListExpandedWorkingProjectFolders);
+    if (!next.delete(folderKey)) next.add(folderKey);
+    void savePreferences({ threadListExpandedWorkingProjectFolders: [...next] });
+  }, []);
   const toggleProjectFolderShowAll = useCallback((folderKey: string) => {
     setShowAllFolderKeys((current) => {
       const next = new Set(current);
@@ -1374,6 +1403,26 @@ function ChatsContent() {
             onPress: () => toggleProjectFolderShowAll(entry.folderKey),
           },
         });
+      } else if (entry.type === "v2-project-folder-finished") {
+        listRows.push({
+          type: "projectFolderFinished",
+          key: entry.key,
+          data: {
+            count: entry.count,
+            sidebarPane: inSidebar,
+          },
+        });
+      } else if (entry.type === "v2-project-folder-working") {
+        listRows.push({
+          type: "projectFolderWorking",
+          key: entry.key,
+          data: {
+            count: entry.count,
+            expanded: entry.expanded,
+            onToggle: () => toggleProjectFolderWorking(entry.folderKey),
+            sidebarPane: inSidebar,
+          },
+        });
       } else {
         const kind: ShelfKind =
           entry.type === "v2-working-shelf"
@@ -1452,6 +1501,7 @@ function ChatsContent() {
     folderScopeByKey,
     preferredFolderProjectRef,
     toggleProjectFolder,
+    toggleProjectFolderWorking,
     toggleProjectFolderShowAll,
     startNewThreadInProject,
     toggleShelf,

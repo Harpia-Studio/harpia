@@ -41,9 +41,9 @@ If a turn fails because its workspace folder is missing, Harpia pauses sending a
 
 ### Working section (beta)
 
-Enabled by default (**Settings → General → Working section**, per device). Unpinned threads that are actively running—or waiting on subagents, watched PRs, or monitors—collapse into a **Working** section below Active, and return to the top of Active when they finish, fail, or need input. Threads in a group (beta) stay with their group in Active or Pinned.
+Enabled by default (**Settings → General → Working section**, per device). Unpinned threads that are actively running—or waiting on subagents, watched PRs, or monitors—fold into a **Working** sub-section inside each project folder (or below **Active** in flat mode), and return to the top when they finish, fail, or need input. Threads in a group (beta) stay with their group in Active or Pinned.
 
-On web and desktop, drag a thread in **Active** to change its position. When a thread returns from **Working**, it goes to the top of **Active**. The other threads keep their order.
+In flat mode on web and desktop, drag a thread in **Active** to change its position. When a thread returns from **Working**, it goes to the top of **Active**. The other threads keep their order.
 
 ### Thread groups (beta)
 
@@ -69,9 +69,9 @@ While the setting is off for a machine, its threads list as normal threads on ev
 
 Mobile cannot start a thread in a group, drag threads, add several selected threads to a group, or pin, settle, or snooze a whole group; use web or desktop for those. Threads on a machine with an older server cannot join a group until you update it. Rename and ungroup do not reach archived threads, or older settled threads this device has not loaded.
 
-### Group threads by project (beta)
+### Group threads by project
 
-Enable **Settings → Labs → Boring sidebar (group by project)** on web, desktop, or mobile (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works). On web and desktop, drop a thread on another project's folder to open **Move to project…** with that project chosen.
+Enabled by default (**Settings → General → Group sidebar by project**, per device) on web, desktop, and mobile. Active threads group into collapsible project folders, with **Pinned** threads above and **Snoozed** and **Settled** below. Turn it off for a flat inbox list. While grouped by project, active thread reordering is disabled (dragging a thread onto the composer on web/desktop still works). On web and desktop, drop a thread on another project's folder to open **Move to project…** with that project chosen.
 
 ## Settle, snooze, and archive
 

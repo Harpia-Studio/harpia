@@ -44,8 +44,10 @@ import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   type ThreadListV2ProjectFolder,
+  type ThreadListV2ProjectFolderFinishedListItem,
   type ThreadListV2ProjectFolderListItem,
   type ThreadListV2ProjectFolderMoreListItem,
+  type ThreadListV2ProjectFolderWorkingListItem,
   type ThreadListV2ProjectFolders,
   type ThreadListV2Variant,
 } from "@harpia/client-runtime/state/thread-list";
@@ -420,6 +422,8 @@ export type ThreadListV2ListItem =
   | ThreadListV2PendingListItem
   | ThreadListV2ProjectFolderListItem
   | ThreadListV2ProjectFolderMoreListItem
+  | ThreadListV2ProjectFolderFinishedListItem
+  | ThreadListV2ProjectFolderWorkingListItem
   | ThreadListV2WorkingShelfListItem
   | ThreadListV2SnoozedShelfListItem
   | ThreadListV2SettledShelfListItem;
@@ -433,6 +437,8 @@ export function isThreadListV2ListItem(value: {
     value.type === "v2-pending" ||
     value.type === "v2-project-folder" ||
     value.type === "v2-project-folder-more" ||
+    value.type === "v2-project-folder-finished" ||
+    value.type === "v2-project-folder-working" ||
     value.type === "v2-working-shelf" ||
     value.type === "v2-snoozed-shelf" ||
     value.type === "v2-settled-shelf"
@@ -482,6 +488,8 @@ export function threadListV2ListItemsAreEqual(
       );
     case "v2-project-folder":
     case "v2-project-folder-more":
+    case "v2-project-folder-finished":
+    case "v2-project-folder-working":
       return projectFolderListItemsAreEqual(previous, item);
     case "v2-working-shelf":
       return (
@@ -736,7 +744,7 @@ export function buildThreadListV2Items(input: {
     ? new Set(input.projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
     : null;
   const projectFolders = input.projectFolders ?? null;
-  const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
+  const workingShelfEnabled = input.workingShelfEnabled === true;
   const partition = partitionThreadList({
     threads: input.threads,
     now,
@@ -747,7 +755,7 @@ export function buildThreadListV2Items(input: {
     snoozeEnvironmentIds: input.snoozeEnvironmentIds,
     queuedThreadKeys: input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined,
     workingShelfEnabled,
-    sortActiveBySend: projectFolders !== null,
+    sortActiveBySend: projectFolders !== null && !workingShelfEnabled,
     isWorking: input.isWorking,
     inboxReturnAt: input.inboxReturnAt,
     sortSettled: sortSettledThreadsReusingLast,
@@ -821,7 +829,7 @@ export function buildThreadListV2Items(input: {
         );
   const selectedThreadKey = input.selectedThreadKey ?? null;
   const shelves = deriveThreadListShelves({
-    workingThreads: partition.workingThreads,
+    workingThreads: projectFolders === null ? partition.workingThreads : [],
     snoozedThreads: partition.snoozedThreads,
     settledThreads: partition.settledThreads,
     workingShelfExpanded: input.workingShelfExpanded === true,
@@ -876,6 +884,7 @@ export function buildThreadListV2Items(input: {
       : buildProjectFolderSections({
           projectFolders,
           activeThreads: orderedActive,
+          workingThreads: partition.workingThreads,
           startIndex: items.length,
           selectedThreadKey,
         });

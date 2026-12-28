@@ -119,6 +119,7 @@ describe("decodePreferences", () => {
       connectionTracesEnabled: false,
       threadListWorkingShelfExpanded: true,
       threadListCollapsedProjectFolders: ["repo:github.com/harpia/code"],
+      threadListExpandedWorkingProjectFolders: ["repo:github.com/harpia/code"],
       threadListSnoozedShelfExpanded: true,
       threadListSettledShelfExpanded: false,
       connectOnboardingOptOutAccounts: ["user_1"],

@@ -174,7 +174,6 @@ function LabsWarningPoint(props: {
 
 function LabsSettings() {
   const m = useMessages();
-  const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
@@ -187,21 +186,6 @@ function LabsSettings() {
   );
   return (
     <SettingsPage>
-      <GroupedSection
-        key="sidebar"
-        title={m(msg("Sidebar"))}
-        footer={m(
-          msg(
-            "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-          ),
-        )}
-      >
-        <ToggleRow
-          title={m(msg("Boring sidebar (group by project)"))}
-          value={boringSidebarEnabled}
-          onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
-        />
-      </GroupedSection>
       {threadGroups.length === 0 ? null : (
         <GroupedSection
           key="groups"

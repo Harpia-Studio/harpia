@@ -62,7 +62,9 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
         item.type !== "v2-group" &&
         item.type !== "v2-pending" &&
         item.type !== "v2-project-folder" &&
-        item.type !== "v2-project-folder-more"
+        item.type !== "v2-project-folder-more" &&
+        item.type !== "v2-project-folder-finished" &&
+        item.type !== "v2-project-folder-working"
       ) {
         seenShelf = true;
       }

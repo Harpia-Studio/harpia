@@ -478,12 +478,14 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
+    expandedWorkingProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    toggleProjectFolderWorking,
   } = useThreadListV2ShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(props.threads);
@@ -499,6 +501,7 @@ export function HomeScreen(props: HomeScreenProps) {
     threads: props.threads,
     filterScope: v2ScopedProjectGroup,
     collapsedKeys: collapsedProjectFolderKeys,
+    expandedWorkingKeys: expandedWorkingProjectFolderKeys,
     selectedThreadKey,
   });
   const now = useThreadListNow(props.threads);
@@ -715,7 +718,12 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       );
     }
-    if (item.type === "v2-project-folder" || item.type === "v2-project-folder-more") {
+    if (
+      item.type === "v2-project-folder" ||
+      item.type === "v2-project-folder-more" ||
+      item.type === "v2-project-folder-finished" ||
+      item.type === "v2-project-folder-working"
+    ) {
       return renderThreadListV2ProjectFolderRow({
         item,
         scopeByKey: folderScopeByKey,
@@ -727,6 +735,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onNewThreadInProject,
         onToggle: toggleProjectFolder,
         onToggleShowAll: toggleProjectFolderShowAll,
+        onToggleWorking: toggleProjectFolderWorking,
         pane: sidebarSurface ? "sidebar" : "screen",
       });
     }

@@ -785,6 +785,8 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
   /** Outline rows: the last row ends the group's connector line. */
   lastInGroup?: boolean | undefined;
+  /** Folder rows: draws a continuous 1px scope rail beneath the project icon. */
+  folderRail?: "continue" | "end" | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
   followsGroupDrag?: boolean | undefined;
   /** While this row is dragged: whether the drop puts it in a group. Null when it is not dragged. */
@@ -1905,9 +1907,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
           (props.dragInGroup ?? outline) && "ps-5",
-          outline && "relative",
+          (outline || props.folderRail !== undefined) && "relative",
         )}
       >
+        {props.folderRail !== undefined && !outline ? (
+          <span
+            aria-hidden
+            className={cn(
+              "pointer-events-none absolute start-[calc(var(--sidebar-row-content-inset)+0.5rem)] -top-px w-px bg-sidebar-foreground/12",
+              props.folderRail === "end" ? "bottom-2" : "bottom-0",
+            )}
+          />
+        ) : null}
         {outline && props.dragInGroup !== false ? (
           // One opacity group: the rail and the branch share pixels where they meet, and two
           // translucent lines add up there. It ends at the row surface.

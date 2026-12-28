@@ -328,12 +328,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
+    expandedWorkingProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    toggleProjectFolderWorking,
   } = useThreadListV2ShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(launchingThreads);
@@ -349,6 +351,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     threads: launchingThreads,
     filterScope: selectedProjectScope,
     collapsedKeys: collapsedProjectFolderKeys,
+    expandedWorkingKeys: expandedWorkingProjectFolderKeys,
     selectedThreadKey,
   });
   const now = useThreadListNow(threads);
@@ -698,6 +701,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         );
       case "v2-project-folder":
       case "v2-project-folder-more":
+      case "v2-project-folder-finished":
+      case "v2-project-folder-working":
         return renderThreadListV2ProjectFolderRow({
           item,
           scopeByKey: folderScopeByKey,
@@ -709,6 +714,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           onNewThreadInProject,
           onToggle: toggleProjectFolder,
           onToggleShowAll: toggleProjectFolderShowAll,
+          onToggleWorking: toggleProjectFolderWorking,
           pane: "sidebar",
         });
       case "v2-working-shelf":

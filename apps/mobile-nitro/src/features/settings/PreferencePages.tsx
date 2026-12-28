@@ -137,10 +137,16 @@ export function GeneralScreen() {
         title={m(msg("Sidebar"))}
         footer={m(
           msg(
-            "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
+            "Fold working and monitoring threads into a Working section inside each project folder (or below the inbox in flat mode). They return to the top when they need you.",
           ),
         )}
       >
+        <ToggleRow
+          title={m(msg("Group sidebar by project"))}
+          description={m(msg("Turn off for a flat inbox list."))}
+          value={preferences.boringSidebarEnabled}
+          onChange={(boringSidebarEnabled) => void savePreferences({ boringSidebarEnabled })}
+        />
         <ToggleRow
           title={m(msg("Working section"))}
           value={preferences.workingShelfEnabled}

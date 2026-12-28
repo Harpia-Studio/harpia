@@ -583,6 +583,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? [gt`In-app notifications`]
       : []),
+    ...(settings.boringSidebarEnabled !== DEFAULT_UNIFIED_SETTINGS.boringSidebarEnabled
+      ? [gt`Group sidebar by project`]
+      : []),
+    ...(settings.boringSidebarMultilineRows !== DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows
+      ? [gt`Two-line folder rows`]
+      : []),
     ...(settings.sidebarProjectGroupingMode !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode
       ? [gt`Project Grouping`]
       : []),
@@ -793,6 +799,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarBackdrop: DEFAULT_UNIFIED_SETTINGS.sidebarBackdrop,
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
+      boringSidebarEnabled: DEFAULT_UNIFIED_SETTINGS.boringSidebarEnabled,
+      boringSidebarMultilineRows: DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
@@ -948,6 +956,74 @@ export function GeneralSettingsPanel() {
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
         <SidebarNavigationSettings />
         <SettingsRow
+          {...setting("boring-sidebar")}
+          description={
+            <T>
+              Group sidebar threads into project folders. Turn off for a flat inbox list. Pinned
+              threads stay on top, and Snoozed and Settled stay below.
+            </T>
+          }
+          resetAction={
+            settings.boringSidebarEnabled !== DEFAULT_UNIFIED_SETTINGS.boringSidebarEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset sidebar project folders to default`}
+                onClick={() =>
+                  updateSettings({
+                    boringSidebarEnabled: DEFAULT_UNIFIED_SETTINGS.boringSidebarEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.boringSidebarEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ boringSidebarEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Group sidebar by project`}
+            />
+          }
+        >
+          {settings.boringSidebarEnabled ? (
+            <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
+              <SettingsRow
+                {...setting("boring-sidebar-multiline")}
+                className="px-0 py-2 sm:px-0"
+                description={
+                  <T>
+                    Show folder threads on two lines: the title, then the items you place on the
+                    sidebar thread card in Appearance.
+                  </T>
+                }
+                resetAction={
+                  settings.boringSidebarMultilineRows !==
+                  DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows ? (
+                    <SettingResetButton
+                      ariaLabel={gt`Reset two-line folder rows to default`}
+                      onClick={() =>
+                        updateSettings({
+                          boringSidebarMultilineRows:
+                            DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows,
+                        })
+                      }
+                    />
+                  ) : null
+                }
+                control={
+                  <Switch
+                    checked={settings.boringSidebarMultilineRows}
+                    onCheckedChange={(checked) =>
+                      updateSettings({ boringSidebarMultilineRows: Boolean(checked) })
+                    }
+                    aria-label={gt`Two-line folder rows`}
+                  />
+                }
+              />
+            </div>
+          ) : null}
+        </SettingsRow>
+        <SettingsRow
           {...setting("project-grouping")}
           description={<T>Combine matching repositories across environments.</T>}
           resetAction={
@@ -1026,8 +1102,8 @@ export function GeneralSettingsPanel() {
           {...setting("working-shelf")}
           description={
             <T>
-              Fold working and monitoring threads into a Working section. They return to the top of
-              the inbox when they need you. The boring sidebar in Labs has no Working section.
+              Fold working and monitoring threads into a Working section inside each project folder
+              (or below the inbox in flat mode). They return to the top when they need you.
             </T>
           }
           resetAction={

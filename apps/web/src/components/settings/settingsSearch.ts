@@ -587,9 +587,9 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "boring-sidebar",
-    title: msg("Boring sidebar (group by project)"),
-    to: "/settings/labs",
-    searchTerms: [msg("beta folders project tree classic sidebar")],
+    title: msg("Group sidebar by project"),
+    to: "/settings/general",
+    searchTerms: [msg("boring sidebar folders project tree classic flat inbox sidebar")],
   },
   {
     id: "thread-groups",
@@ -605,10 +605,10 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
-    to: "/settings/labs",
-    // Shown inside the boring sidebar row only while it is on, so search lands on the parent.
+    to: "/settings/general",
+    // Shown inside the project folders row only while it is on, so search lands on the parent.
     targetId: "boring-sidebar",
-    searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
+    searchTerms: [msg("boring sidebar folder rows multiline branch pull request details")],
   },
   {
     id: "thread-popout-windows",

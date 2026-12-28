@@ -18,13 +18,20 @@ export function useThreadListV2ShelfPreferences() {
   const workingShelfEnabled = loaded && preferencesResult.value.workingShelfEnabled !== false;
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
-  const boringSidebarEnabled = loaded && preferencesResult.value.boringSidebarEnabled === true;
+  const boringSidebarEnabled = loaded && preferencesResult.value.boringSidebarEnabled !== false;
   const collapsedFolders = loaded
     ? preferencesResult.value.threadListCollapsedProjectFolders
     : null;
   const collapsedProjectFolderKeys = useMemo(
     () => new Set(collapsedFolders ?? []),
     [collapsedFolders],
+  );
+  const expandedWorkingFolders = loaded
+    ? preferencesResult.value.threadListExpandedWorkingProjectFolders
+    : null;
+  const expandedWorkingProjectFolderKeys = useMemo(
+    () => new Set(expandedWorkingFolders ?? []),
+    [expandedWorkingFolders],
   );
   const toggledGroups = loaded ? preferencesResult.value.threadListToggledGroups : null;
   const toggledGroupKeys = useMemo(() => new Set(toggledGroups ?? []), [toggledGroups]);
@@ -64,6 +71,16 @@ export function useThreadListV2ShelfPreferences() {
       },
     });
   };
+  const toggleProjectFolderWorking = (folderKey: string) => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => {
+        const next = new Set(current.threadListExpandedWorkingProjectFolders ?? []);
+        if (!next.delete(folderKey)) next.add(folderKey);
+        return { threadListExpandedWorkingProjectFolders: [...next] };
+      },
+    });
+  };
 
   const toggleThreadGroup = ({ section, group }: ThreadListV2GroupHeading) => {
     if (!loaded) return;
@@ -86,11 +103,13 @@ export function useThreadListV2ShelfPreferences() {
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
+    expandedWorkingProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    toggleProjectFolderWorking,
   } as const;
 }

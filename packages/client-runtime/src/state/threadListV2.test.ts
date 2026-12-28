@@ -91,4 +91,97 @@ describe("buildThreadListV2Items", () => {
       settledOpen!.id,
     ]);
   });
+
+  it("splits stopped and working threads inside each project folder with a collapsible Working sub-section", () => {
+    const projectA = active!.projectId;
+    const threads = [
+      { ...working!, projectId: projectA },
+      { ...active!, projectId: projectA },
+    ];
+    const groups = [
+      {
+        key: "folder-a",
+        memberProjectRefs: [{ environmentId: active!.environmentId, projectId: projectA }],
+      },
+    ];
+
+    const collapsedLayout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      isWorking: (thread) => thread.id === working!.id,
+      projectFolders: {
+        groups,
+        collapsedKeys: new Set(),
+        showAllKeys: new Set(),
+        expandedWorkingKeys: new Set(),
+      },
+    });
+    expect(collapsedLayout.workingShelfHeaderIndex).toBeNull();
+    const collapsedRows = buildThreadListV2ListItems({
+      ...collapsedLayout,
+      pendingTasks: [],
+    });
+    expect(
+      collapsedRows.map((row) => (row.type === "v2-thread" ? row.item.thread.id : row.type)),
+    ).toEqual([
+      "v2-project-folder",
+      "v2-project-folder-finished",
+      active!.id,
+      "v2-project-folder-working",
+    ]);
+
+    const expandedLayout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      isWorking: (thread) => thread.id === working!.id,
+      projectFolders: {
+        groups,
+        collapsedKeys: new Set(),
+        showAllKeys: new Set(),
+        expandedWorkingKeys: new Set(["folder-a"]),
+      },
+    });
+    const expandedRows = buildThreadListV2ListItems({
+      ...expandedLayout,
+      pendingTasks: [],
+    });
+    expect(
+      expandedRows.map((row) => (row.type === "v2-thread" ? row.item.thread.id : row.type)),
+    ).toEqual([
+      "v2-project-folder",
+      "v2-project-folder-finished",
+      active!.id,
+      "v2-project-folder-working",
+      working!.id,
+    ]);
+
+    // Single-state folder (only working): omits both status sub-headers and lists the thread directly.
+    const workingOnlyLayout = buildThreadListV2Items({
+      threads: [{ ...working!, projectId: projectA }],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      isWorking: (thread) => thread.id === working!.id,
+      projectFolders: {
+        groups,
+        collapsedKeys: new Set(),
+        showAllKeys: new Set(),
+        expandedWorkingKeys: new Set(),
+      },
+    });
+    const workingOnlyRows = buildThreadListV2ListItems({
+      ...workingOnlyLayout,
+      pendingTasks: [],
+    });
+    expect(
+      workingOnlyRows.map((row) => (row.type === "v2-thread" ? row.item.thread.id : row.type)),
+    ).toEqual(["v2-project-folder", working!.id]);
+  });
 });

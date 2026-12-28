@@ -196,6 +196,70 @@ export function ProjectFolderMoreRow(props: {
   );
 }
 
+export function ProjectFolderFinishedRow(props: {
+  readonly count: number;
+  readonly sidebarPane?: boolean;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const sidebarPane = props.sidebarPane === true;
+  const color = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        minHeight: 28,
+        paddingTop: 4,
+        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET + 28 : 48,
+        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : 20,
+      }}
+    >
+      <Text fontSize={11} fontWeight="medium" color={color} layout={{ flex: 1 }}>
+        {m(msg({ context: "sidebar project status subgroup" })`Finished`).toUpperCase()}
+      </Text>
+      <Text fontSize={11} color={color}>
+        {String(props.count)}
+      </Text>
+    </View>
+  );
+}
+
+export function ProjectFolderWorkingRow(props: {
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly sidebarPane?: boolean;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const sidebarPane = props.sidebarPane === true;
+  const color = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
+  return (
+    <Pressable
+      onPress={props.onToggle}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        minHeight: 32,
+        paddingTop: 4,
+        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET + 28 : 48,
+        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : 20,
+      }}
+    >
+      <Icon name={props.expanded ? "chevron.down" : "chevron.right"} size={11} color={color} />
+      <Text fontSize={11} fontWeight="medium" color={color} layout={{ flex: 1 }}>
+        {m(msg({ context: "sidebar section" })`Working`).toUpperCase()}
+      </Text>
+      <Text fontSize={11} color={color}>
+        {String(props.count)}
+      </Text>
+    </Pressable>
+  );
+}
+
 /** apps/mobile's ThreadListV2ShowMoreRow under the Settled shelf: the next page of settled rows. */
 export function ShowMoreRow(props: {
   readonly hiddenCount: number;

@@ -76,8 +76,10 @@ import { groupIconFallbacks } from "@harpia/client-runtime/state/project-groupin
 import type {
   ProjectFolderDot,
   ThreadListV2GroupHeading,
+  ThreadListV2ProjectFolderFinishedListItem,
   ThreadListV2ProjectFolderListItem,
   ThreadListV2ProjectFolderMoreListItem,
+  ThreadListV2ProjectFolderWorkingListItem,
   ThreadListV2Variant,
 } from "@harpia/client-runtime/state/thread-list";
 import type { HomeProjectScope } from "../home/homeThreadList";
@@ -929,13 +931,110 @@ const ThreadListV2ProjectFolderMoreRow = memo(function ThreadListV2ProjectFolder
   );
 });
 
+export const ThreadListV2ProjectFolderFinishedRow = memo(
+  function ThreadListV2ProjectFolderFinishedRow(props: {
+    readonly count: number;
+    readonly pane?: "screen" | "sidebar";
+  }) {
+    const gt = useGT();
+    const sidebarPane = props.pane === "sidebar";
+    const label = gt({ context: "sidebar project status subgroup" })`Finished`;
+    return (
+      <View
+        className={cn(
+          "min-h-7 flex-row items-center justify-between gap-2 pt-1",
+          sidebarPane ? "pl-[38px] pr-3" : "pl-[45px] pr-5",
+        )}
+      >
+        <Text
+          className={cn(
+            "text-[11px] font-medium tracking-[0.06em] uppercase",
+            sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted",
+          )}
+        >
+          {label}
+        </Text>
+        <Text
+          className={cn(
+            "text-[11px] tabular-nums",
+            sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted",
+          )}
+        >
+          {props.count}
+        </Text>
+      </View>
+    );
+  },
+);
+
+export const ThreadListV2ProjectFolderWorkingRow = memo(
+  function ThreadListV2ProjectFolderWorkingRow(props: {
+    readonly folderKey: string;
+    readonly count: number;
+    readonly expanded: boolean;
+    readonly disabled?: boolean;
+    readonly pane?: "screen" | "sidebar";
+    readonly onPress: (folderKey: string) => void;
+  }) {
+    const gt = useGT();
+    const sidebarPane = props.pane === "sidebar";
+    const label = gt({ context: "sidebar section" })`Working`;
+    return (
+      <Pressable
+        accessibilityLabel={`${label}, ${props.count}`}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: props.expanded, disabled: props.disabled === true }}
+        disabled={props.disabled}
+        onPress={() => props.onPress(props.folderKey)}
+        className={cn(
+          "min-h-8 flex-row items-center justify-between gap-2 pt-1",
+          sidebarPane ? "pl-[38px] pr-3" : "pl-[45px] pr-5",
+        )}
+        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+      >
+        <View className="flex-row items-center gap-1.5">
+          <SymbolView
+            name={props.expanded ? "chevron.down" : "chevron.right"}
+            size={11}
+            tintColorClassName={
+              sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted"
+            }
+            type="monochrome"
+          />
+          <Text
+            className={cn(
+              "text-[11px] font-medium tracking-[0.06em] uppercase",
+              sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted",
+            )}
+          >
+            {label}
+          </Text>
+        </View>
+        <Text
+          className={cn(
+            "text-[11px] tabular-nums",
+            sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted",
+          )}
+        >
+          {props.count}
+        </Text>
+      </Pressable>
+    );
+  },
+);
+
 export function renderThreadListV2ProjectFolderRow(input: {
-  readonly item: ThreadListV2ProjectFolderListItem | ThreadListV2ProjectFolderMoreListItem;
+  readonly item:
+    | ThreadListV2ProjectFolderListItem
+    | ThreadListV2ProjectFolderMoreListItem
+    | ThreadListV2ProjectFolderFinishedListItem
+    | ThreadListV2ProjectFolderWorkingListItem;
   readonly scopeByKey: ReadonlyMap<string, HomeProjectScope>;
   readonly resolveNewThreadProject: (scope: HomeProjectScope) => EnvironmentProject | undefined;
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
   readonly onToggle: (folderKey: string) => void;
   readonly onToggleShowAll: (folderKey: string) => void;
+  readonly onToggleWorking: (folderKey: string) => void;
   readonly pane: "screen" | "sidebar";
 }) {
   if (input.item.type === "v2-project-folder-more") {
@@ -944,6 +1043,21 @@ export function renderThreadListV2ProjectFolderRow(input: {
         folderKey={input.item.folderKey}
         hiddenCount={input.item.hiddenCount}
         onPress={input.onToggleShowAll}
+        pane={input.pane}
+      />
+    );
+  }
+  if (input.item.type === "v2-project-folder-finished") {
+    return <ThreadListV2ProjectFolderFinishedRow count={input.item.count} pane={input.pane} />;
+  }
+  if (input.item.type === "v2-project-folder-working") {
+    return (
+      <ThreadListV2ProjectFolderWorkingRow
+        folderKey={input.item.folderKey}
+        count={input.item.count}
+        expanded={input.item.expanded}
+        disabled={input.item.disabled}
+        onPress={input.onToggleWorking}
         pane={input.pane}
       />
     );

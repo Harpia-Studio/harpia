@@ -292,6 +292,7 @@ const Preferences = Schema.Struct({
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
   threadListCollapsedProjectFolders: Schema.Array(Schema.String),
+  threadListExpandedWorkingProjectFolders: Schema.Array(Schema.String),
   threadListSnoozedShelfExpanded: Schema.Boolean,
   threadListSettledShelfExpanded: Schema.Boolean,
   /** Accounts that chose "Don't show this again" on the post-sign-in Harpia Connect sheet. */
@@ -343,7 +344,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   pullRequestSavedViews: [],
   issueSavedViews: [],
   workingShelfEnabled: true,
-  boringSidebarEnabled: false,
+  boringSidebarEnabled: true,
   labsWarningAccepted: false,
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
@@ -354,6 +355,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
   threadListCollapsedProjectFolders: [],
+  threadListExpandedWorkingProjectFolders: [],
   threadListSnoozedShelfExpanded: false,
   threadListSettledShelfExpanded: false,
   connectOnboardingOptOutAccounts: [],
@@ -520,6 +522,17 @@ export function decodePreferences(raw: string | undefined): Preferences {
           ),
         ]
       : DEFAULT_PREFERENCES.threadListCollapsedProjectFolders,
+    threadListExpandedWorkingProjectFolders: Array.isArray(
+      record.threadListExpandedWorkingProjectFolders,
+    )
+      ? [
+          ...new Set(
+            record.threadListExpandedWorkingProjectFolders.filter(
+              (key): key is string => typeof key === "string" && key.length > 0,
+            ),
+          ),
+        ]
+      : DEFAULT_PREFERENCES.threadListExpandedWorkingProjectFolders,
     threadListSnoozedShelfExpanded: fieldOr(
       Schema.Boolean,
       record.threadListSnoozedShelfExpanded,
