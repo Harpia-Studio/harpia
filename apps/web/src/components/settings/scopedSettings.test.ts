@@ -1,8 +1,10 @@
 import {
+  ANTIGRAVITY_DEFAULT_MODEL,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentAuthorizationError,
   EnvironmentId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -281,6 +283,45 @@ describe("scoped settings writes", () => {
           upgradedLaptop({}),
         ),
       ).toEqual({ saved: [laptop.label, server.label], failed: [] });
+    });
+
+    it("does not report a disabled text generation fallback as an unsupported setting", async () => {
+      const antigravity = ProviderInstanceId.make("antigravity");
+      const codex = ProviderInstanceId.make("codex");
+      const claude = ProviderInstanceId.make("claudeAgent");
+      const antigravitySelection = {
+        instanceId: antigravity,
+        model: ANTIGRAVITY_DEFAULT_MODEL,
+      };
+      const desktop = environment("jpster-desktop", {
+        settings: {
+          providerInstances: {
+            [antigravity]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+            [codex]: { driver: ProviderDriverKind.make("codex"), enabled: false },
+            [claude]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: false },
+          },
+          textGenerationModelSelection: antigravitySelection,
+        },
+      });
+      const plan = planScopedSettingsPatch(
+        resolveSettingsScope({ machine: desktop.environmentId }, [], [desktop]),
+        [desktop],
+        {
+          textGenerationModelSelection: {
+            instanceId: codex,
+            model: "gpt-5.4-mini",
+          },
+        },
+      );
+      expect(
+        await outcome(
+          plan,
+          vi.fn().mockResolvedValue({
+            _tag: "Success" as const,
+            value: desktop.serverConfig!.settings,
+          }),
+        ),
+      ).toEqual({ saved: [desktop.label], failed: [] });
     });
   });
 

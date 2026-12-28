@@ -7,6 +7,7 @@ import {
   globalIdleCompaction,
   type IdleCompactionMode,
   isProviderAvailable,
+  resolveProviderInstanceEnabled,
   resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
   textGeneratorForSelection,
@@ -51,6 +52,28 @@ export function isModelSelectionProviderEnabled(
   selection: ModelSelection,
 ): boolean {
   return resolveTextGenerationSelectionEnabled(settings, null, selection.instanceId);
+}
+
+export function resolveEffectiveTextGenerationModelSelection(
+  settings: Pick<
+    ServerSettings,
+    "providerInstances" | "defaultModelSelection" | "textGenerators" | "projectSettingsOverrides"
+  >,
+  selection: ModelSelection,
+): ModelSelection {
+  if (resolveTextGenerationSelectionEnabled(settings, null, selection.instanceId)) {
+    return selection;
+  }
+  return (
+    fallbackTextGenerationModelSelection(
+      settings.providerInstances,
+      (instanceId, driver) =>
+        resolveProviderInstanceEnabled(
+          settings.providerInstances[instanceId] ?? { driver, config: {} },
+        ),
+      { defaultModelSelection: settings.defaultModelSelection },
+    ) ?? selection
+  );
 }
 
 const TEXT_GENERATION_FALLBACK_DRIVERS = [

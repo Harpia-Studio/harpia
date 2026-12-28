@@ -23,7 +23,10 @@ import {
   resolveWorktreeCleanup,
   type ProjectSettingSource,
 } from "@harpia/shared/projectSettings";
-import { applyServerSettingsPatch } from "@harpia/shared/serverSettings";
+import {
+  applyServerSettingsPatch,
+  resolveEffectiveTextGenerationModelSelection,
+} from "@harpia/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
@@ -621,6 +624,26 @@ function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | un
           !Equal.equals(expected[field], before[field]) &&
           Equal.equals(after[field], before[field]),
       )
+        ? [key]
+        : [];
+    }
+    if (
+      key === "textGenerationModelSelection" &&
+      write.patch.textGenerationModelSelection !== undefined
+    ) {
+      // Servers fall back to an enabled provider when the patched selection's provider is disabled.
+      const patched = applyServerSettingsPatch(write.previous, {
+        textGenerationModelSelection: write.patch.textGenerationModelSelection,
+      });
+      const expected = resolveEffectiveTextGenerationModelSelection(
+        patched,
+        patched.textGenerationModelSelection,
+      );
+      return !Equal.equals(expected, write.previous.textGenerationModelSelection) &&
+        Equal.equals(
+          saved.textGenerationModelSelection,
+          write.previous.textGenerationModelSelection,
+        )
         ? [key]
         : [];
     }

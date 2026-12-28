@@ -512,6 +512,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
+  readonly includeUserConfig?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -628,12 +629,63 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
-  yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
-  if (platform === "win32") {
-    yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
+  if (input.includeUserConfig !== false) {
+    yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
+    if (platform === "win32") {
+      yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
+    }
   }
   return profile;
 });
+
+const ANTIGRAVITY_PROFILE_AUTH_FILES = ["antigravity-oauth-token", "acp_token.json"] as const;
+
+/** Mirror only sign-in tokens into an isolated text-generation profile, never user hooks or MCP config. */
+export const syncAntigravityProfileAuthFiles = Effect.fn("syncAntigravityProfileAuthFiles")(
+  function* (input: {
+    readonly sourceProfileDirectory: string;
+    readonly targetProfileDirectory: string;
+    readonly platform?: NodeJS.Platform;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const platform = input.platform ?? (yield* HostProcess.Platform);
+    const sourceAcpDirectory = path.join(input.sourceProfileDirectory, "antigravity-acp");
+    const targetAcpDirectory = path.join(input.targetProfileDirectory, "antigravity-acp");
+    yield* fs
+      .makeDirectory(targetAcpDirectory, { recursive: true, mode: 0o700 })
+      .pipe(
+        Effect.mapError(() =>
+          authSupportError("The Antigravity text generation profile could not be created."),
+        ),
+      );
+    for (const fileName of ANTIGRAVITY_PROFILE_AUTH_FILES) {
+      const sourcePath = path.join(sourceAcpDirectory, fileName);
+      const targetPath = path.join(targetAcpDirectory, fileName);
+      const hasSource = yield* fs.exists(sourcePath).pipe(Effect.orElseSucceed(() => false));
+      if (hasSource) {
+        yield* fs
+          .copyFile(sourcePath, targetPath)
+          .pipe(
+            Effect.mapError(() =>
+              authSupportError("The Antigravity sign-in token could not be copied."),
+            ),
+          );
+        if (platform !== "win32") {
+          yield* fs
+            .chmod(targetPath, 0o600)
+            .pipe(
+              Effect.mapError(() =>
+                authSupportError("The Antigravity sign-in token permissions could not be set."),
+              ),
+            );
+        }
+      } else {
+        yield* fs.remove(targetPath, { force: true }).pipe(Effect.ignore);
+      }
+    }
+  },
+);
 
 const MAX_ADDITIONAL_DIRECTORIES = 32;
 const VALID_ANTIGRAVITY_AGENT_PATTERN = /^[A-Za-z0-9._-]+$/;

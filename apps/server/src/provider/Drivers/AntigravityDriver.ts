@@ -74,6 +74,7 @@ import {
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
+  syncAntigravityProfileAuthFiles,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
 import {
@@ -737,6 +738,8 @@ export const AntigravityDriver: ProviderDriver<
       options?: {
         readonly profileMcpLogFile?: string | undefined;
         readonly includeSessionSettings?: boolean | undefined;
+        readonly profileDirectory?: string | undefined;
+        readonly includeUserConfig?: boolean | undefined;
       },
     ): Effect.fn.Return<
       {
@@ -766,11 +769,15 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      const effectiveProfileDirectory = options?.profileDirectory ?? profileDirectory;
       const profile = yield* prepareAntigravityProfile({
-        profileDirectory,
+        profileDirectory: effectiveProfileDirectory,
         baseEnv: processEnvironment,
         auth,
         userHome,
+        ...(options?.includeUserConfig === undefined
+          ? {}
+          : { includeUserConfig: options.includeUserConfig }),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -786,8 +793,17 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
+      if (effectiveProfileDirectory !== profileDirectory) {
+        yield* syncAntigravityProfileAuthFiles({
+          sourceProfileDirectory: profileDirectory,
+          targetProfileDirectory: effectiveProfileDirectory,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+      }
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
-      const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
+      const profileMcpNames = yield* readAntigravityProfileMcpNames(effectiveProfileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
@@ -874,6 +890,8 @@ export const AntigravityDriver: ProviderDriver<
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterV2RuntimeInput & {
         readonly includeSessionSettings?: boolean;
+        readonly profileDirectory?: string;
+        readonly includeUserConfig?: boolean;
       },
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
@@ -887,6 +905,8 @@ export const AntigravityDriver: ProviderDriver<
         agentCliShimDir,
         profileMcpLogFile,
         includeSessionSettings,
+        profileDirectory: profileDirectoryOverride,
+        includeUserConfig,
         ...runtimeInput
       } = input;
       const cleanBaseEnvironment = {
@@ -904,7 +924,12 @@ export const AntigravityDriver: ProviderDriver<
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
         spawnBaseEnvironment,
-        { profileMcpLogFile, includeSessionSettings },
+        {
+          profileMcpLogFile,
+          includeSessionSettings,
+          profileDirectory: profileDirectoryOverride,
+          includeUserConfig,
+        },
       );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
@@ -1304,7 +1329,9 @@ export const AntigravityDriver: ProviderDriver<
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
         ),
       ...(rememberedMetadata ? { rememberedMetadata } : {}),
-      supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
+      supportsTextGeneration: isAntigravityTextGenerationAvailable(
+        path.join(profileDirectory, "text-generation-home"),
+      ).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed(() => false),
@@ -1374,8 +1401,9 @@ export const AntigravityDriver: ProviderDriver<
           threadId,
         }),
     });
+    const textGenerationProfileDirectory = path.join(profileDirectory, "text-generation-home");
     const textGeneration = yield* makeAntigravityTextGeneration({
-      profileDirectory,
+      profileDirectory: textGenerationProfileDirectory,
       defaultModel,
       withProcess: authFlow.withProcess,
       makeRuntime: (cwd) =>
@@ -1383,6 +1411,8 @@ export const AntigravityDriver: ProviderDriver<
           cwd,
           mcpServers: [],
           includeSessionSettings: false,
+          includeUserConfig: false,
+          profileDirectory: textGenerationProfileDirectory,
         }),
     });
 

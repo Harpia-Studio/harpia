@@ -23,6 +23,7 @@ import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
+  syncAntigravityProfileAuthFiles,
 } from "./antigravityAuthSupport.ts";
 
 const authorizationUrl =
@@ -726,5 +727,65 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         auth: { type: "oauth-personal" },
       });
     }),
+  );
+
+  it.effect(
+    "skips user hooks and MCP config when includeUserConfig is false and syncs auth files",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(root, "home");
+        const sourceProfile = path.join(root, "profile");
+        const isolatedProfile = path.join(sourceProfile, "text-generation-home");
+
+        yield* fs.makeDirectory(path.join(userHome, ".gemini", "config"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(userHome, ".gemini", "config", "hooks.json"),
+          JSON.stringify({ hooks: { SessionStart: [] } }),
+        );
+        yield* fs.writeFileString(
+          path.join(userHome, ".gemini", "config", "mcp_config.json"),
+          JSON.stringify({ mcpServers: { memory: { command: "memory" } } }),
+        );
+        yield* fs.makeDirectory(path.join(sourceProfile, "antigravity-acp"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(sourceProfile, "antigravity-acp", "antigravity-oauth-token"),
+          "token-v1",
+        );
+
+        yield* prepareAntigravityProfile({
+          profileDirectory: isolatedProfile,
+          userHome,
+          includeUserConfig: false,
+        });
+        expect(yield* fs.exists(path.join(isolatedProfile, "config", "hooks.json"))).toBe(false);
+        expect(yield* fs.exists(path.join(isolatedProfile, "config", "mcp_config.json"))).toBe(
+          false,
+        );
+
+        yield* syncAntigravityProfileAuthFiles({
+          sourceProfileDirectory: sourceProfile,
+          targetProfileDirectory: isolatedProfile,
+        });
+        expect(
+          yield* fs.readFileString(
+            path.join(isolatedProfile, "antigravity-acp", "antigravity-oauth-token"),
+          ),
+        ).toBe("token-v1");
+
+        // Removing the source token clears the isolated copy on the next sync.
+        yield* fs.remove(path.join(sourceProfile, "antigravity-acp", "antigravity-oauth-token"));
+        yield* syncAntigravityProfileAuthFiles({
+          sourceProfileDirectory: sourceProfile,
+          targetProfileDirectory: isolatedProfile,
+        });
+        expect(
+          yield* fs.exists(
+            path.join(isolatedProfile, "antigravity-acp", "antigravity-oauth-token"),
+          ),
+        ).toBe(false);
+      }),
   );
 });

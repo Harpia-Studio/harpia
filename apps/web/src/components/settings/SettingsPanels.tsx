@@ -40,6 +40,7 @@ import {
 import { desktopDownloadPage, desktopUpdateChannelOf } from "@harpia/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@harpia/shared/model";
 import { resolvePastedPath } from "@harpia/shared/path";
+import { resolveEffectiveTextGenerationModelSelection } from "@harpia/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
@@ -533,9 +534,13 @@ export function useSettingsRestore(onRestored?: () => void) {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
 
+  const defaultTextGenerationModelSelection = resolveEffectiveTextGenerationModelSelection(
+    settings,
+    DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
+  );
   const isTextGenerationModelDirty = !Equal.equals(
     settings.textGenerationModelSelection ?? null,
-    DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
+    defaultTextGenerationModelSelection ?? null,
   );
   const isBackgroundActivityDirty = hasChangedBackgroundActivitySettings(settings);
 
@@ -2228,9 +2233,13 @@ export function ThreadsSettingsPanel() {
     textGenInstanceId,
     textGenModel,
   );
+  const defaultTextGenerationModelSelection = resolveEffectiveTextGenerationModelSelection(
+    settings,
+    DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
+  );
   const isTextGenerationModelDirty = !Equal.equals(
     settings.textGenerationModelSelection ?? null,
-    DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
+    defaultTextGenerationModelSelection ?? null,
   );
   const textGenerationModelDisabledReason = useScopedModelDisabledReason(
     settings,
@@ -2451,13 +2460,12 @@ export function ThreadsSettingsPanel() {
           {...setting("text-generation-model")}
           description={gt`For thread titles and other generated text. Source control has its own setting. Text generators from Providers also appear here.`}
           resetAction={
-            hasServerTargets && isTextGenerationModelDirty ? (
+            hasServerTargets && hasTextGenerationProvider && isTextGenerationModelDirty ? (
               <SettingResetButton
                 ariaLabel={gt`Reset text generation model to default`}
                 onClick={() =>
                   updateSettings({
-                    textGenerationModelSelection:
-                      DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
+                    textGenerationModelSelection: defaultTextGenerationModelSelection,
                   })
                 }
               />
