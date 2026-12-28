@@ -198,6 +198,8 @@ export function ProjectFolderMoreRow(props: {
 
 export function ProjectFolderFinishedRow(props: {
   readonly count: number;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
   readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
@@ -205,7 +207,8 @@ export function ProjectFolderFinishedRow(props: {
   const sidebarPane = props.sidebarPane === true;
   const color = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
   return (
-    <View
+    <Pressable
+      onPress={props.onToggle}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -222,7 +225,7 @@ export function ProjectFolderFinishedRow(props: {
       <Text fontSize={11} color={color}>
         {String(props.count)}
       </Text>
-    </View>
+    </Pressable>
   );
 }
 
@@ -242,14 +245,13 @@ export function ProjectFolderWorkingRow(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
+        gap: 8,
         minHeight: 32,
         paddingTop: 4,
         paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET + 28 : 48,
         paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : 20,
       }}
     >
-      <Icon name={props.expanded ? "chevron.down" : "chevron.right"} size={11} color={color} />
       <Text fontSize={11} fontWeight="medium" color={color} layout={{ flex: 1 }}>
         {m(msg({ context: "sidebar section" })`Working`).toUpperCase()}
       </Text>

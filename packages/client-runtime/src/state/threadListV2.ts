@@ -467,6 +467,7 @@ export interface ThreadListV2ProjectFolders {
   }>;
   readonly collapsedKeys: ReadonlySet<string>;
   readonly showAllKeys: ReadonlySet<string>;
+  readonly collapsedFinishedKeys?: ReadonlySet<string>;
   readonly expandedWorkingKeys?: ReadonlySet<string>;
 }
 
@@ -479,6 +480,7 @@ export interface ThreadListV2ProjectFolder {
   readonly dot: ProjectFolderDot | null;
   readonly canShowLess: boolean;
   readonly activeCount: number;
+  readonly finishedExpanded: boolean;
   readonly workingCount: number;
   readonly workingExpanded: boolean;
   readonly workingRowCount: number;
@@ -512,7 +514,8 @@ export function buildProjectFolderSections(input: {
   readonly folders: ThreadListV2ProjectFolder[];
   readonly visibleThreads: EnvironmentThreadShell[];
 } {
-  const { groups, collapsedKeys, showAllKeys, expandedWorkingKeys } = input.projectFolders;
+  const { groups, collapsedKeys, showAllKeys, collapsedFinishedKeys, expandedWorkingKeys } =
+    input.projectFolders;
   const groupIndexByProject = new Map<string, number>();
   groups.forEach((group, index) => {
     for (const ref of group.memberProjectRefs) {
@@ -552,6 +555,7 @@ export function buildProjectFolderSections(input: {
         dot: resolveProjectFolderDot(hidden),
         canShowLess: false,
         activeCount: active.length,
+        finishedExpanded: false,
         workingCount: working.length,
         workingExpanded: false,
         workingRowCount: 0,
@@ -580,6 +584,7 @@ export function buildProjectFolderSections(input: {
         dot: resolveProjectFolderDot(hiddenThreads),
         canShowLess: showAll && hidden.length > 0,
         activeCount: active.length,
+        finishedExpanded: true,
         workingCount: 0,
         workingExpanded: false,
         workingRowCount: 0,
@@ -587,13 +592,16 @@ export function buildProjectFolderSections(input: {
       visibleThreads.push(...shown);
       continue;
     }
+    const finishedExpanded = collapsedFinishedKeys?.has(group.key) !== true;
     const tail = active.slice(PROJECT_FOLDER_PREVIEW_COUNT);
     const hidden = tail.filter((thread) => !isSelected(thread));
     const listsAll = showAll || hidden.length === 0;
-    const shownActive = listsAll
-      ? active
-      : [...active.slice(0, PROJECT_FOLDER_PREVIEW_COUNT), ...tail.filter(isSelected)];
-    const hiddenThreads = listsAll ? [] : hidden;
+    const shownActive = !finishedExpanded
+      ? active.filter(isSelected)
+      : listsAll
+        ? active
+        : [...active.slice(0, PROJECT_FOLDER_PREVIEW_COUNT), ...tail.filter(isSelected)];
+    const hiddenThreads = !finishedExpanded || listsAll ? [] : hidden;
     const workingExpanded = expandedWorkingKeys?.has(group.key) === true;
     const shownWorking = workingExpanded ? working : working.filter(isSelected);
     folders.push({
@@ -603,8 +611,9 @@ export function buildProjectFolderSections(input: {
       rowCount: shownActive.length,
       hiddenCount: hiddenThreads.length,
       dot: resolveProjectFolderDot(hiddenThreads),
-      canShowLess: showAll && hidden.length > 0,
+      canShowLess: finishedExpanded && showAll && hidden.length > 0,
       activeCount: active.length,
+      finishedExpanded,
       workingCount: working.length,
       workingExpanded,
       workingRowCount: shownWorking.length,
@@ -830,6 +839,8 @@ export interface ThreadListV2ProjectFolderFinishedListItem {
   readonly key: string;
   readonly folderKey: string;
   readonly count: number;
+  readonly expanded: boolean;
+  readonly disabled: boolean;
 }
 
 export interface ThreadListV2ProjectFolderWorkingListItem {
@@ -889,6 +900,8 @@ export function spliceProjectFolderListItems<Item>(
         key: `v2-project-folder-finished:${folder.key}`,
         folderKey: folder.key,
         count: folder.activeCount,
+        expanded: folder.finishedExpanded,
+        disabled: shelfDisabled,
       });
     }
     out.push(...threadItems.slice(folder.startIndex, folder.startIndex + folder.rowCount));
@@ -940,7 +953,9 @@ export function projectFolderListItemsAreEqual(
     return (
       prev.type === "v2-project-folder-finished" &&
       prev.folderKey === item.folderKey &&
-      prev.count === item.count
+      prev.count === item.count &&
+      prev.expanded === item.expanded &&
+      prev.disabled === item.disabled
     );
   }
   if (item.type === "v2-project-folder-working") {

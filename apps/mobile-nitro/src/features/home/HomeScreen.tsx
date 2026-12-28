@@ -219,6 +219,8 @@ type Rows = {
   };
   projectFolderFinished: {
     readonly count: number;
+    readonly expanded: boolean;
+    readonly onToggle: () => void;
     readonly sidebarPane: boolean;
   };
   projectFolderWorking: {
@@ -389,7 +391,9 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.hiddenCount === right.data.hiddenCount &&
     left.data.sidebarPane === right.data.sidebarPane,
   projectFolderFinished: (left, right) =>
-    left.data.count === right.data.count && left.data.sidebarPane === right.data.sidebarPane,
+    left.data.count === right.data.count &&
+    left.data.expanded === right.data.expanded &&
+    left.data.sidebarPane === right.data.sidebarPane,
   projectFolderWorking: (left, right) =>
     left.data.count === right.data.count &&
     left.data.expanded === right.data.expanded &&
@@ -808,6 +812,7 @@ function ChatsContent() {
         groups: toProjectFolderGroups(scopes, projectScope !== null),
         collapsedKeys: new Set(preferences.threadListCollapsedProjectFolders),
         showAllKeys: showAllFolderKeys,
+        collapsedFinishedKeys: new Set(preferences.threadListCollapsedFinishedProjectFolders),
         expandedWorkingKeys: new Set(preferences.threadListExpandedWorkingProjectFolders),
       } satisfies ThreadListV2ProjectFolders,
     };
@@ -817,6 +822,7 @@ function ChatsContent() {
     threads,
     projectScope,
     preferences.threadListCollapsedProjectFolders,
+    preferences.threadListCollapsedFinishedProjectFolders,
     preferences.threadListExpandedWorkingProjectFolders,
     showAllFolderKeys,
   ]);
@@ -1197,6 +1203,11 @@ function ChatsContent() {
     if (!next.delete(folderKey)) next.add(folderKey);
     void savePreferences({ threadListCollapsedProjectFolders: [...next] });
   }, []);
+  const toggleProjectFolderFinished = useCallback((folderKey: string) => {
+    const next = new Set(readPreferences().threadListCollapsedFinishedProjectFolders);
+    if (!next.delete(folderKey)) next.add(folderKey);
+    void savePreferences({ threadListCollapsedFinishedProjectFolders: [...next] });
+  }, []);
   const toggleProjectFolderWorking = useCallback((folderKey: string) => {
     const next = new Set(readPreferences().threadListExpandedWorkingProjectFolders);
     if (!next.delete(folderKey)) next.add(folderKey);
@@ -1409,6 +1420,8 @@ function ChatsContent() {
           key: entry.key,
           data: {
             count: entry.count,
+            expanded: entry.expanded,
+            onToggle: () => toggleProjectFolderFinished(entry.folderKey),
             sidebarPane: inSidebar,
           },
         });
@@ -1501,6 +1514,7 @@ function ChatsContent() {
     folderScopeByKey,
     preferredFolderProjectRef,
     toggleProjectFolder,
+    toggleProjectFolderFinished,
     toggleProjectFolderWorking,
     toggleProjectFolderShowAll,
     startNewThreadInProject,

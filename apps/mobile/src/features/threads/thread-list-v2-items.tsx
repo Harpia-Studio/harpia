@@ -933,18 +933,28 @@ const ThreadListV2ProjectFolderMoreRow = memo(function ThreadListV2ProjectFolder
 
 export const ThreadListV2ProjectFolderFinishedRow = memo(
   function ThreadListV2ProjectFolderFinishedRow(props: {
+    readonly folderKey: string;
     readonly count: number;
+    readonly expanded: boolean;
+    readonly disabled?: boolean;
     readonly pane?: "screen" | "sidebar";
+    readonly onPress: (folderKey: string) => void;
   }) {
     const gt = useGT();
     const sidebarPane = props.pane === "sidebar";
     const label = gt({ context: "sidebar project status subgroup" })`Finished`;
     return (
-      <View
+      <Pressable
+        accessibilityLabel={`${label}, ${props.count}`}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: props.expanded, disabled: props.disabled === true }}
+        disabled={props.disabled}
+        onPress={() => props.onPress(props.folderKey)}
         className={cn(
           "min-h-7 flex-row items-center justify-between gap-2 pt-1",
           sidebarPane ? "pl-[38px] pr-3" : "pl-[45px] pr-5",
         )}
+        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
       >
         <Text
           className={cn(
@@ -962,7 +972,7 @@ export const ThreadListV2ProjectFolderFinishedRow = memo(
         >
           {props.count}
         </Text>
-      </View>
+      </Pressable>
     );
   },
 );
@@ -992,24 +1002,14 @@ export const ThreadListV2ProjectFolderWorkingRow = memo(
         )}
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
       >
-        <View className="flex-row items-center gap-1.5">
-          <SymbolView
-            name={props.expanded ? "chevron.down" : "chevron.right"}
-            size={11}
-            tintColorClassName={
-              sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted"
-            }
-            type="monochrome"
-          />
-          <Text
-            className={cn(
-              "text-[11px] font-medium tracking-[0.06em] uppercase",
-              sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted",
-            )}
-          >
-            {label}
-          </Text>
-        </View>
+        <Text
+          className={cn(
+            "text-[11px] font-medium tracking-[0.06em] uppercase",
+            sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted",
+          )}
+        >
+          {label}
+        </Text>
         <Text
           className={cn(
             "text-[11px] tabular-nums",
@@ -1034,6 +1034,7 @@ export function renderThreadListV2ProjectFolderRow(input: {
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
   readonly onToggle: (folderKey: string) => void;
   readonly onToggleShowAll: (folderKey: string) => void;
+  readonly onToggleFinished: (folderKey: string) => void;
   readonly onToggleWorking: (folderKey: string) => void;
   readonly pane: "screen" | "sidebar";
 }) {
@@ -1048,7 +1049,16 @@ export function renderThreadListV2ProjectFolderRow(input: {
     );
   }
   if (input.item.type === "v2-project-folder-finished") {
-    return <ThreadListV2ProjectFolderFinishedRow count={input.item.count} pane={input.pane} />;
+    return (
+      <ThreadListV2ProjectFolderFinishedRow
+        folderKey={input.item.folderKey}
+        count={input.item.count}
+        expanded={input.item.expanded}
+        disabled={input.item.disabled}
+        onPress={input.onToggleFinished}
+        pane={input.pane}
+      />
+    );
   }
   if (input.item.type === "v2-project-folder-working") {
     return (

@@ -161,6 +161,37 @@ describe("buildThreadListV2Items", () => {
       working!.id,
     ]);
 
+    // Collapsing Finished hides finished threads while keeping Working intact.
+    const collapsedFinishedLayout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      isWorking: (thread) => thread.id === working!.id,
+      projectFolders: {
+        groups,
+        collapsedKeys: new Set(),
+        showAllKeys: new Set(),
+        collapsedFinishedKeys: new Set(["folder-a"]),
+        expandedWorkingKeys: new Set(["folder-a"]),
+      },
+    });
+    const collapsedFinishedRows = buildThreadListV2ListItems({
+      ...collapsedFinishedLayout,
+      pendingTasks: [],
+    });
+    expect(
+      collapsedFinishedRows.map((row) =>
+        row.type === "v2-thread" ? row.item.thread.id : row.type,
+      ),
+    ).toEqual([
+      "v2-project-folder",
+      "v2-project-folder-finished",
+      "v2-project-folder-working",
+      working!.id,
+    ]);
+
     // Single-state folder (only working): omits both status sub-headers and lists the thread directly.
     const workingOnlyLayout = buildThreadListV2Items({
       threads: [{ ...working!, projectId: projectA }],

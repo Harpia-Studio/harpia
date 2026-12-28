@@ -328,6 +328,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
+    collapsedFinishedProjectFolderKeys,
     expandedWorkingProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
@@ -335,6 +336,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    toggleProjectFolderFinished,
     toggleProjectFolderWorking,
   } = useThreadListV2ShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
@@ -351,6 +353,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     threads: launchingThreads,
     filterScope: selectedProjectScope,
     collapsedKeys: collapsedProjectFolderKeys,
+    collapsedFinishedKeys: collapsedFinishedProjectFolderKeys,
     expandedWorkingKeys: expandedWorkingProjectFolderKeys,
     selectedThreadKey,
   });
@@ -714,6 +717,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           onNewThreadInProject,
           onToggle: toggleProjectFolder,
           onToggleShowAll: toggleProjectFolderShowAll,
+          onToggleFinished: toggleProjectFolderFinished,
           onToggleWorking: toggleProjectFolderWorking,
           pane: "sidebar",
         });

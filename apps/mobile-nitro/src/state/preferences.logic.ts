@@ -292,6 +292,7 @@ const Preferences = Schema.Struct({
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
   threadListCollapsedProjectFolders: Schema.Array(Schema.String),
+  threadListCollapsedFinishedProjectFolders: Schema.Array(Schema.String),
   threadListExpandedWorkingProjectFolders: Schema.Array(Schema.String),
   threadListSnoozedShelfExpanded: Schema.Boolean,
   threadListSettledShelfExpanded: Schema.Boolean,
@@ -355,6 +356,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
   threadListCollapsedProjectFolders: [],
+  threadListCollapsedFinishedProjectFolders: [],
   threadListExpandedWorkingProjectFolders: [],
   threadListSnoozedShelfExpanded: false,
   threadListSettledShelfExpanded: false,
@@ -522,6 +524,17 @@ export function decodePreferences(raw: string | undefined): Preferences {
           ),
         ]
       : DEFAULT_PREFERENCES.threadListCollapsedProjectFolders,
+    threadListCollapsedFinishedProjectFolders: Array.isArray(
+      record.threadListCollapsedFinishedProjectFolders,
+    )
+      ? [
+          ...new Set(
+            record.threadListCollapsedFinishedProjectFolders.filter(
+              (key): key is string => typeof key === "string" && key.length > 0,
+            ),
+          ),
+        ]
+      : DEFAULT_PREFERENCES.threadListCollapsedFinishedProjectFolders,
     threadListExpandedWorkingProjectFolders: Array.isArray(
       record.threadListExpandedWorkingProjectFolders,
     )

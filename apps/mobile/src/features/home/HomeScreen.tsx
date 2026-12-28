@@ -478,6 +478,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
+    collapsedFinishedProjectFolderKeys,
     expandedWorkingProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
@@ -485,6 +486,7 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    toggleProjectFolderFinished,
     toggleProjectFolderWorking,
   } = useThreadListV2ShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
@@ -501,6 +503,7 @@ export function HomeScreen(props: HomeScreenProps) {
     threads: props.threads,
     filterScope: v2ScopedProjectGroup,
     collapsedKeys: collapsedProjectFolderKeys,
+    collapsedFinishedKeys: collapsedFinishedProjectFolderKeys,
     expandedWorkingKeys: expandedWorkingProjectFolderKeys,
     selectedThreadKey,
   });
@@ -735,6 +738,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onNewThreadInProject,
         onToggle: toggleProjectFolder,
         onToggleShowAll: toggleProjectFolderShowAll,
+        onToggleFinished: toggleProjectFolderFinished,
         onToggleWorking: toggleProjectFolderWorking,
         pane: sidebarSurface ? "sidebar" : "screen",
       });

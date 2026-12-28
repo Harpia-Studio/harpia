@@ -421,6 +421,7 @@ const SETTLED_SHELF_EXPANDED_KEY = "harpia:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "harpia:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "harpia:sidebar:working-expanded";
 const PROJECT_FOLDER_WORKING_EXPANDED_KEY = "harpia:sidebar:project-folder-working-expanded";
+const PROJECT_FOLDER_FINISHED_COLLAPSED_KEY = "harpia:sidebar:project-folder-finished-collapsed";
 const PROJECT_FOLDER_WORKING_EXPANDED_SCHEMA = Schema.Array(Schema.String);
 const EMPTY_STRING_ARRAY: readonly string[] = [];
 
@@ -546,6 +547,12 @@ function useSidebarThreads(input: {
     PROJECT_FOLDER_WORKING_EXPANDED_SCHEMA,
   );
   const expandedWorkingFolderKeys = new Set(expandedWorkingFolders);
+  const [collapsedFinishedFolders, setCollapsedFinishedFolders] = useLocalStorage(
+    PROJECT_FOLDER_FINISHED_COLLAPSED_KEY,
+    EMPTY_STRING_ARRAY,
+    PROJECT_FOLDER_WORKING_EXPANDED_SCHEMA,
+  );
+  const collapsedFinishedFolderKeys = new Set(collapsedFinishedFolders);
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
@@ -626,6 +633,7 @@ function useSidebarThreads(input: {
                 ),
                 canShowLess: false,
                 finishedCount: folder.threads.length,
+                finishedExpanded: false,
                 hasBothStates: false,
                 workingThreads: folder.workingThreads,
                 visibleWorkingThreads: EMPTY_THREADS,
@@ -652,12 +660,14 @@ function useSidebarThreads(input: {
                 hiddenThreads: listsAll ? EMPTY_THREADS : hidden,
                 canShowLess: showAll && hidden.length > 0,
                 finishedCount: folder.threads.length,
+                finishedExpanded: true,
                 hasBothStates: false,
                 workingThreads: EMPTY_THREADS,
                 visibleWorkingThreads: EMPTY_THREADS,
                 workingExpanded: false,
               };
             }
+            const finishedExpanded = !collapsedFinishedFolderKeys.has(folder.group.projectKey);
             const tail = folder.threads.slice(PROJECT_FOLDER_PREVIEW_COUNT);
             const hidden = tail.filter((thread) => threadShellKey(thread) !== routeRowThreadKey);
             const listsAll = showAll || hidden.length === 0;
@@ -665,15 +675,18 @@ function useSidebarThreads(input: {
             return {
               group: folder.group,
               collapsed: false,
-              threads: listsAll
-                ? folder.threads
-                : [
-                    ...folder.threads.slice(0, PROJECT_FOLDER_PREVIEW_COUNT),
-                    ...routeThreadOnly(tail, routeRowThreadKey),
-                  ],
-              hiddenThreads: listsAll ? EMPTY_THREADS : hidden,
-              canShowLess: showAll && hidden.length > 0,
+              threads: !finishedExpanded
+                ? routeThreadOnly(folder.threads, routeRowThreadKey)
+                : listsAll
+                  ? folder.threads
+                  : [
+                      ...folder.threads.slice(0, PROJECT_FOLDER_PREVIEW_COUNT),
+                      ...routeThreadOnly(tail, routeRowThreadKey),
+                    ],
+              hiddenThreads: !finishedExpanded || listsAll ? EMPTY_THREADS : hidden,
+              canShowLess: finishedExpanded && showAll && hidden.length > 0,
               finishedCount: folder.threads.length,
+              finishedExpanded,
               hasBothStates: true,
               workingThreads: folder.workingThreads,
               visibleWorkingThreads: workingExpanded
@@ -729,10 +742,17 @@ function useSidebarThreads(input: {
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     projectFolders,
     expandedWorkingFolders,
+    collapsedFinishedFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
     },
+    toggleProjectFolderFinished: (projectKey: string) =>
+      setCollapsedFinishedFolders((current) => {
+        const next = new Set(current);
+        if (!next.delete(projectKey)) next.add(projectKey);
+        return [...next];
+      }),
     toggleProjectFolderWorking: (projectKey: string) =>
       setExpandedWorkingFolders((current) => {
         const next = new Set(current);
@@ -1450,7 +1470,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleWorkingShelf,
     projectFolders,
     expandedWorkingFolders,
+    collapsedFinishedFolders,
     toggleProjectFolder,
+    toggleProjectFolderFinished,
     toggleProjectFolderWorking,
     toggleProjectFolderShowAll,
     renderedSettledThreads,
@@ -2506,7 +2528,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectFolders
       ?.map(
         (folder) =>
-          `${folder.group.projectKey}:${folder.canShowLess}:${folder.workingExpanded}:${folder.threads.map(threadShellKey).join(",")}:${folder.visibleWorkingThreads.map(threadShellKey).join(",")}`,
+          `${folder.group.projectKey}:${folder.canShowLess}:${folder.finishedExpanded}:${folder.workingExpanded}:${folder.threads.map(threadShellKey).join(",")}:${folder.visibleWorkingThreads.map(threadShellKey).join(",")}`,
       )
       .join("\n") ?? "",
     draftIds.join("\n"),
@@ -2517,6 +2539,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const shelfLayoutKey = [
     workingShelfExpanded,
     expandedWorkingFolders.join(","),
+    collapsedFinishedFolders.join(","),
     snoozedShelfExpanded,
     settledShelfExpanded,
     showEmptyState,
@@ -4151,26 +4174,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           if (hasWorkingSubgroup) {
+                            const finishedRowId = `${folderRow}:finished`;
                             items.push(
                               <li
                                 key={`project-folder-finished:${folder.group.projectKey}`}
-                                data-testid="sidebar-project-folder-finished"
-                                className="relative flex h-6 list-none items-center justify-between ps-9 pe-2.5 pt-1 text-2xs font-medium tracking-wider text-sidebar-muted-foreground/75 uppercase select-none"
+                                className="relative list-none"
                               >
                                 <span
                                   aria-hidden
                                   className="pointer-events-none absolute start-[calc(var(--sidebar-row-content-inset)+0.5rem)] -top-px bottom-0 w-px bg-sidebar-foreground/12"
                                 />
-                                <span className="truncate">
-                                  {gt({ context: "sidebar project status subgroup" })`Finished`}
-                                </span>
-                                <span className="shrink-0 tabular-nums text-sidebar-muted-foreground/70">
-                                  {folder.finishedCount}
-                                </span>
+                                <button
+                                  type="button"
+                                  data-testid="sidebar-project-folder-finished"
+                                  data-sidebar-row={finishedRowId}
+                                  data-sidebar-parent={folderRow}
+                                  aria-expanded={folder.finishedExpanded}
+                                  onClick={() =>
+                                    toggleProjectFolderFinished(folder.group.projectKey)
+                                  }
+                                  className="flex h-7 w-full cursor-pointer items-center justify-between rounded-md ps-9 pe-2.5 text-left text-2xs font-medium tracking-wider text-sidebar-muted-foreground/80 uppercase outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                >
+                                  <span className="truncate">
+                                    {gt({ context: "sidebar project status subgroup" })`Finished`}
+                                  </span>
+                                  <span className="shrink-0 tabular-nums text-sidebar-muted-foreground/70">
+                                    {folder.finishedCount}
+                                  </span>
+                                </button>
                               </li>,
                             );
                           }
-                          folder.threads.forEach((thread, index) => {
+                          for (let index = 0; index < folder.threads.length; index += 1) {
+                            const thread = folder.threads[index]!;
                             const isLastItem =
                               !hasMoreRow &&
                               !hasWorkingSubgroup &&
@@ -4183,7 +4219,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 folder.collapsed ? undefined : isLastItem ? "end" : "continue",
                               ),
                             );
-                          });
+                          }
                           if (hasMoreRow) {
                             items.push(
                               <li
@@ -4247,19 +4283,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   onClick={() =>
                                     toggleProjectFolderWorking(folder.group.projectKey)
                                   }
-                                  className="flex h-7 w-full cursor-pointer items-center justify-between rounded-md ps-9 pe-2.5 text-left text-2xs font-medium tracking-wider text-sidebar-muted-foreground/85 uppercase outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                  className="flex h-7 w-full cursor-pointer items-center justify-between rounded-md ps-9 pe-2.5 text-left text-2xs font-medium tracking-wider text-sidebar-muted-foreground/80 uppercase outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                                 >
-                                  <span className="flex min-w-0 items-center gap-1.5">
-                                    <ChevronDownIcon
-                                      aria-hidden
-                                      className={cn(
-                                        "size-3 shrink-0 transition-transform duration-150 ease-out motion-reduce:transition-none",
-                                        !folder.workingExpanded && "-rotate-90",
-                                      )}
-                                    />
-                                    <span className="truncate">
-                                      {gt({ context: "sidebar section" })`Working`}
-                                    </span>
+                                  <span className="truncate">
+                                    {gt({ context: "sidebar section" })`Working`}
                                   </span>
                                   <span className="shrink-0 tabular-nums text-sidebar-muted-foreground/70">
                                     {folder.workingThreads.length}
@@ -4267,7 +4294,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 </button>
                               </li>,
                             );
-                            folder.visibleWorkingThreads.forEach((thread, index) => {
+                            for (
+                              let index = 0;
+                              index < folder.visibleWorkingThreads.length;
+                              index += 1
+                            ) {
+                              const thread = folder.visibleWorkingThreads[index]!;
                               const isLastWorking =
                                 index === folder.visibleWorkingThreads.length - 1;
                               items.push(
@@ -4278,7 +4310,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   isLastWorking ? "end" : "continue",
                                 ),
                               );
-                            });
+                            }
                           }
                         }
                         continue;

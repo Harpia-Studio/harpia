@@ -1357,7 +1357,14 @@ describe("sidebar thread card layout", () => {
       </SidebarProvider>,
     );
 
-    await expect.element(screen.getByTestId("sidebar-project-folder-finished")).toBeVisible();
+    const finishedToggle = screen.getByTestId("sidebar-project-folder-finished");
+    await expect.element(finishedToggle).toBeVisible();
+    await expect.element(finishedToggle).toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByText(finishedThread.title)).toBeVisible();
+    await userEvent.click(finishedToggle);
+    await expect.element(finishedToggle).toHaveAttribute("aria-expanded", "false");
+    await expect.element(screen.getByText(finishedThread.title)).not.toBeInTheDocument();
+
     const folderToggle = screen.getByTestId("sidebar-project-folder-working");
     await expect.element(folderToggle).toBeVisible();
     await expect.element(folderToggle).toHaveAttribute("aria-expanded", "false");

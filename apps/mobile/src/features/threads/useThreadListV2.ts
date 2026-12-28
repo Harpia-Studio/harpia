@@ -450,6 +450,7 @@ export function useThreadListProjectFolders(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly filterScope: HomeProjectScope | null;
   readonly collapsedKeys: ReadonlySet<string>;
+  readonly collapsedFinishedKeys?: ReadonlySet<string>;
   readonly expandedWorkingKeys?: ReadonlySet<string>;
   readonly selectedThreadKey: string | null;
 }) {
@@ -459,6 +460,7 @@ export function useThreadListProjectFolders(input: {
     threads,
     filterScope,
     collapsedKeys,
+    collapsedFinishedKeys,
     expandedWorkingKeys,
     selectedThreadKey,
   } = input;
@@ -475,6 +477,7 @@ export function useThreadListProjectFolders(input: {
       groups: toProjectFolderGroups(scopes, filterScope !== null),
       collapsedKeys,
       showAllKeys,
+      ...(collapsedFinishedKeys ? { collapsedFinishedKeys } : {}),
       ...(expandedWorkingKeys ? { expandedWorkingKeys } : {}),
     };
   }, [
@@ -484,6 +487,7 @@ export function useThreadListProjectFolders(input: {
     filterScope,
     collapsedKeys,
     showAllKeys,
+    collapsedFinishedKeys,
     expandedWorkingKeys,
   ]);
   const selectedThread =
