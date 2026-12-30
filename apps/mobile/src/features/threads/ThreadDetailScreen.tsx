@@ -358,7 +358,7 @@ export interface ThreadDetailScreenProps {
     requestId: RuntimeRequestId,
     question: ThreadUserInputQuestion,
     value: string,
-  ) => void;
+  ) => boolean;
   readonly onChangeUserInputCustomAnswer: (
     requestId: RuntimeRequestId,
     questionId: string,

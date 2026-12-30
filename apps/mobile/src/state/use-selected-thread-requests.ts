@@ -291,9 +291,9 @@ export function useSelectedThreadRequests() {
     requestId: RuntimeRequestId,
     question: ThreadUserInputQuestion,
     value: string,
-  ) => {
+  ): boolean => {
     if (!selectedThreadShell) {
-      return;
+      return false;
     }
 
     const requestKey = userInputDraftKey(
@@ -313,7 +313,7 @@ export function useSelectedThreadRequests() {
       );
       if ((appAtomRegistry.get(questionAttachmentPreparationAtom)[key] ?? 0) > 0) {
         Dialog.alert(m(msg("Attachments are not ready")));
-        return;
+        return false;
       }
       if (
         !moveQuestionAttachmentsToThread(
@@ -322,10 +322,11 @@ export function useSelectedThreadRequests() {
         )
       ) {
         Dialog.alert(m(msg("Too many attachments")));
-        return;
+        return false;
       }
     }
     setUserInputDraftOption(requestKey, question, value);
+    return true;
   };
 
   const onChangeUserInputCustomAnswer = (
