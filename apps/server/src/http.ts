@@ -16,6 +16,8 @@ import {
 } from "@harpia/shared/mcpApp";
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
+  HTML_RENDER_CLIPBOARD_PARAM,
+  HTML_RENDER_CLIPBOARD_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
 } from "@harpia/shared/htmlRender";
@@ -279,6 +281,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly renderIntent?: "mcp-app" | "file-preview";
     readonly mcpAppDocumentProof?: string;
     readonly forwardHtmlEscape?: boolean;
+    readonly bridgeClipboard?: boolean;
   },
   rangeHeader?: string,
   ifRangeHeader?: string,
@@ -337,18 +340,19 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     }
   }
   if (
-    asset.forwardHtmlEscape &&
+    (asset.forwardHtmlEscape || asset.bridgeClipboard) &&
     !asset.download &&
     headers["Content-Type"] === "text/html; charset=utf-8"
   ) {
     if (method === "HEAD") {
       return HttpServerResponse.stream(Stream.empty, { status: 200, headers });
     }
+    const suffix = `${asset.bridgeClipboard ? HTML_RENDER_CLIPBOARD_SCRIPT : ""}${
+      asset.forwardHtmlEscape ? HTML_RENDER_ESCAPE_SCRIPT : ""
+    }`;
     const fs = yield* FileSystem.FileSystem;
     return HttpServerResponse.stream(
-      fs
-        .stream(asset.path)
-        .pipe(Stream.concat(Stream.make(new TextEncoder().encode(HTML_RENDER_ESCAPE_SCRIPT)))),
+      fs.stream(asset.path).pipe(Stream.concat(Stream.make(new TextEncoder().encode(suffix)))),
       { headers },
     );
   }
@@ -784,7 +788,11 @@ export const layerAssetRoute = HttpRouter.add(
       );
     }
     return yield* assetFileResponse(
-      { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },
+      {
+        ...asset,
+        forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM),
+        bridgeClipboard: url.value.searchParams.has(HTML_RENDER_CLIPBOARD_PARAM),
+      },
       request.method === "GET" ? request.headers.range : undefined,
       request.headers["if-range"],
       request.method === "HEAD" ? "HEAD" : "GET",

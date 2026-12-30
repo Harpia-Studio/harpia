@@ -2,15 +2,20 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@harpia/contracts";
 import {
+  HTML_RENDER_NATIVE_CLIPBOARD_SCRIPT,
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
+  htmlRenderError,
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  htmlRenderResult,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
+  readHtmlRenderClipboardWrite,
   readHtmlRenderImageRequest,
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@harpia/shared/htmlRender";
+import * as Clipboard from "expo-clipboard";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
@@ -176,12 +181,29 @@ export function HtmlRenderWebView(props: {
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
         injectedJavaScript={
-          props.nested
-            ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
-            : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
+          (props.nested ? OVERFLOW_SCRIPT : "") +
+          HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT +
+          HTML_RENDER_NATIVE_CLIPBOARD_SCRIPT
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
+          const clipboardRequest = readHtmlRenderClipboardWrite(message);
+          if (clipboardRequest !== undefined && clipboardRequest.kind === "text") {
+            void Clipboard.setStringAsync(clipboardRequest.text).then(
+              () => {
+                webView.current?.injectJavaScript(
+                  `window.postMessage(${JSON.stringify(htmlRenderResult(clipboardRequest.id))}, "*"); true;`,
+                );
+              },
+              (error: unknown) => {
+                const text = error instanceof Error ? error.message : "Write permission denied.";
+                webView.current?.injectJavaScript(
+                  `window.postMessage(${JSON.stringify(htmlRenderError(clipboardRequest.id, text))}, "*"); true;`,
+                );
+              },
+            );
+            return;
+          }
           const image = imagePreviewSource(message);
           if (image !== null) {
             setPreview(image);

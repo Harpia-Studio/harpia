@@ -283,8 +283,10 @@ const SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
 const SHORTCUTS_METHOD = "harpia/notifications/shortcuts";
 const KEY_DOWN_METHOD = "harpia/notifications/keydown";
 const OPEN_IMAGE_METHOD = "harpia/notifications/open-image";
+const WRITE_CLIPBOARD_METHOD = "harpia/clipboard/write";
 
 export const HTML_RENDER_FULLSCREEN_PARAM = "harpia-fullscreen";
+export const HTML_RENDER_CLIPBOARD_PARAM = "harpia-clipboard";
 
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>
@@ -449,6 +451,65 @@ export function htmlRenderResult(id: string | number) {
   return { jsonrpc: "2.0", id, result: {} } as const;
 }
 
+export function htmlRenderError(id: string | number, message: string) {
+  return { jsonrpc: "2.0", id, error: { code: -32000, message } } as const;
+}
+
+const ALLOWED_CLIPBOARD_MIME_TYPES = new Set(["text/plain", "text/html", "image/png"]);
+const MAX_CLIPBOARD_ITEMS = 8;
+const MAX_CLIPBOARD_BYTES = 10 * 1024 * 1024;
+
+export type HtmlRenderClipboardWrite =
+  | {
+      readonly id: string | number;
+      readonly kind: "text";
+      readonly text: string;
+    }
+  | {
+      readonly id: string | number;
+      readonly kind: "items";
+      readonly items: ReadonlyArray<Readonly<Record<string, Blob>>>;
+    };
+
+export function readHtmlRenderClipboardWrite(data: unknown): HtmlRenderClipboardWrite | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, id, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== WRITE_CLIPBOARD_METHOD) return undefined;
+  if (typeof id !== "string" && typeof id !== "number") return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { text, items } = params as Record<string, unknown>;
+  if (typeof text === "string") {
+    return text.length <= MAX_CLIPBOARD_BYTES ? { id, kind: "text", text } : undefined;
+  }
+  if (!Array.isArray(items) || items.length === 0 || items.length > MAX_CLIPBOARD_ITEMS) {
+    return undefined;
+  }
+  let totalBytes = 0;
+  const validated: Array<Record<string, Blob>> = [];
+  for (const entry of items) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return undefined;
+    const record: Record<string, Blob> = {};
+    let hasFlavor = false;
+    for (const [mimeType, value] of Object.entries(entry as Record<string, unknown>)) {
+      if (!ALLOWED_CLIPBOARD_MIME_TYPES.has(mimeType)) continue;
+      if (value instanceof Blob) {
+        totalBytes += value.size;
+        if (totalBytes > MAX_CLIPBOARD_BYTES) return undefined;
+        record[mimeType] = value;
+        hasFlavor = true;
+      } else if (typeof value === "string" && mimeType.startsWith("text/")) {
+        totalBytes += value.length;
+        if (totalBytes > MAX_CLIPBOARD_BYTES) return undefined;
+        record[mimeType] = new Blob([value], { type: mimeType });
+        hasFlavor = true;
+      }
+    }
+    if (!hasFlavor) return undefined;
+    validated.push(record);
+  }
+  return { id, kind: "items", items: validated };
+}
+
 const THEME_FRAGMENT_KEY = "harpia-theme";
 
 export function htmlRenderThemeFragment(theme: HtmlRenderTheme): string {
@@ -492,15 +553,28 @@ const CONTAINED_SCROLL_INTO_VIEW = `Element.prototype.scrollIntoView=function(v)
 const openImageListener = (post: (message: string) => string) =>
   `window.addEventListener("click",function(e){var t=e.composedPath()[0],u,a,b,h=function(n){for(;n&&n.nodeType===1;n=n.parentElement||(n.getRootNode&&n.getRootNode().host))if(parseFloat(getComputedStyle(n).opacity)===0)return true;return false;};if(!e.isTrusted||e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||!t||t.nodeType!==1||t.closest("a[href],button"))return;if(h(t)){if(t.closest("input,select,textarea,label")||(!e.detail&&!e.clientX&&!e.clientY))return;var r=t.getRootNode&&t.getRootNode().elementsFromPoint?t.getRootNode():document,f=function(d){return d.elementsFromPoint?d.elementsFromPoint(e.clientX,e.clientY).find(function(n){return !h(n);}):null;};t=f(r)||(r!==document?f(document):null);}if(!t||t.tagName!=="IMG"||t.closest("a[href],button"))return;u=t.currentSrc||t.src;if(!u)return;a=t.alt||t.title||"";b=function(v){if(v!==e)return;window.removeEventListener("click",b);if(e.defaultPrevented)return;var g=[],i=-1;Array.prototype.forEach.call(document.images,function(m){var s=m.currentSrc||m.src;if(!s||m.closest("a[href],button"))return;if(m===t)i=g.length;g.push({src:s,name:m.alt||m.title||""});});${post(`{jsonrpc:"2.0",method:${JSON.stringify(OPEN_IMAGE_METHOD)},params:{src:u,name:a,images:g,index:i}}`)};};window.addEventListener("click",b);setTimeout(function(){window.removeEventListener("click",b);});},true);`;
 
+// Sandboxed opaque-origin frames are denied navigator.clipboard writes by browsers even with
+// allow="clipboard-write", so bridge clipboard writes to the host window on user activation.
+const FRAME_CLIPBOARD_BRIDGE = `(function(){if(window.parent===window||window.__harpiaClipboard)return;window.__harpiaClipboard=1;var p=Object.create(null),i=0;window.addEventListener("message",function(e){var d=e.data,r=d&&d.jsonrpc==="2.0"&&typeof d.id==="string"?p[d.id]:null;if(!r||e.source!==window.parent)return;clearTimeout(r.t);delete p[d.id];if(d.error)r.j(new DOMException(String(d.error.message||"Write permission denied."),"NotAllowedError"));else r.r();});function s(q){return new Promise(function(r,j){var id="harpia-clip-"+(++i);p[id]={r:r,j:j,t:setTimeout(function(){delete p[id];j(new DOMException("Write permission denied.","NotAllowedError"));},5000)};window.parent.postMessage({jsonrpc:"2.0",id:id,method:${JSON.stringify(WRITE_CLIPBOARD_METHOD)},params:q},"*");});}function wt(t){return s({text:String(t)});}function w(l){if(!l||typeof l[Symbol.iterator]!=="function")return Promise.reject(new TypeError("Clipboard items must be iterable."));return Promise.all(Array.from(l,function(x){var ts=x&&Array.isArray(x.types)?x.types:[],o={};return Promise.all(ts.map(function(k){return Promise.resolve(x.getType(k)).then(function(b){o[k]=b;});})).then(function(){return o;});})).then(function(a){return s({items:a});});}try{if(navigator.clipboard){navigator.clipboard.writeText=wt;navigator.clipboard.write=w;}else{Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:wt,write:w}});}}catch(e){}})();`;
+
+// Appended when serving previously published HTML renders and workspace HTML previews.
+export const HTML_RENDER_CLIPBOARD_SCRIPT = `<script>${FRAME_CLIPBOARD_BRIDGE}</script>`;
+
 // Apply overridable theme CSS before paint and strip the fragment before routing; framed navigation uses the client.
 // Forward shortcuts after page handlers; text fields retain their keys.
-const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("harpia-theme"),n=0,P=/[#&]${CONTAIN_SCROLL_FRAGMENT_KEY}(?:&|$)/.test(location.hash);if(!s)return;var b=${JSON.stringify(BASE_CSS)};function a(t){if(!t||typeof t!=="object"||!t.variables||typeof t.variables!=="object")return;var c=":root{color-scheme:"+(t.appearance==="light"?"light":"dark")+";";for(var k in t.variables){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(t.variables[k]).replace(/[;{}<>]/g,"")+";";}s.textContent=c+"}"+b;}try{var m=/[#&]${THEME_FRAGMENT_KEY}=([^&]*)/.exec(location.hash);if(m){a(JSON.parse(decodeURIComponent(m[1])));history.replaceState(history.state,"",location.pathname+location.search);}}catch(e){}window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)}&&p&&p.styles)a({appearance:p.theme,variables:p.styles.variables});});document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,u;if(!l)return;try{u=new URL(l.getAttribute("href"),document.baseURI);}catch(x){return;}if(!/^https?:$/.test(u.protocol)||u.href.split("#")[0]===location.href.split("#")[0])return;if(window.parent!==window){e.preventDefault();window.parent.postMessage({jsonrpc:"2.0",id:"harpia-link-"+(++n),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:u.href,metaKey:e.metaKey,ctrlKey:e.ctrlKey}},"*");}else{l.setAttribute("target","_blank");l.setAttribute("rel","noopener");}},true);document.addEventListener("click",function(e){var t=e.composedPath()[0],l=t&&t.closest?t.closest("label,a[href],button,input,select,textarea"):null,c=l&&l.tagName==="LABEL"?l.control:null;if(e.isTrusted&&c&&document.activeElement!==c)c.focus({preventScroll:true});},true);if(window.parent!==window){if(P){${CONTAINED_SCROLL_INTO_VIEW}}var h,o,z=function(){var r=document.documentElement,v=Math.ceil(r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height);if(v===h)return;h=v;window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(SIZE_CHANGED_METHOD)},params:{height:v}},"*");};if(window.ResizeObserver){o=new ResizeObserver(z);o.observe(document.documentElement);}document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);z();});window.addEventListener("load",z);${openImageListener((message) => `window.parent.postMessage(${message},"*")`)}var K=[],B=[],C=${JSON.stringify(EVENT_CODE_SHORTCUT_KEYS)};window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(e.source===window.parent&&d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(SHORTCUTS_METHOD)}&&p&&Array.isArray(p.shortcuts)&&Array.isArray(p.blocked)){K=p.shortcuts;B=p.blocked;}});window.addEventListener("keydown",function(e){var t=e.composedPath()[0],c=e.code||"",l=e.key.toLowerCase(),x=/^[a-z]$/.test(l)?[l]:[l,!e.shiftKey||e.altKey?"":e.key==="{"?"[":e.key==="}"?"]":"",(e.key.length===1||e.key==="Dead")&&/^Key[A-Z]$/.test(c)?c.slice(3).toLowerCase():"",l==="+"&&!e.shiftKey&&!e.altKey&&!/^Digit/.test(c)?"":C.hasOwnProperty(c)?C[c]:""],f,m=function(s){return s&&s.metaKey===e.metaKey&&s.ctrlKey===e.ctrlKey&&s.shiftKey===e.shiftKey&&s.altKey===e.altKey&&x.indexOf(s.key)>-1;};if(!e.isTrusted||e.isComposing||e.getModifierState("AltGraph")&&!/^[a-z0-9]$/i.test(e.key)||t&&(t.isContentEditable||/^(?:INPUT|TEXTAREA|SELECT)$/.test(t.tagName))||!K.some(m)||B.some(m))return;f=function(v){window.removeEventListener("keydown",f);if(v!==e||e.defaultPrevented)return;e.preventDefault();window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(KEY_DOWN_METHOD)},params:{key:e.key,code:e.code,metaKey:e.metaKey,ctrlKey:e.ctrlKey,shiftKey:e.shiftKey,altKey:e.altKey,repeat:e.repeat}},"*");};window.addEventListener("keydown",f);setTimeout(function(){window.removeEventListener("keydown",f);});},true);}})();`;
+const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("harpia-theme"),n=0,P=/[#&]${CONTAIN_SCROLL_FRAGMENT_KEY}(?:&|$)/.test(location.hash);if(!s)return;var b=${JSON.stringify(BASE_CSS)};function a(t){if(!t||typeof t!=="object"||!t.variables||typeof t.variables!=="object")return;var c=":root{color-scheme:"+(t.appearance==="light"?"light":"dark")+";";for(var k in t.variables){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(t.variables[k]).replace(/[;{}<>]/g,"")+";";}s.textContent=c+"}"+b;}try{var m=/[#&]${THEME_FRAGMENT_KEY}=([^&]*)/.exec(location.hash);if(m){a(JSON.parse(decodeURIComponent(m[1])));history.replaceState(history.state,"",location.pathname+location.search);}}catch(e){}window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)}&&p&&p.styles)a({appearance:p.theme,variables:p.styles.variables});});document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,u;if(!l)return;try{u=new URL(l.getAttribute("href"),document.baseURI);}catch(x){return;}if(!/^https?:$/.test(u.protocol)||u.href.split("#")[0]===location.href.split("#")[0])return;if(window.parent!==window){e.preventDefault();window.parent.postMessage({jsonrpc:"2.0",id:"harpia-link-"+(++n),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:u.href,metaKey:e.metaKey,ctrlKey:e.ctrlKey}},"*");}else{l.setAttribute("target","_blank");l.setAttribute("rel","noopener");}},true);document.addEventListener("click",function(e){var t=e.composedPath()[0],l=t&&t.closest?t.closest("label,a[href],button,input,select,textarea"):null,c=l&&l.tagName==="LABEL"?l.control:null;if(e.isTrusted&&c&&document.activeElement!==c)c.focus({preventScroll:true});},true);if(window.parent!==window){if(P){${CONTAINED_SCROLL_INTO_VIEW}}${FRAME_CLIPBOARD_BRIDGE}var h,o,z=function(){var r=document.documentElement,v=Math.ceil(r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height);if(v===h)return;h=v;window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(SIZE_CHANGED_METHOD)},params:{height:v}},"*");};if(window.ResizeObserver){o=new ResizeObserver(z);o.observe(document.documentElement);}document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);z();});window.addEventListener("load",z);${openImageListener((message) => `window.parent.postMessage(${message},"*")`)}var K=[],B=[],C=${JSON.stringify(EVENT_CODE_SHORTCUT_KEYS)};window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(e.source===window.parent&&d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(SHORTCUTS_METHOD)}&&p&&Array.isArray(p.shortcuts)&&Array.isArray(p.blocked)){K=p.shortcuts;B=p.blocked;}});window.addEventListener("keydown",function(e){var t=e.composedPath()[0],c=e.code||"",l=e.key.toLowerCase(),x=/^[a-z]$/.test(l)?[l]:[l,!e.shiftKey||e.altKey?"":e.key==="{"?"[":e.key==="}"?"]":"",(e.key.length===1||e.key==="Dead")&&/^Key[A-Z]$/.test(c)?c.slice(3).toLowerCase():"",l==="+"&&!e.shiftKey&&!e.altKey&&!/^Digit/.test(c)?"":C.hasOwnProperty(c)?C[c]:""],f,m=function(s){return s&&s.metaKey===e.metaKey&&s.ctrlKey===e.ctrlKey&&s.shiftKey===e.shiftKey&&s.altKey===e.altKey&&x.indexOf(s.key)>-1;};if(!e.isTrusted||e.isComposing||e.getModifierState("AltGraph")&&!/^[a-z0-9]$/i.test(e.key)||t&&(t.isContentEditable||/^(?:INPUT|TEXTAREA|SELECT)$/.test(t.tagName))||!K.some(m)||B.some(m))return;f=function(v){window.removeEventListener("keydown",f);if(v!==e||e.defaultPrevented)return;e.preventDefault();window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(KEY_DOWN_METHOD)},params:{key:e.key,code:e.code,metaKey:e.metaKey,ctrlKey:e.ctrlKey,shiftKey:e.shiftKey,altKey:e.altKey,repeat:e.repeat}},"*");};window.addEventListener("keydown",f);setTimeout(function(){window.removeEventListener("keydown",f);});},true);}})();`;
 
 /**
  * A native WebView loads the render as its top page, where the bootstrap's frame bridge stays off.
  * Inject this there and read its messages with `readHtmlRenderImageRequest`.
  */
 export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `(function(){${openImageListener((message) => `window.ReactNativeWebView.postMessage(JSON.stringify(${message}))`)}})();true;`;
+
+/**
+ * Bridges `navigator.clipboard.writeText` and `navigator.clipboard.write` (plain-text flavor)
+ * from a native WebView to the mobile host via `ReactNativeWebView.postMessage`.
+ */
+export const HTML_RENDER_NATIVE_CLIPBOARD_SCRIPT = `(function(){if(window.__harpiaClipboard||!window.ReactNativeWebView)return;window.__harpiaClipboard=1;var p=Object.create(null),i=0;window.addEventListener("message",function(e){var d=e.data,r=d&&d.jsonrpc==="2.0"&&typeof d.id==="string"?p[d.id]:null;if(!r)return;clearTimeout(r.t);delete p[d.id];if(d.error)r.j(new DOMException(String(d.error.message||"Write permission denied."),"NotAllowedError"));else r.r();});function s(t){return new Promise(function(r,j){var id="harpia-clip-"+(++i);p[id]={r:r,j:j,t:setTimeout(function(){delete p[id];j(new DOMException("Write permission denied.","NotAllowedError"));},5000)};window.ReactNativeWebView.postMessage(JSON.stringify({jsonrpc:"2.0",id:id,method:${JSON.stringify(WRITE_CLIPBOARD_METHOD)},params:{text:t}}));});}function wt(t){return s(String(t));}function w(l){if(!l||typeof l[Symbol.iterator]!=="function")return Promise.reject(new TypeError("Clipboard items must be iterable."));var a=Array.from(l),first=a[0];if(!first||!Array.isArray(first.types))return Promise.reject(new DOMException("No copyable text found.","NotAllowedError"));var k=first.types.indexOf("text/plain")>-1?"text/plain":first.types.find(function(t){return t.indexOf("text/")===0;});if(!k)return Promise.reject(new DOMException("Only text clipboard writes are supported.","NotAllowedError"));return Promise.resolve(first.getType(k)).then(function(b){return b.text();}).then(s);}try{if(navigator.clipboard){navigator.clipboard.writeText=wt;navigator.clipboard.write=w;}else{Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:wt,write:w}});}}catch(e){}})();true;`;
 
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
 // the length of the document.
@@ -595,7 +669,7 @@ export interface FilePreviewScroll {
  * the doctype. A preview frame is an opaque origin, so only the page can report and restore its
  * scroll position across the reload that follows each workspace change.
  */
-export const FILE_PREVIEW_SCROLL_SCRIPT = `<script>(function(){var p=window.parent,f=0;if(p===window)return;addEventListener("scroll",function(){if(!f)f=requestAnimationFrame(function(){f=0;p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(FILE_PREVIEW_SCROLL_METHOD)},params:{x:scrollX,y:scrollY}},"*");});},{passive:true});addEventListener("message",function(e){var d=e.data,q=d&&d.params;if(e.source!==p||!d||d.jsonrpc!=="2.0"||d.method!==${JSON.stringify(FILE_PREVIEW_RESTORE_SCROLL_METHOD)}||!q||typeof q.x!=="number"||typeof q.y!=="number")return;scrollTo({left:q.x,top:q.y,behavior:"instant"});p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(FILE_PREVIEW_SCROLL_RESTORED_METHOD)}},"*");});})();</script>`;
+export const FILE_PREVIEW_SCROLL_SCRIPT = `<script>(function(){var p=window.parent,f=0;if(p===window)return;addEventListener("scroll",function(){if(!f)f=requestAnimationFrame(function(){f=0;p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(FILE_PREVIEW_SCROLL_METHOD)},params:{x:scrollX,y:scrollY}},"*");});},{passive:true});addEventListener("message",function(e){var d=e.data,q=d&&d.params;if(e.source!==p||!d||d.jsonrpc!=="2.0"||d.method!==${JSON.stringify(FILE_PREVIEW_RESTORE_SCROLL_METHOD)}||!q||typeof q.x!=="number"||typeof q.y!=="number")return;scrollTo({left:q.x,top:q.y,behavior:"instant"});p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(FILE_PREVIEW_SCROLL_RESTORED_METHOD)}},"*");});})();${FRAME_CLIPBOARD_BRIDGE}</script>`;
 
 export function readFilePreviewScroll(data: unknown): FilePreviewScroll | undefined {
   if (typeof data !== "object" || data === null) return undefined;

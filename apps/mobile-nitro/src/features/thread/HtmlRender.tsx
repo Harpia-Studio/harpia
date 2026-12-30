@@ -1,9 +1,12 @@
 import type { EnvironmentId, ThreadId } from "@harpia/contracts";
 import {
+  HTML_RENDER_NATIVE_CLIPBOARD_SCRIPT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  htmlRenderResult,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
+  readHtmlRenderClipboardWrite,
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@harpia/shared/htmlRender";
@@ -13,6 +16,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { refreshAssetUrl, useAssetUrlState } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -115,7 +119,11 @@ function HtmlRenderFrame(props: {
         opensLinksExternally
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
-        {...(props.nested ? { injectedScript: OVERFLOW_SCRIPT } : {})}
+        injectedScript={
+          props.nested
+            ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_CLIPBOARD_SCRIPT
+            : HTML_RENDER_NATIVE_CLIPBOARD_SCRIPT
+        }
         onAttach={(send) => {
           post.current = send;
           return () => {
@@ -130,6 +138,14 @@ function HtmlRenderFrame(props: {
         onLoadError={() => props.onLoadError?.()}
         onTerminate={restart}
         onMessage={(data) => {
+          try {
+            const clipboardRequest = readHtmlRenderClipboardWrite(JSON.parse(data));
+            if (clipboardRequest !== undefined && clipboardRequest.kind === "text") {
+              copyText(clipboardRequest.text);
+              post.current?.(htmlRenderResult(clipboardRequest.id));
+              return;
+            }
+          } catch {}
           const next = props.nested ? readOverflowMessage(data) : null;
           if (next !== null) setOverflow(next);
         }}

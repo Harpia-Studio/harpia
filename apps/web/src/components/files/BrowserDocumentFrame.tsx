@@ -13,6 +13,7 @@ import {
   readFilePreviewScroll,
   type HtmlRenderShortcut,
   htmlRenderShortcutsMessage,
+  HTML_RENDER_CLIPBOARD_PARAM,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
@@ -39,6 +40,7 @@ import {
 } from "react";
 import { isElectron } from "~/env";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
+import { handleHtmlRenderClipboardMessage } from "./htmlRenderClipboard";
 import type { PdfViewState } from "./PdfViewer";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -246,6 +248,13 @@ function FileDocument(props: {
   const reveal = (revision: FileDocumentRevision) =>
     requestAnimationFrame(() => requestAnimationFrame(() => setFrames(showRevision(revision))));
   const onFrameMessage = useEffectEvent((event: MessageEvent) => {
+    if (
+      shownFrame.current !== null &&
+      event.source === shownFrame.current.contentWindow &&
+      handleHtmlRenderClipboardMessage(shownFrame.current, event.data)
+    ) {
+      return;
+    }
     const position = readFilePreviewScroll(event.data);
     if (position !== undefined) {
       if (event.source === shownFrame.current?.contentWindow) scroll.current = position;
@@ -322,10 +331,20 @@ export function HtmlRenderDocument(props: {
   const theme = useHtmlRenderTheme();
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
   const frameRef = props.frameRef ?? internalFrameRef;
-  const [src] = useState(
-    () =>
-      `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
-  );
+  const [src] = useState(() => {
+    const base = props.src.split("#", 1)[0] ?? props.src;
+    let url = base;
+    if (!/^(?:blob|data):/i.test(base)) {
+      try {
+        const parsed = new URL(base, window.location.href);
+        parsed.searchParams.set(HTML_RENDER_CLIPBOARD_PARAM, "");
+        url = parsed.href;
+      } catch {
+        url = base;
+      }
+    }
+    return `${url}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`;
+  });
   const [loaded, setLoaded] = useState(false);
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   const postTheme = () => {
@@ -424,6 +443,7 @@ export function HtmlRenderDocument(props: {
       props.onContentHeight?.(height);
       return;
     }
+    if (handleHtmlRenderClipboardMessage(frame, event.data)) return;
     if (frame.ownerDocument.activeElement !== frame) return;
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.

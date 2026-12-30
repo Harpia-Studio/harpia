@@ -339,4 +339,61 @@ describe("BrowserDocumentFrame", () => {
       "the next revision was uncovered before it took the reader's position",
     ).toContain(1200);
   });
+
+  it("bridges clipboard write and writeText from a sandboxed HTML render on user click", async () => {
+    const reported: Array<string> = [];
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener(
+      "message",
+      (event) => {
+        if (typeof event.data?.testStatus === "string") reported.push(event.data.testStatus);
+      },
+      { signal: listener.signal },
+    );
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body>
+      <button id="copy-rich">Copy rich</button>
+      <button id="copy-text">Copy text</button>
+      <script>
+        navigator.clipboard.writeText("unsolicited").then(
+          () => parent.postMessage({ testStatus: "unsolicited-allowed" }, "*"),
+          () => parent.postMessage({ testStatus: "unsolicited-rejected" }, "*"),
+        );
+        document.getElementById("copy-rich").addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.write([
+              new ClipboardItem({
+                "text/html": new Blob(["<b>hello</b>"], { type: "text/html" }),
+                "text/plain": new Blob(["hello"], { type: "text/plain" }),
+              }),
+            ]);
+            parent.postMessage({ testStatus: "copied-rich" }, "*");
+          } catch (error) {
+            parent.postMessage({ testStatus: "failed-rich:" + String(error) }, "*");
+          }
+        });
+        document.getElementById("copy-text").addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText("plain-copy");
+            parent.postMessage({ testStatus: "copied-text" }, "*");
+          } catch (error) {
+            parent.postMessage({ testStatus: "failed-text:" + String(error) }, "*");
+          }
+        });
+      </script>
+    </body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+
+    await using screen = await render(<HtmlRenderDocument src={src} title="Clipboard" />);
+    const frame = page.frameLocator(screen.getByTitle("Clipboard"));
+
+    await vi.waitFor(() => expect(reported).toContain("unsolicited-rejected"));
+
+    await frame.getByRole("button", { name: "Copy rich" }).click();
+    await vi.waitFor(() => expect(reported).toContain("copied-rich"));
+
+    await frame.getByRole("button", { name: "Copy text" }).click();
+    await vi.waitFor(() => expect(reported).toContain("copied-text"));
+  });
 });

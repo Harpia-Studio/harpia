@@ -14,6 +14,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { observeResize } from "~/lib/observeResize";
+import { handleHtmlRenderClipboardMessage } from "../files/htmlRenderClipboard";
 
 /**
  * A visual the agent published, as the guest sees it. The server sends it with a sandbox CSP and
@@ -63,6 +64,7 @@ export function GuestHtmlRender({
         setContentHeight(height);
         return;
       }
+      if (handleHtmlRenderClipboardMessage(frame, event.data)) return;
       // Only while the reader is using this frame, so a page cannot open links on its own.
       const link = readHtmlRenderLinkRequest(event.data);
       if (
