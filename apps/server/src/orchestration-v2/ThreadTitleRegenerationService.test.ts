@@ -4,6 +4,7 @@ import {
   CommandId,
   type ChatAttachment,
   EventId,
+  IssueTrackerKind,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -599,5 +600,98 @@ describe("ThreadTitleRegenerationService", () => {
         assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
       }).pipe(Effect.provide(harness.layer));
     }),
+  );
+
+  it.effect(
+    "titles a thread with the Linear task name for one task and an AI summary for multiple tasks",
+    () =>
+      Effect.gen(function* () {
+        const harness = makeHarness({
+          generateTitle: () =>
+            Effect.succeed({ title: "BID-2408, BID-2410 - Bank PIN and dropdown updates" }),
+        });
+        yield* Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+          const threadId = yield* createThread({
+            command: "command:title:linear:create",
+            thread: "thread:title:linear",
+            worktreePath: "/repo/wt",
+          });
+
+          // Linking a single Linear task uses only the task title (no BID-XXXX prefix).
+          yield* threads.dispatch({
+            type: "thread.issue.link",
+            commandId: CommandId.make("command:title:linear:link-1"),
+            threadId,
+            tracker: IssueTrackerKind.make("linear"),
+            host: "linear.app",
+            scope: "bidchex",
+            key: "BID-2410",
+            projectId,
+            url: "https://linear.app/bidchex/issue/BID-2410",
+            displayKey: "BID-2410",
+            title: "Recent drop down changes",
+            source: "manual",
+          });
+          let projection = yield* threads.getThreadProjection(threadId);
+          assert.equal(projection.thread.title, "Recent drop down changes");
+          assert.isNull(projection.thread.titleRegeneration ?? null);
+
+          // Linking a second Linear task immediately sets a combined fallback and queues AI summary.
+          const linkSecondId = CommandId.make("command:title:linear:link-2");
+          yield* threads.dispatch({
+            type: "thread.issue.link",
+            commandId: linkSecondId,
+            threadId,
+            tracker: IssueTrackerKind.make("linear"),
+            host: "linear.app",
+            scope: "bidchex",
+            key: "BID-2408",
+            projectId,
+            url: "https://linear.app/bidchex/issue/BID-2408",
+            displayKey: "BID-2408",
+            title: "PIN for bank verification",
+            source: "manual",
+          });
+          projection = yield* threads.getThreadProjection(threadId);
+          assert.equal(
+            projection.thread.title,
+            "Recent drop down changes & PIN for bank verification",
+          );
+          assert.equal(projection.thread.titleRegeneration?.requestId, linkSecondId);
+
+          yield* titleRegeneration.execute({
+            threadId,
+            requestId: linkSecondId,
+            kind: { type: "linear-issues" },
+          });
+          projection = yield* threads.getThreadProjection(threadId);
+          assert.equal(projection.thread.title, "Bank PIN and dropdown updates");
+          assert.isNull(projection.thread.titleRegeneration ?? null);
+          assert.include(
+            harness.generateThreadTitle.mock.calls[0]?.[0]?.message ?? "",
+            "Recent drop down changes",
+          );
+          assert.include(
+            harness.generateThreadTitle.mock.calls[0]?.[0]?.message ?? "",
+            "PIN for bank verification",
+          );
+
+          // Unlinking back to a single Linear task restores that task's exact title.
+          yield* threads.dispatch({
+            type: "thread.issue.unlink",
+            commandId: CommandId.make("command:title:linear:unlink-1"),
+            threadId,
+            tracker: IssueTrackerKind.make("linear"),
+            host: "linear.app",
+            scope: "bidchex",
+            key: "BID-2410",
+          });
+          projection = yield* threads.getThreadProjection(threadId);
+          assert.equal(projection.thread.title, "PIN for bank verification");
+          assert.isNull(projection.thread.titleRegeneration ?? null);
+        }).pipe(Effect.provide(harness.layer));
+      }),
   );
 });

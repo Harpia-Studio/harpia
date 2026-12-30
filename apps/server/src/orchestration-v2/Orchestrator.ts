@@ -138,6 +138,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
+import {
+  fallbackLinearSummary,
+  formatMultiLinearThreadTitle,
+  formatSingleLinearThreadTitle,
+  linearIssuesOf,
+} from "./linearThreadTitle.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
   isCheckpointRestoreIsolated,
@@ -865,7 +871,8 @@ function pendingThreadTitleGenerationEffect(
   threadId: ThreadId,
   kind:
     | { readonly type: "initial"; readonly messageId: MessageId }
-    | { readonly type: "regenerate" },
+    | { readonly type: "regenerate" }
+    | { readonly type: "linear-issues" },
 ): PendingOrchestrationEffectV2 {
   return {
     id: `effect:${commandId}:thread-title.generate`,
@@ -883,6 +890,7 @@ function hasTitleSetBeforeFirstMessage(
   titleSeed: string | undefined,
 ): boolean {
   if (thread.titleRenamed === true) return true;
+  if (linearIssuesOf(thread.issues).length > 0) return true;
   const title = thread.title.trim();
   return (
     thread.forkedFrom === null &&
@@ -6142,14 +6150,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.issue.unlink": {
           const links = thread.issues ?? [];
           const existing = links.find((link) => threadIssueKeysEqual(link, command));
+          let nextIssues: typeof links;
           if (command.type === "thread.issue.unlink") {
             if (!existing) return thread;
-            return { ...thread, issues: links.filter((link) => link !== existing), updatedAt: now };
-          }
-          if (existing) return thread;
-          return {
-            ...thread,
-            issues: [
+            nextIssues = links.filter((link) => link !== existing);
+          } else {
+            if (existing) return thread;
+            nextIssues = [
               ...links,
               {
                 tracker: command.tracker,
@@ -6163,7 +6170,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 source: command.source,
                 linkedAt: DateTime.formatIso(now),
               },
-            ],
+            ];
+          }
+          const linearChanged =
+            command.type === "thread.issue.unlink"
+              ? existing?.tracker === "linear"
+              : command.tracker === "linear";
+          const nextLinearIssues = linearIssuesOf(nextIssues);
+          const linearTitlePatch =
+            !linearChanged || nextLinearIssues.length === 0
+              ? {}
+              : nextLinearIssues.length === 1
+                ? {
+                    title: formatSingleLinearThreadTitle(nextLinearIssues[0]!),
+                    titleRenamed: false,
+                    titleRegeneration: null,
+                  }
+                : {
+                    title: formatMultiLinearThreadTitle(
+                      nextLinearIssues,
+                      fallbackLinearSummary(nextLinearIssues),
+                    ),
+                    titleRenamed: false,
+                    titleRegeneration: { requestId: command.commandId, startedAt: now },
+                  };
+          return {
+            ...thread,
+            ...linearTitlePatch,
+            issues: nextIssues,
             updatedAt: now,
           };
         }
@@ -6511,7 +6545,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Queued even while no session is live: it runs after any in-flight turn start publishes one.
     if (
       (command.type === "thread.metadata.update" ||
-        command.type === "thread.title.regeneration.complete") &&
+        command.type === "thread.title.regeneration.complete" ||
+        command.type === "thread.issue.link" ||
+        command.type === "thread.issue.unlink") &&
       updatedThread.title !== thread.title
     ) {
       yield* Ref.update(effects, (existing) => [
@@ -6522,6 +6558,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           request: { type: "provider-session.apply-thread-title", title: updatedThread.title },
         } satisfies PendingOrchestrationEffectV2,
+      ]);
+    }
+
+    if (
+      (command.type === "thread.issue.link" || command.type === "thread.issue.unlink") &&
+      updatedThread.titleRegeneration?.requestId === command.commandId
+    ) {
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        pendingThreadTitleGenerationEffect(command.commandId, command.threadId, {
+          type: "linear-issues",
+        }),
       ]);
     }
 
@@ -8688,6 +8736,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (command.createdBy === "user" &&
           // A draft opened by `/compact` is titled after it, so only a chosen title stays here.
           projection.thread.titleRenamed !== true &&
+          linearIssuesOf(projection.thread.issues).length === 0 &&
           (yield* onlyMaintenanceHistory)))
     ) {
       const now = yield* DateTime.now;

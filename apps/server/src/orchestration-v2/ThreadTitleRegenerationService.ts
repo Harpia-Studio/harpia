@@ -29,6 +29,13 @@ import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 import { formatThreadTitleContext } from "@harpia/provider-core/server/threadTitleContext";
+import {
+  formatLinearIssuesPromptContext,
+  formatMultiLinearThreadTitle,
+  formatSingleLinearThreadTitle,
+  linearIssuesOf,
+  multiLinearTitleInstructions,
+} from "./linearThreadTitle.ts";
 
 export class ThreadTitleRegenerationService extends Context.Service<
   ThreadTitleRegenerationService,
@@ -38,7 +45,8 @@ export class ThreadTitleRegenerationService extends Context.Service<
       readonly requestId: CommandId;
       readonly kind:
         | { readonly type: "initial"; readonly messageId: MessageId }
-        | { readonly type: "regenerate" };
+        | { readonly type: "regenerate" }
+        | { readonly type: "linear-issues" };
     }) => Effect.Effect<
       void,
       | OrchestratorV2Error
@@ -90,7 +98,7 @@ const make = Effect.gen(function* () {
   const complete = (input: {
     readonly threadId: ThreadId;
     readonly requestId: CommandId;
-    readonly kind: { readonly type: "initial" | "regenerate" };
+    readonly kind: { readonly type: "initial" | "regenerate" | "linear-issues" };
     readonly outcome: Outcome;
   }) =>
     threads
@@ -170,6 +178,14 @@ const make = Effect.gen(function* () {
         return { status: "stale" as const };
       }
 
+      const linearIssues = linearIssuesOf(projection.thread.issues);
+      if (linearIssues.length === 1) {
+        const singleTitle = formatSingleLinearThreadTitle(linearIssues[0]!);
+        return singleTitle === projection.thread.title.trim()
+          ? { status: "unchanged" as const }
+          : { status: "renamed" as const, title: singleTitle };
+      }
+
       const project = yield* projects.get(projection.thread.projectId);
       if (Option.isNone(project)) {
         return { status: "failed" as const, message: "This thread's project no longer exists." };
@@ -205,7 +221,9 @@ const make = Effect.gen(function* () {
               : Effect.fail(error),
         }),
       );
+      const hasMultipleLinearIssues = linearIssues.length >= 2;
       if (
+        !hasMultipleLinearIssues &&
         context.message.length === 0 &&
         context.attachments.length === 0 &&
         inherited === undefined
@@ -224,22 +242,37 @@ const make = Effect.gen(function* () {
       const worktreeExists =
         worktreePath !== null &&
         (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
+      const linearContext = hasMultipleLinearIssues
+        ? formatLinearIssuesPromptContext(linearIssues)
+        : undefined;
+      const promptMessage =
+        linearContext === undefined
+          ? context.message
+          : context.message.length > 0
+            ? `${linearContext}\n\n${context.message}`
+            : linearContext;
       const result = yield* textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
-        message: context.message,
+        message: promptMessage,
         projectTitle: project.value.title,
         attachments: context.attachments,
         ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
         ...(inherited === undefined ? {} : { forkSource: inherited }),
-        instructions: settings.threadTitleInstructions,
+        instructions: hasMultipleLinearIssues
+          ? multiLinearTitleInstructions(settings.threadTitleInstructions)
+          : settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
         projectId: projection.thread.projectId,
       });
       const generatedTitle = result.title.trim();
+      const finalTitle = hasMultipleLinearIssues
+        ? formatMultiLinearThreadTitle(linearIssues, generatedTitle)
+        : result.title;
       return generatedTitle === "New thread" ||
-        (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
+        ((input.kind.type === "regenerate" || input.kind.type === "linear-issues") &&
+          finalTitle.trim() === projection.thread.title.trim())
         ? { status: "unchanged" as const }
-        : { status: "renamed" as const, title: result.title };
+        : { status: "renamed" as const, title: finalTitle };
     }).pipe(
       Effect.retry({
         times: input.kind.type === "initial" ? 2 : 0,
