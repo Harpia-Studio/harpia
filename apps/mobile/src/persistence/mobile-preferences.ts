@@ -146,6 +146,12 @@ export interface Preferences {
   readonly liveActivitiesEnabled?: boolean;
   /** Push only approvals, questions and failures; finished turns stay quiet. */
   readonly notificationsOnlyWhenNeeded?: boolean;
+  /** Deliver local notifications over connected environment sockets (works without Harpia Connect). */
+  readonly localNotificationsEnabled?: boolean;
+  /** Keep an Android foreground monitor active for direct-connection background alerts. */
+  readonly backgroundMonitorEnabled?: boolean;
+  /** User dismissed the one-tap Home notification permission prompt. */
+  readonly notificationPromptDismissed?: boolean;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -271,6 +277,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
     notificationsOnlyWhenNeeded?: boolean;
+    localNotificationsEnabled?: boolean;
+    backgroundMonitorEnabled?: boolean;
+    notificationPromptDismissed?: boolean;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
@@ -366,6 +375,15 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
     preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;
+  }
+  if (typeof parsed.localNotificationsEnabled === "boolean") {
+    preferences.localNotificationsEnabled = parsed.localNotificationsEnabled;
+  }
+  if (typeof parsed.backgroundMonitorEnabled === "boolean") {
+    preferences.backgroundMonitorEnabled = parsed.backgroundMonitorEnabled;
+  }
+  if (typeof parsed.notificationPromptDismissed === "boolean") {
+    preferences.notificationPromptDismissed = parsed.notificationPromptDismissed;
   }
   if (
     typeof parsed.themeId === "string" &&

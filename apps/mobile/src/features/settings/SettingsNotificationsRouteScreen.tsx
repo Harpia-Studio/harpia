@@ -13,6 +13,7 @@ import { serverEnvironment } from "../../state/server";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAuth } from "@clerk/expo";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import * as Haptics from "expo-haptics";
 import * as Notifications from "expo-notifications";
 import { useNavigation } from "@react-navigation/native";
 import * as Cause from "effect/Cause";
@@ -25,7 +26,6 @@ import { Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { m as resolveMessage } from "../../i18n/messages";
 
-import { AppText as Text } from "../../components/ui/AppText";
 import {
   createEnvironmentCommand,
   isAtomCommandInterrupted,
@@ -37,12 +37,19 @@ import {
 import { supportsAgentAwarenessPush } from "../agent-awareness/capabilities";
 import {
   openAndroidLiveUpdateSettings,
+  supportsAndroidBackgroundMonitor,
   supportsAndroidLiveUpdateSettings,
 } from "../agent-awareness/androidNotifications";
 import {
   LiveActivityEnvironmentUpdateError,
   setLiveActivityUpdatesEnabled,
 } from "../agent-awareness/liveActivityPreferences";
+import {
+  getLocalMonitorRunningSnapshot,
+  refreshLocalNotificationsPermission,
+  sendLocalTestNotification,
+  subscribeLocalMonitorStatus,
+} from "../agent-awareness/localThreadNotifications";
 import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
 import {
   agentAwarenessNotificationsReady,
@@ -140,7 +147,7 @@ function canManageConnect(
 type NotificationStatus = "checking" | "enabled" | "disabled" | "unsupported";
 type LiveActivityStatus = "checking" | "enabled" | "disabled" | "signed-out" | "linking";
 
-const notificationStatusAtom = makePermissionStatusAtom<NotificationStatus>({
+export const notificationStatusAtom = makePermissionStatusAtom<NotificationStatus>({
   label: "mobile:notification-permission",
   initial: "checking",
   read: async () => {
@@ -150,6 +157,7 @@ const notificationStatusAtom = makePermissionStatusAtom<NotificationStatus>({
       reportAtomCommandResult(result, { label: "notification permission refresh" });
       return "disabled";
     }
+    void refreshLocalNotificationsPermission();
     return result.value.granted ? "enabled" : "disabled";
   },
 });
@@ -189,27 +197,235 @@ function useNotificationsReady(): boolean {
   );
 }
 
-export function SettingsNotificationsRouteScreen() {
-  const gt = useGT();
-  if (!hasCloudPublicConfig()) {
-    return (
-      <SettingsScreen title={gt`Notifications`}>
-        <ScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerClassName="px-5 pt-4"
-        >
-          <Text className="text-base text-foreground-muted">
-            {gt`Notifications require ${{ product: "Harpia Connect" }} in this app build.`}
-          </Text>
-        </ScrollView>
-      </SettingsScreen>
-    );
-  }
-
-  return <ConfiguredSettingsNotificationsRouteScreen />;
+function useLocalMonitorRunning(): boolean {
+  return useSyncExternalStore(
+    subscribeLocalMonitorStatus,
+    getLocalMonitorRunningSnapshot,
+    () => false,
+  );
 }
 
-function ConfiguredSettingsNotificationsRouteScreen() {
+export function SettingsNotificationsRouteScreen() {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const cloudConfigured = hasCloudPublicConfig();
+
+  return (
+    <SettingsScreen title={gt`Notifications`}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        showsVerticalScrollIndicator={false}
+        className="flex-1"
+        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerStyle={{
+          paddingBottom: Math.max(insets.bottom, 18) + 18,
+        }}
+      >
+        <DirectNotificationsSection cloudConfigured={cloudConfigured} />
+        {cloudConfigured ? <CloudPushNotificationsSection /> : null}
+      </ScrollView>
+    </SettingsScreen>
+  );
+}
+
+function DirectNotificationsSection(props: { readonly cloudConfigured: boolean }) {
+  const gt = useGT();
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const notificationStatus = useAtomValue(notificationStatusAtom);
+  const setNotificationStatus = useAtomSet(notificationStatusAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const monitorRunning = useLocalMonitorRunning();
+  const [testing, setTesting] = useState(false);
+  const [savingOnlyWhenNeeded, setSavingOnlyWhenNeeded] = useState(false);
+
+  const preferencesReady = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
+  const localEnabled =
+    AsyncResult.isSuccess(preferencesResult) &&
+    preferencesResult.value.localNotificationsEnabled !== false;
+  const backgroundMonitorEnabled =
+    AsyncResult.isSuccess(preferencesResult) &&
+    preferencesResult.value.backgroundMonitorEnabled !== false;
+  const notificationsOnlyWhenNeeded =
+    AsyncResult.isSuccess(preferencesResult) &&
+    preferencesResult.value.notificationsOnlyWhenNeeded === true;
+  const supportsMonitor = Platform.OS === "android" && supportsAndroidBackgroundMonitor();
+
+  const requestSystemPermission = async (): Promise<boolean> => {
+    const result = await settleAsyncResult(() =>
+      runtime.runPromiseExit(requestAgentNotificationPermission),
+    );
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        Dialog.alert(
+          gt`Notifications unavailable`,
+          error instanceof Error
+            ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
+            : gt`Could not request notification permission.`,
+        );
+      }
+      return false;
+    }
+    if (result.value.type === "granted") {
+      setNotificationStatus("enabled");
+      await refreshLocalNotificationsPermission();
+      return true;
+    }
+    if (result.value.type === "unsupported") {
+      setNotificationStatus("unsupported");
+      Dialog.alert(
+        gt`Notifications unavailable`,
+        gt`Agent notifications are unavailable on this platform.`,
+      );
+      return false;
+    }
+    setNotificationStatus("disabled");
+    if (result.value.canAskAgain) {
+      Dialog.alert(gt`Notifications disabled`, gt`Notifications were not enabled.`);
+      return false;
+    }
+    Dialog.alert(
+      gt`Notifications disabled`,
+      gt`Notifications were denied for this app. Open Settings to enable them.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        { text: gt`Open Settings`, onPress: () => void Linking.openSettings() },
+      ],
+    );
+    return false;
+  };
+
+  const handleLocalAlertsToggle = async (enabled: boolean) => {
+    void Haptics.selectionAsync();
+    if (!enabled) {
+      await savePreferences({ localNotificationsEnabled: false });
+      return;
+    }
+    const granted = notificationStatus === "enabled" || (await requestSystemPermission());
+    if (!granted) return;
+    await savePreferences({ localNotificationsEnabled: true });
+    await refreshLocalNotificationsPermission();
+  };
+
+  const handleOnlyWhenNeededChange = async (value: boolean) => {
+    void Haptics.selectionAsync();
+    setSavingOnlyWhenNeeded(true);
+    const saved = await savePreferences({ notificationsOnlyWhenNeeded: value });
+    if (saved._tag === "Success" && props.cloudConfigured) {
+      await runtime.runPromiseExit(
+        updateAgentAwarenessRegistrationPreferences({ notificationsOnlyWhenNeeded: value }),
+      );
+    }
+    setSavingOnlyWhenNeeded(false);
+  };
+
+  const handleBackgroundMonitorToggle = async (enabled: boolean) => {
+    void Haptics.selectionAsync();
+    if (enabled && notificationStatus !== "enabled") {
+      const granted = await requestSystemPermission();
+      if (!granted) return;
+    }
+    await savePreferences({
+      backgroundMonitorEnabled: enabled,
+      ...(enabled ? { localNotificationsEnabled: true } : {}),
+    });
+    await refreshLocalNotificationsPermission();
+  };
+
+  const handleSendTest = async () => {
+    if (testing) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setTesting(true);
+    const result = await sendLocalTestNotification();
+    setTesting(false);
+    if (result.ok) {
+      setNotificationStatus("enabled");
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      return;
+    }
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+    if (result.reason === "denied") {
+      setNotificationStatus("disabled");
+      Dialog.alert(
+        gt`Notifications disabled`,
+        gt`Allow notifications for ${{ product: "Harpia" }} in system Settings to receive agent alerts.`,
+        [
+          { text: gt`Cancel`, style: "cancel" },
+          { text: gt`Open Settings`, onPress: () => void Linking.openSettings() },
+        ],
+      );
+      return;
+    }
+    Dialog.alert(gt`Could not send test notification`, result.detail);
+  };
+
+  const alertsActive = notificationStatus === "enabled" && localEnabled;
+
+  return (
+    <SettingsSection title={gt`Agent alerts`}>
+      <SettingsSwitchRow
+        icon="bell.badge"
+        label={gt`Agent notifications`}
+        subtitle={
+          notificationStatus === "disabled"
+            ? gt`System permission is off. Turn on to allow alerts over Tailscale, LAN, or Connect.`
+            : gt`Alert when an agent needs approval, asks a question, fails, or finishes.`
+        }
+        disabled={notificationStatus === "checking" || notificationStatus === "unsupported"}
+        value={alertsActive}
+        onValueChange={(value) => void handleLocalAlertsToggle(value)}
+      />
+      <SettingsSwitchRow
+        icon="person.badge.clock"
+        label={gt`Only when a thread needs you`}
+        subtitle={gt`Approvals, questions and failures. Finished turns stay quiet.`}
+        disabled={!preferencesReady || savingOnlyWhenNeeded}
+        value={notificationsOnlyWhenNeeded}
+        onValueChange={(value) => void handleOnlyWhenNeededChange(value)}
+      />
+      {supportsMonitor ? (
+        <SettingsSwitchRow
+          icon="bolt.circle"
+          label={gt`Background monitoring`}
+          subtitle={
+            monitorRunning
+              ? gt`Running: keeps direct connections alive and shows live status in your shade.`
+              : gt`Keeps Tailscale and LAN connections alive in the background so alerts arrive while locked.`
+          }
+          disabled={!preferencesReady || notificationStatus === "checking"}
+          value={alertsActive && backgroundMonitorEnabled}
+          onValueChange={(value) => void handleBackgroundMonitorToggle(value)}
+        />
+      ) : null}
+      <SettingsRow
+        icon="bell.badge"
+        label={testing ? gt`Sending test notification…` : gt`Send test notification`}
+        value={gt`Verifies permission, sound, and tap-to-open right now.`}
+        valuePosition="below"
+        disabled={testing}
+        onPress={() => void handleSendTest()}
+      />
+      {supportsAndroidLiveUpdateSettings() ? (
+        <SettingsRow
+          icon="slider.horizontal.3"
+          label={gt`Live Update Settings`}
+          value={gt`Promote ongoing agent status to the status bar chip on Android 16+.`}
+          valuePosition="below"
+          onPress={() => {
+            void openAndroidLiveUpdateSettings().catch(() => {
+              Dialog.alert(
+                gt`Couldn't open Settings`,
+                gt`Open Android Settings, select ${{ product: "Harpia" }}, then enable Live Updates in Notifications.`,
+              );
+            });
+          }}
+        />
+      ) : null}
+    </SettingsSection>
+  );
+}
+
+function CloudPushNotificationsSection() {
   const gt = useGT();
   const m = useMessages();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
@@ -217,16 +433,13 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   const agentAwarenessPlatform = resolveAgentAwarenessPlatformPresentation(Platform.OS, m);
   const agentAwarenessSubtitle =
     Platform.OS === "android" && !agentAwarenessPushAvailable
-      ? gt`Install a newer app build to enable notifications`
+      ? gt`Install a newer app build to enable cloud push`
       : agentAwarenessPlatform.subtitle;
-  const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const { getToken, isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const { savedConnectionsById } = useSavedRemoteConnections();
   const notificationStatus = useAtomValue(notificationStatusAtom);
   const setNotificationStatus = useAtomSet(notificationStatusAtom);
-  // A write in progress or a failed one shows its own status until the auth or
-  // preference state it was based on changes.
   const [liveActivityOverride, setLiveActivityOverride] = useState<{
     readonly status: LiveActivityStatus;
     readonly basis: LiveActivityBasis;
@@ -247,12 +460,6 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   const liveActivitiesPreferenceEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.liveActivitiesEnabled !== false
     : true;
-  const savePreferences = useAtomCommand(saveMobilePreferences);
-  const [savingOnlyWhenNeeded, setSavingOnlyWhenNeeded] = useState(false);
-  const preferencesReady = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
-  const notificationsOnlyWhenNeeded =
-    AsyncResult.isSuccess(preferencesResult) &&
-    preferencesResult.value.notificationsOnlyWhenNeeded === true;
   const canClearLiveActivitiesPreference =
     AsyncResult.isSuccess(preferencesResult) &&
     preferencesResult.value.liveActivitiesEnabled !== false;
@@ -284,10 +491,11 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     }
     if (result.value.type === "granted") {
       setNotificationStatus("enabled");
+      await refreshLocalNotificationsPermission();
       if (!agentAwarenessNotificationsReady()) {
         Dialog.alert(
-          gt`Couldn't finish enabling notifications`,
-          gt`Notification access was granted, but this device could not be registered with ${{ product: "Harpia Connect" }}. Notifications will start once registration succeeds.`,
+          gt`Couldn't finish enabling cloud push`,
+          gt`Notification access was granted, but this device could not be registered with ${{ product: "Harpia Connect" }}. Local alerts will still work while connected.`,
         );
       }
       return;
@@ -315,27 +523,10 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     );
   };
 
-  const handleOnlyWhenNeededChange = async (value: boolean) => {
-    setSavingOnlyWhenNeeded(true);
-    const saved = await savePreferences({ notificationsOnlyWhenNeeded: value });
-    if (saved._tag === "Success") {
-      const registered = await runtime.runPromiseExit(
-        updateAgentAwarenessRegistrationPreferences({ notificationsOnlyWhenNeeded: value }),
-      );
-      if (Exit.isFailure(registered) && !Cause.hasInterruptsOnly(registered.cause)) {
-        Dialog.alert(
-          gt`Couldn't update notifications`,
-          gt`Your choice is saved, but this device could not reach ${{ product: "Harpia Connect" }}. It will apply the next time you open the app.`,
-        );
-      }
-    }
-    setSavingOnlyWhenNeeded(false);
-  };
-
   const promptSignIn = () => {
     Dialog.alert(
       gt`Sign in to ${{ product: "Harpia Connect" }}`,
-      gt`Live Activity updates require ${{ product: "Harpia Connect" }} so relay can deliver updates to this device.`,
+      gt`Cloud push updates require ${{ product: "Harpia Connect" }} so relay can deliver updates while the app is closed.`,
       [
         { text: gt`Cancel`, style: "cancel" },
         {
@@ -381,6 +572,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         return;
       }
       setNotificationStatus("enabled");
+      await refreshLocalNotificationsPermission();
     }
     const tokenResult = await settlePromise(() => getToken(resolveRelayClerkTokenOptions()));
     if (tokenResult._tag === "Failure") {
@@ -438,7 +630,6 @@ function ConfiguredSettingsNotificationsRouteScreen() {
 
     refreshManagedRelayEnvironments();
     setLiveActivityStatus("enabled");
-    // Environment linking can precede device registration; only registered devices can receive Live Activities.
     if (updateResult.value) {
       Dialog.alert(
         gt`Some environments need an update`,
@@ -546,7 +737,6 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     return true;
   }
 
-  // Both writers settle their own failures, so awaiting them never throws.
   const handleLiveActivitiesChange = async (enabled: boolean) => {
     if (liveActivityWriteInFlight.current) return;
     if (!enabled) {
@@ -568,95 +758,55 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   };
 
   return (
-    <SettingsScreen title={gt`Notifications`}>
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        showsVerticalScrollIndicator={false}
-        className="flex-1"
-        contentContainerClassName="gap-6 px-5 pt-4"
-        contentContainerStyle={{
-          paddingBottom: Math.max(insets.bottom, 18) + 18,
-        }}
-      >
-        <SettingsSection title={gt`Agent activity`}>
-          <SettingsSwitchRow
-            icon="bell.badge"
-            label={gt`Device Notifications`}
-            disabled={
-              !agentAwarenessPlatform.supported ||
-              !agentAwarenessPushAvailable ||
-              notificationStatus === "checking" ||
-              notificationStatus === "unsupported"
-            }
-            subtitle={agentAwarenessSubtitle}
-            value={
-              agentAwarenessPushAvailable && notificationStatus === "enabled" && notificationsReady
-            }
-            onValueChange={handleDeviceNotificationsChange}
-          />
-          <SettingsSwitchRow
-            icon="person.badge.clock"
-            label={gt`Only when a thread needs you`}
-            subtitle={gt`Approvals, questions and failures. Finished turns stay quiet.`}
-            disabled={
-              !agentAwarenessPlatform.supported ||
-              !agentAwarenessPushAvailable ||
-              !preferencesReady ||
-              savingOnlyWhenNeeded
-            }
-            value={notificationsOnlyWhenNeeded}
-            onValueChange={(value) => void handleOnlyWhenNeededChange(value)}
-          />
-          <SettingsSwitchRow
-            disabled={
-              !agentAwarenessPlatform.supported ||
-              !agentAwarenessPushAvailable ||
-              !isLoaded ||
-              liveActivityStatus === "checking" ||
-              liveActivityStatus === "linking"
-            }
-            icon="bolt.circle"
-            label={
-              Platform.OS === "android"
-                ? supportsAndroidLiveUpdateSettings()
-                  ? gt`Agent Live Updates`
-                  : gt`Ongoing Agent Activity`
-                : gt`Live Activity Updates`
-            }
-            subtitle={agentAwarenessSubtitle}
-            value={
-              agentAwarenessPushAvailable &&
-              (liveActivityStatus === "enabled" || liveActivityStatus === "linking") &&
-              deviceRegistered
-            }
-            onValueChange={(enabled) => void handleLiveActivitiesChange(enabled)}
-          />
-          {/* The switch reads off until this device registers, so it cannot turn a saved preference off. */}
-          {canClearLiveActivitiesPreference &&
-          (liveActivityStatus === "signed-out" ||
-            (liveActivityStatus === "enabled" && !deviceRegistered)) ? (
-            <SettingsRow
-              icon="bolt.circle"
-              label={gt`Turn off Live Activity preference`}
-              onPress={() => void handleLiveActivitiesChange(false)}
-            />
-          ) : null}
-          {supportsAndroidLiveUpdateSettings() ? (
-            <SettingsRow
-              icon="bolt.circle"
-              label={gt`Live Update Settings`}
-              onPress={() => {
-                void openAndroidLiveUpdateSettings().catch(() => {
-                  Dialog.alert(
-                    gt`Couldn't open Settings`,
-                    gt`Open Android Settings, select ${{ product: "Harpia" }}, then enable Live Updates in Notifications.`,
-                  );
-                });
-              }}
-            />
-          ) : null}
-        </SettingsSection>
-      </ScrollView>
-    </SettingsScreen>
+    <SettingsSection title={gt`${{ product: "Harpia Connect" }} push`}>
+      <SettingsSwitchRow
+        icon="cloud"
+        label={gt`Cloud Push Notifications`}
+        disabled={
+          !agentAwarenessPlatform.supported ||
+          !agentAwarenessPushAvailable ||
+          notificationStatus === "checking" ||
+          notificationStatus === "unsupported"
+        }
+        subtitle={agentAwarenessSubtitle}
+        value={
+          agentAwarenessPushAvailable && notificationStatus === "enabled" && notificationsReady
+        }
+        onValueChange={handleDeviceNotificationsChange}
+      />
+      <SettingsSwitchRow
+        disabled={
+          !agentAwarenessPlatform.supported ||
+          !agentAwarenessPushAvailable ||
+          !isLoaded ||
+          liveActivityStatus === "checking" ||
+          liveActivityStatus === "linking"
+        }
+        icon="bolt.circle"
+        label={
+          Platform.OS === "android"
+            ? supportsAndroidLiveUpdateSettings()
+              ? gt`Cloud Live Updates`
+              : gt`Cloud Ongoing Activity`
+            : gt`Live Activity Updates`
+        }
+        subtitle={agentAwarenessSubtitle}
+        value={
+          agentAwarenessPushAvailable &&
+          (liveActivityStatus === "enabled" || liveActivityStatus === "linking") &&
+          deviceRegistered
+        }
+        onValueChange={(enabled) => void handleLiveActivitiesChange(enabled)}
+      />
+      {canClearLiveActivitiesPreference &&
+      (liveActivityStatus === "signed-out" ||
+        (liveActivityStatus === "enabled" && !deviceRegistered)) ? (
+        <SettingsRow
+          icon="bolt.circle"
+          label={gt`Turn off Live Activity preference`}
+          onPress={() => void handleLiveActivitiesChange(false)}
+        />
+      ) : null}
+    </SettingsSection>
   );
 }

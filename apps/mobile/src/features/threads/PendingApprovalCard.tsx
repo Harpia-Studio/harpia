@@ -13,6 +13,7 @@ import {
   pushHooksApprovalRows,
 } from "@harpia/client-runtime/state/thread-requests";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
+import * as Haptics from "expo-haptics";
 import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
@@ -22,6 +23,7 @@ import type { PendingApproval } from "@harpia/client-runtime/work-log/thread-fee
 export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
   readonly approval: PendingApproval;
+  readonly totalCount?: number;
   readonly respondingApprovalId: RuntimeRequestId | null;
   readonly onRespond: (
     requestId: RuntimeRequestId,
@@ -48,11 +50,35 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const { pushHooks } = props.approval;
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
+  const totalCount = props.totalCount ?? 1;
+  const handleDecision = (decision: ProviderApprovalDecision) => {
+    if (decision === "decline") {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    } else {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    }
+    void props.onRespond(props.approval.requestId, decision);
+  };
+  const primaryRowOptions =
+    options.length === 2
+      ? options
+      : options.length === 3 && options[2]?.decision === "decline"
+        ? options.slice(0, 2)
+        : null;
+  const trailingOptions =
+    primaryRowOptions !== null ? options.slice(primaryRowOptions.length) : options;
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
-      <Text className="font-harpia-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
-        <T>Approval needed</T>
-      </Text>
+      <View className="flex-row items-center justify-between gap-2">
+        <Text className="font-harpia-bold text-2xs uppercase tracking-[1.1px] text-warning-foreground">
+          <T>Approval needed</T>
+        </Text>
+        {totalCount > 1 ? (
+          <Text className="font-harpia-semibold text-2xs tabular-nums text-foreground-muted">
+            {gt`1 of ${{ total: totalCount }}`}
+          </Text>
+        ) : null}
+      </View>
       <Text className="font-harpia-bold text-lg text-foreground">
         {pushHooks
           ? m(PUSH_HOOKS_APPROVAL_QUESTION)
@@ -123,7 +149,28 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
       ) : null}
       <View className="gap-2">
-        {options.map((option) => (
+        {primaryRowOptions !== null ? (
+          <View className="flex-row gap-2">
+            {primaryRowOptions.map((option) => (
+              <View key={option.decision} className="min-w-0 flex-1">
+                <Button
+                  label={option.label}
+                  tone={
+                    option.decision === "accept"
+                      ? "primary"
+                      : option.decision === "decline"
+                        ? "danger"
+                        : "secondary"
+                  }
+                  disabled={disabled || !props.canOperateThread}
+                  onPress={() => handleDecision(option.decision)}
+                  fullWidth
+                />
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {trailingOptions.map((option) => (
           <Button
             key={option.decision}
             label={option.label}
@@ -135,7 +182,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                   : "secondary"
             }
             disabled={disabled || !props.canOperateThread}
-            onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+            onPress={() => handleDecision(option.decision)}
             fullWidth
           />
         ))}

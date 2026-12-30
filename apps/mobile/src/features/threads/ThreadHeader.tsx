@@ -36,6 +36,10 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  readonly onSettle?: {
+    readonly settling: boolean;
+    readonly onPress: () => void;
+  } | null;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -50,6 +54,15 @@ export function ThreadHeader(props: {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
+  if (props.onSettle) {
+    actions.push({
+      accessibilityLabel: props.onSettle.settling ? gt`Settling thread` : gt`Settle thread`,
+      icon: "checkmark.circle",
+      disabled: props.onSettle.settling,
+      separateBackground: false,
+      onPress: props.onSettle.onPress,
+    });
+  }
   if (props.hasThreadCwd) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,

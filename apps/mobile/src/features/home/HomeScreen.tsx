@@ -3,7 +3,13 @@ import { useGT, useMessages } from "gt-react-native";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
+import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import * as Haptics from "expo-haptics";
+import { useRetryEnvironment } from "../connection/useRetryEnvironment";
+import { showLatestThreadRows } from "../../state/threads";
+import { computeHomePulse, type HomeQuickFilter } from "./home-attention";
+import { HomeAttentionDeck, HomeQuickFilterBar } from "./HomeAttentionDeck";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
@@ -339,10 +345,13 @@ export function HomeScreen(props: HomeScreenProps) {
   const listRef = useRef<LegendListRef>(null);
   const searchMode = threadsTab?.searchMode;
   const restoredOffset = threadsTab?.scrollOffset;
+  const hasSearchQuery = props.searchQuery.trim().length > 0;
+  const showPinnedFilterBar = !hasSearchQuery;
+  const listTopInset = Platform.OS === "ios" && !showPinnedFilterBar ? contentTopInset : 0;
   useSearchScrollRestoration(searchMode, () => {
     if (restoredOffset === undefined) return;
     void listRef.current?.scrollToOffset({
-      offset: restoredOffset - contentTopInset,
+      offset: restoredOffset - listTopInset,
       animated: false,
     });
   });
@@ -358,14 +367,13 @@ export function HomeScreen(props: HomeScreenProps) {
   const activationTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- clears the row activation timer on unmount
   useEffect(() => () => clearTimeout(activationTimerRef.current), []);
-  const hasSearchQuery = props.searchQuery.trim().length > 0;
   const handleListScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     onFabScroll?.(event);
     // A shrinking result list clamps the offset; keep the pre-search position for the list's remount.
     if (!hasSearchQuery) {
       workspace?.recordScrollOffset(
         "threads",
-        Math.max(0, event.nativeEvent.contentOffset.y + contentTopInset),
+        Math.max(0, event.nativeEvent.contentOffset.y + listTopInset),
       );
       if (Platform.OS === "android") scrollAnchor.record(listRef.current?.getState());
     }
@@ -459,6 +467,9 @@ export function HomeScreen(props: HomeScreenProps) {
   const handleDeleteThread = props.onDeleteThread;
   const handleUnsettleThread = props.onUnsettleThread;
   const [noticeClearance, setNoticeClearance] = useState(0);
+  const [quickFilter, setQuickFilter] = useState<HomeQuickFilter>("all");
+  const [refreshing, setRefreshing] = useState(false);
+  const retryEnvironment = useRetryEnvironment();
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
@@ -910,6 +921,42 @@ export function HomeScreen(props: HomeScreenProps) {
     props.selectedEnvironmentId === null
       ? null
       : (environmentLabelsById.get(props.selectedEnvironmentId) ?? "this environment");
+  const scopedProjectKeys =
+    v2ScopedProjectGroup === null
+      ? null
+      : new Set(
+          v2ScopedProjectGroup.projectRefs.map((ref) =>
+            scopedProjectKey(ref.environmentId, ref.projectId),
+          ),
+        );
+  const pulseThreads = props.threads.filter(
+    (thread) =>
+      (props.selectedEnvironmentId === null ||
+        thread.environmentId === props.selectedEnvironmentId) &&
+      (scopedProjectKeys === null ||
+        scopedProjectKeys.has(scopedProjectKey(thread.environmentId, thread.projectId))),
+  );
+  const homePulse = computeHomePulse(pulseThreads, now);
+  const activeScopeChipLabel =
+    v2ScopedProjectGroup?.title ??
+    (props.selectedEnvironmentId !== null ? selectedEnvironmentLabel : null);
+  const hasConnectedEnvironment = props.environments.some(
+    (environment) => environment.connectionState === "connected",
+  );
+  const handlePullRefresh = () => {
+    if (refreshing) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setRefreshing(true);
+    showLatestThreadRows();
+    const environmentIds =
+      props.selectedEnvironmentId !== null
+        ? [props.selectedEnvironmentId]
+        : props.environments.map((environment) => environment.environmentId);
+    void Promise.allSettled(environmentIds.map((id) => retryEnvironment(id))).finally(() => {
+      setRefreshing(false);
+    });
+  };
+  const listData = !hasSearchQuery && quickFilter !== "all" ? [] : homeListItems;
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
   const bottomNotice = (
     <ThreadUndoNotice
@@ -969,11 +1016,50 @@ export function HomeScreen(props: HomeScreenProps) {
     );
   }
 
+  const handleQuickFilterChange = (next: HomeQuickFilter) => {
+    setQuickFilter(next);
+    void listRef.current?.scrollToOffset({ offset: 0, animated: false });
+  };
+  const pinnedFilterBar = showPinnedFilterBar ? (
+    <HomeQuickFilterBar
+      pulse={homePulse}
+      activeFilter={quickFilter}
+      onFilterChange={handleQuickFilterChange}
+      activeScopeChipLabel={Platform.OS === "android" ? activeScopeChipLabel : null}
+      onClearScopeFilter={() => {
+        props.onEnvironmentChange(null);
+        props.onProjectChange(null);
+      }}
+      topInset={Platform.OS === "ios" ? contentTopInset : 12}
+      horizontalInset={
+        (contentSideInsets?.left ?? 0) + (sidebarSurface ? 8 : 0) + androidListGutter
+      }
+      surfaceClassName={Platform.OS === "ios" ? contentBackground : undefined}
+    />
+  ) : null;
+
   const listHeader = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
 
   const v2ListHeader = (
     <>
       {listHeader}
+      {!hasSearchQuery ? (
+        <HomeAttentionDeck
+          pulse={homePulse}
+          activeFilter={quickFilter}
+          projectByKey={projectByKey}
+          projectTitleByKey={v2ProjectTitleByProjectKey}
+          settlementEnvironmentIds={settlementEnvironmentIds}
+          canOperateEnvironment={(environmentId) =>
+            rowPermissionsByEnvironmentId.get(environmentId)?.canOperateThread === true
+          }
+          hasConnectedEnvironment={hasConnectedEnvironment}
+          now={now}
+          onSelectThread={selectThread}
+          onSettleThread={handleSettleThread}
+          sidebarPane={sidebarSurface}
+        />
+      ) : null}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
@@ -1047,6 +1133,7 @@ export function HomeScreen(props: HomeScreenProps) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface="screen">
+          {pinnedFilterBar}
           <View
             className="flex-1 items-center justify-center px-4"
             style={{ paddingBottom: insets.bottom }}
@@ -1066,6 +1153,7 @@ export function HomeScreen(props: HomeScreenProps) {
           ref={bindContainer}
           className={cn("flex-1", Platform.OS !== "android" && contentBackground)}
         >
+          {pinnedFilterBar}
           <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
             <GestureDetector gesture={homeScrollGesture}>
               <AnimatedLegendList
@@ -1081,7 +1169,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 onTouchEnd={(event) => trackListTouches(event, false)}
                 onTouchCancel={(event) => trackListTouches(event, false)}
                 renderScrollComponent={Platform.OS === "ios" ? renderHomeScrollView : undefined}
-                data={homeListItems}
+                data={listData}
                 renderItem={renderV2Item}
                 keyExtractor={v2KeyExtractor}
                 getItemType={(item) =>
@@ -1093,11 +1181,18 @@ export function HomeScreen(props: HomeScreenProps) {
                 maintainVisibleContentPosition={maintainVisibleContentPosition}
                 recycleItems
                 extraData={v2ExtraData}
+                refreshControl={
+                  !hasSearchQuery ? (
+                    <RefreshControl refreshing={refreshing} onRefresh={handlePullRefresh} />
+                  ) : undefined
+                }
                 ListHeaderComponent={v2ListHeader}
                 // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
                 ListHeaderComponentStyle={{ zIndex: 1 }}
                 ListFooterComponent={
-                  settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0 ? (
+                  quickFilter === "all" &&
+                  settledShelfExpanded &&
+                  threadListV2Layout.hiddenSettledCount > 0 ? (
                     <ThreadListV2ShowMoreRow
                       pane={sidebarSurface ? "sidebar" : "screen"}
                       hiddenCount={threadListV2Layout.hiddenSettledCount}
@@ -1110,15 +1205,15 @@ export function HomeScreen(props: HomeScreenProps) {
                     />
                   ) : null
                 }
-                ListEmptyComponent={v2ListEmpty}
+                ListEmptyComponent={!hasSearchQuery && quickFilter !== "all" ? null : v2ListEmpty}
                 style={{ flex: 1 }}
                 automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
                 contentInsetAdjustmentBehavior="never"
-                contentInset={Platform.OS === "ios" ? { top: contentTopInset } : undefined}
+                contentInset={listTopInset > 0 ? { top: listTopInset } : undefined}
                 initialScrollIndex={remountScrollIndex}
                 initialScrollOffset={
                   remountScrollIndex === undefined && initialScrollOffset > 0
-                    ? initialScrollOffset - contentTopInset
+                    ? Math.max(0, initialScrollOffset - listTopInset)
                     : undefined
                 }
                 showsVerticalScrollIndicator={false}

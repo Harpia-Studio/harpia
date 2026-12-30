@@ -5,6 +5,7 @@ import {
   squashAtomCommandFailure,
 } from "@harpia/client-runtime/state/runtime";
 import type { EnvironmentId } from "@harpia/contracts";
+import * as Haptics from "expo-haptics";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@harpia/shared/proposedPlanText";
 import { useGT } from "gt-react-native";
 import { m } from "../../i18n/messages";
@@ -23,14 +24,28 @@ export function ProposedPlanCard(props: {
   readonly workspaceRoot: string | null | undefined;
   readonly markdown: string;
   readonly renderMarkdown: (text: string) => ReactNode;
+  readonly onImplementPlan?: (() => Promise<void>) | undefined;
 }) {
   const gt = useGT();
   const canWrite = useAtomValue(projectEnvironment.writeFile.permissionAtom(props.environmentId));
   const writeFile = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
   const inFlight = useRef(false);
   const [saving, setSaving] = useState(false);
+  const implementingInFlight = useRef(false);
+  const [implementing, setImplementing] = useState(false);
   const [lastPath, setLastPath] = useState("plan.md");
   const contents = `${props.markdown.trimEnd()}\n`;
+
+  const implementPlan = async () => {
+    if (!props.onImplementPlan || implementingInFlight.current) return;
+    implementingInFlight.current = true;
+    setImplementing(true);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    await props.onImplementPlan().finally(() => {
+      implementingInFlight.current = false;
+      setImplementing(false);
+    });
+  };
 
   const save = async (path: string) => {
     const relativePath = path.trim();
@@ -69,7 +84,16 @@ export function ProposedPlanCard(props: {
         <CopyTextButton accessibilityLabel={gt`Copy plan`} text={contents} />
       </View>
       {props.renderMarkdown(stripDisplayedPlanMarkdown(props.markdown))}
-      <View className="flex-row">
+      <View className="flex-row flex-wrap gap-2">
+        {props.onImplementPlan ? (
+          <Button
+            label={gt`Implement plan`}
+            icon="play.fill"
+            tone="primary"
+            disabled={implementing}
+            onPress={() => void implementPlan()}
+          />
+        ) : null}
         <Button
           label={saving ? gt`Saving...` : gt`Save to workspace`}
           tone="secondary"

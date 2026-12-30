@@ -49,6 +49,9 @@ object AgentNotifications {
   private const val ACTIVITY_TAG = "harpia-agent-activity"
   private const val ALERT_TAG = "harpia-agent-alert"
   private const val ALERT_THREAD_TAG = "$ALERT_TAG-thread:"
+  private const val LOCAL_ALERT_TAG = "harpia-local-alert:"
+  private const val LOCAL_ALERT_GROUP = "harpia-local-alerts"
+  private const val LOCAL_ALERT_SUMMARY_TAG = "$LOCAL_ALERT_GROUP-summary"
   private const val ACTIVITY_ID = 73001
   private const val MAX_MESSAGE_AGE_MS = 10 * 60 * 1000L
   private const val RUNNING_LIFETIME_MS = 2 * 60 * 60 * 1000L
@@ -92,6 +95,107 @@ object AgentNotifications {
         it.tag?.startsWith("$ALERT_TAG-summary:") == true
     }
       .forEach { manager.cancel(it.tag, it.id) }
+  }
+
+  data class LocalAlert(
+    val alertKey: String,
+    val title: String,
+    val body: String,
+    val path: String?,
+    val actionLabel: String?,
+    val bypassOnScreenCheck: Boolean = false
+  )
+
+  /** Posts a high-priority local alert (for direct LAN/Tailscale connections without FCM). */
+  @Synchronized
+  fun postLocalAlert(context: Context, scheme: String, alert: LocalAlert): Boolean {
+    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+    channels(context)
+    val resumed = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(
+      Lifecycle.State.RESUMED
+    )
+    val visibleThread = threadOnScreen
+    val onScreen = resumed && visibleThread != null && alert.path == visibleThread
+    val suppressed = !alert.bypassOnScreenCheck && onScreen
+    if (!suppressed) {
+      notifyLocalAlert(context, scheme, alert)
+    }
+    val channelEnabled = Build.VERSION.SDK_INT < 26 ||
+      manager(context).getNotificationChannel(ALERT_CHANNEL)?.importance !=
+      NotificationManager.IMPORTANCE_NONE
+    return !suppressed && channelEnabled
+  }
+
+  private fun notifyLocalAlert(context: Context, scheme: String, alert: LocalAlert) {
+    val safeTitle = alert.title.take(120)
+    val safeBody = alert.body.take(608)
+    val tag = "$LOCAL_ALERT_TAG${alert.alertKey}"
+    val openIntent = contentIntent(context, scheme, alert.path, alert.alertKey.hashCode())
+    val builder = base(context, ALERT_CHANNEL)
+      .setContentTitle(safeTitle)
+      .setContentText(safeBody)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(safeBody))
+      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+      .setShowWhen(true)
+      .setAutoCancel(true)
+      .setGroup(LOCAL_ALERT_GROUP)
+      .setContentIntent(openIntent)
+    if (!alert.actionLabel.isNullOrBlank() && openIntent != null) {
+      builder.addAction(0, alert.actionLabel.take(24), openIntent)
+    }
+    manager(context).notify(tag, 0, builder.build())
+    postLocalGroupSummary(context, scheme)
+  }
+
+  @Synchronized
+  fun cancelLocalAlert(context: Context, alertKey: String) {
+    val notificationManager = manager(context)
+    notificationManager.cancel("$LOCAL_ALERT_TAG$alertKey", 0)
+    val remaining = notificationManager.activeNotifications.count {
+      it.tag?.startsWith(LOCAL_ALERT_TAG) == true
+    }
+    if (remaining <= 1) {
+      notificationManager.cancel(LOCAL_ALERT_SUMMARY_TAG, 0)
+    }
+  }
+
+  @Synchronized
+  fun cancelAllLocalAlerts(context: Context) {
+    val notificationManager = manager(context)
+    notificationManager.activeNotifications.filter {
+      it.tag?.startsWith(LOCAL_ALERT_TAG) == true || it.tag == LOCAL_ALERT_SUMMARY_TAG
+    }.forEach { notificationManager.cancel(it.tag, it.id) }
+  }
+
+  private fun postLocalGroupSummary(context: Context, scheme: String) {
+    val children = manager(context).activeNotifications.filter {
+      it.tag?.startsWith(LOCAL_ALERT_TAG) == true
+    }
+    if (children.size <= 1) return
+    val style = NotificationCompat.InboxStyle()
+    children.take(5).forEach {
+      val lineTitle = it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)
+      val lineText = it.notification.extras.getCharSequence(Notification.EXTRA_TEXT)
+      val line = listOfNotNull(
+        lineTitle?.takeIf { value -> value.isNotBlank() },
+        lineText?.takeIf { value -> value.isNotBlank() }
+      ).joinToString(": ")
+      if (line.isNotBlank()) style.addLine(line)
+    }
+    val summary = base(context, ALERT_CHANNEL)
+      .setContentTitle("${children.size} agent notifications")
+      .setContentText(
+        children.firstOrNull()?.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)
+          ?: "Open Harpia to review"
+      )
+      .setStyle(style)
+      .setGroup(LOCAL_ALERT_GROUP)
+      .setGroupSummary(true)
+      .setSilent(true)
+      .setAutoCancel(true)
+      .setContentIntent(contentIntent(context, scheme, "/", LOCAL_ALERT_GROUP.hashCode()))
+      .build()
+    manager(context).notify(LOCAL_ALERT_SUMMARY_TAG, 0, summary)
   }
 
   @Volatile private var threadOnScreen: String? = null
@@ -388,6 +492,20 @@ object AgentNotifications {
   }
 
   private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
+
+  internal fun ensureChannels(context: Context) {
+    channels(context)
+  }
+
+  internal fun baseActivityBuilder(context: Context): NotificationCompat.Builder =
+    base(context, ACTIVITY_CHANNEL)
+
+  internal fun buildContentIntent(
+    context: Context,
+    scheme: String,
+    path: String?,
+    id: Int
+  ): PendingIntent? = contentIntent(context, scheme, path, id)
 
   private fun channels(context: Context) {
     if (Build.VERSION.SDK_INT >= 26) {

@@ -32,6 +32,7 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
+import * as Haptics from "expo-haptics";
 import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
@@ -114,7 +115,12 @@ import { resolveMergeBackTargetThreadId } from "@harpia/client-runtime/state/thr
 import { resolveProjectDisplayTitle } from "@harpia/client-runtime/state/project-grouping";
 import { type EnvironmentProject, SYNCING_SHOW_DELAY_MS } from "@harpia/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@harpia/client-runtime/state/thread-workflows";
-import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
+import { appAtomRegistry } from "../../state/atom-registry";
+import {
+  steadyNavigationThreadShellsAtom,
+  threadEnvironment,
+  unconfirmedEnvironmentAtom,
+} from "../../state/threads";
 import { threadErrorText } from "@harpia/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@harpia/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
@@ -142,6 +148,7 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { selectNextAttentionThread } from "../home/home-attention";
 import { resumeThread } from "@harpia/client-runtime/state/resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -725,6 +732,12 @@ function ThreadRouteContent(
     selectedThread?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
+  const settleThread = useAtomCommand(threadEnvironment.settle, "settle thread");
+  const [settlingThreadKey, setSettlingThreadKey] = useState<string | null>(null);
+  const goBackToList = useWorkspaceBackNavigation();
+  const selectDetailForTriage = useSelectWorkspaceDetail();
+  const currentTriageThreadKey =
+    selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   const canReadTerminal = useEnvironmentScope(
     selectedThread?.environmentId ?? null,
     AuthTerminalReadScope,
@@ -829,6 +842,9 @@ function ThreadRouteContent(
     };
   })();
   const navigation = useNavigation();
+  const readActiveTriageThreadKey = useStableCallback(() =>
+    navigation.isFocused() ? currentTriageThreadKey : null,
+  );
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
@@ -1537,6 +1553,59 @@ function ThreadRouteContent(
     selectedThreadDetail.runs.findLast((run) => run.workspacePreparation !== undefined)
       ?.workspacePreparation?.type === "worktree";
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
+  const canHeaderSettle =
+    !props.inspectorPresentation &&
+    selectedThreadCreation === null &&
+    selectedThread.archivedAt === null &&
+    selectedThread.settledOverride !== "settled" &&
+    !isProviderNativeSubagentThread(selectedThread.source) &&
+    !composer.activeThreadBusy &&
+    requests.activePendingApproval === null &&
+    requests.activePendingUserInput === null &&
+    resolveThreadRequest(selectedThread) === null &&
+    serverConfig !== null &&
+    canOperateThread;
+  const handleQuickSettleFromHeader = () => {
+    if (!canHeaderSettle || settlingThreadKey === currentTriageThreadKey) return;
+    const targetThreadKey = currentTriageThreadKey;
+    const targetEnvironmentId = selectedThread.environmentId;
+    const targetThreadId = selectedThread.id;
+    setSettlingThreadKey(targetThreadKey);
+    void settleThread({
+      environmentId: targetEnvironmentId,
+      input: { threadId: targetThreadId },
+    }).then((result) => {
+      setSettlingThreadKey((current) => (current === targetThreadKey ? null : current));
+      if (result._tag !== "Success") {
+        if (!isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          Dialog.alert(
+            gt`Could not settle thread`,
+            errorDisplayMessage(error, m) ?? gt`The thread could not be settled.`,
+          );
+        }
+        return;
+      }
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (readActiveTriageThreadKey() !== targetThreadKey) return;
+      const { next } = selectNextAttentionThread(
+        appAtomRegistry.get(steadyNavigationThreadShellsAtom),
+        targetThreadKey,
+        new Date().toISOString(),
+      );
+      if (next !== null) {
+        selectDetailForTriage({
+          name: "Thread",
+          params: {
+            environmentId: String(next.thread.environmentId),
+            threadId: String(next.thread.id),
+          },
+        });
+      } else {
+        goBackToList();
+      }
+    });
+  };
   return (
     <>
       {inspectorHeader}
@@ -1573,6 +1642,14 @@ function ThreadRouteContent(
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
+              onSettle={
+                canHeaderSettle
+                  ? {
+                      settling: settlingThreadKey === currentTriageThreadKey,
+                      onPress: handleQuickSettleFromHeader,
+                    }
+                  : null
+              }
             />
           )
         }

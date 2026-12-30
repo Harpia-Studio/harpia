@@ -512,6 +512,7 @@ interface ThreadWorkLogProps {
   readonly renderImage: MarkdownImageRenderer;
   readonly renderReasoning: RenderReasoning;
   readonly onPressPreview: (source: FilePreviewSource) => void;
+  readonly onImplementPlan?: (() => Promise<void>) | undefined;
 }
 
 export function ThreadWorkLog(props: ThreadWorkLogProps) {
@@ -559,6 +560,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
         environmentId={props.environmentId}
         workspaceRoot={props.workspaceRoot}
         markdown={plan.markdown}
+        onImplementPlan={props.onImplementPlan}
         renderMarkdown={(text) =>
           props.renderReasoning(text, { sourceId: MessageId.make(plan.id) })
         }

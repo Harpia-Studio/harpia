@@ -201,6 +201,7 @@ import type {
 } from "@harpia/client-runtime/work-log/thread-feed";
 import { threadFeedEntryMatchesSource } from "@harpia/client-runtime/work-log/thread-feed";
 import { PendingApprovalCard } from "./PendingApprovalCard";
+import { ThreadNextTriagePill } from "./ThreadNextTriagePill";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
@@ -1562,6 +1563,20 @@ function ThreadDetailBody(
     insertComposerDraftText(props.composerDraftKey, value, target);
     composerEditorRef.current?.focus();
   };
+  const canImplementPlan =
+    !props.draftMode &&
+    !composerSlotHidden &&
+    props.missingWorkspace === null &&
+    props.selectedThread.archivedAt === null &&
+    props.queuedMessages.length === 0 &&
+    props.canOperateThread &&
+    !props.activeThreadBusy &&
+    !isProviderSubagent &&
+    props.activePendingApproval === null &&
+    props.activePendingUserInput === null;
+  const handleImplementPlan = async () => {
+    await props.onSendCommand("Implement this plan.");
+  };
 
   const handleUseArtifactTemplate = (template: CodexArtifactTemplate) => {
     const draftMessage =
@@ -1780,6 +1795,7 @@ function ThreadDetailBody(
                         : undefined
                     }
                     onUseArtifactTemplate={handleUseArtifactTemplate}
+                    onImplementPlan={canImplementPlan ? handleImplementPlan : undefined}
                   />
                 </McpServerIconsProvider>
               </ColumnWidth>
@@ -2017,6 +2033,15 @@ function ThreadDetailBody(
                       environmentId={props.environmentId}
                       threadId={props.selectedThread.id}
                     />
+                    {!props.draftMode ? (
+                      <ThreadNextTriagePill
+                        currentThreadKey={selectedThreadKey}
+                        hidden={
+                          props.activePendingApproval !== null ||
+                          props.activePendingUserInput !== null
+                        }
+                      />
+                    ) : null}
                     {props.activePendingApproval || props.activePendingUserInput ? (
                       <Animated.View
                         className="shrink-0 gap-3 px-4 pb-3"
@@ -2043,6 +2068,7 @@ function ThreadDetailBody(
                             <PendingApprovalCard
                               canOperateThread={props.canOperateThread}
                               approval={props.activePendingApproval}
+                              totalCount={props.activePendingApprovals.length}
                               respondingApprovalId={props.respondingApprovalId}
                               onRespond={props.onRespondToApproval}
                             />

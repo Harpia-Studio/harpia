@@ -594,7 +594,7 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
         accessibilityLabel={folderLabel}
         accessibilityRole="button"
         accessibilityState={{ disabled: props.disabled, expanded: !props.collapsed }}
-        className="min-h-10 flex-1 flex-row items-center gap-2 pr-2"
+        className="min-h-11 android:min-h-12 flex-1 flex-row items-center gap-2 pr-2"
         disabled={props.disabled}
         onPress={() => props.onToggle(scope.key)}
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
@@ -630,17 +630,17 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
         <Pressable
           accessibilityLabel={gt`New thread in ${{ project: scope.title }}`}
           accessibilityRole="button"
-          className="h-10 w-8 items-center justify-center"
+          className="h-11 w-10 android:h-12 android:w-11 items-center justify-center"
           onPress={() => onNewThreadInProject(targetProject)}
           style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
         >
-          <SymbolView name="plus" size={14} tintColorClassName={mutedTint} type="monochrome" />
+          <SymbolView name="plus" size={16} tintColorClassName={mutedTint} type="monochrome" />
         </Pressable>
       ) : null}
       <Pressable
         accessibilityElementsHidden
         importantForAccessibility="no"
-        className="h-10 w-7 items-center justify-center"
+        className="h-11 w-9 android:h-12 android:w-10 items-center justify-center"
         disabled={props.disabled}
         onPress={() => props.onToggle(scope.key)}
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
@@ -951,7 +951,7 @@ export const ThreadListV2ProjectFolderFinishedRow = memo(
         disabled={props.disabled}
         onPress={() => props.onPress(props.folderKey)}
         className={cn(
-          "min-h-7 flex-row items-center justify-between gap-2 pt-1",
+          "min-h-10 android:min-h-11 flex-row items-center justify-between gap-2 pt-1",
           sidebarPane ? "pl-[38px] pr-3" : "pl-[45px] pr-5",
         )}
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
@@ -997,7 +997,7 @@ export const ThreadListV2ProjectFolderWorkingRow = memo(
         disabled={props.disabled}
         onPress={() => props.onPress(props.folderKey)}
         className={cn(
-          "min-h-8 flex-row items-center justify-between gap-2 pt-1",
+          "min-h-10 android:min-h-11 flex-row items-center justify-between gap-2 pt-1",
           sidebarPane ? "pl-[38px] pr-3" : "pl-[45px] pr-5",
         )}
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
@@ -2669,16 +2669,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         <View
           style={syncDimmed ? SYNC_DIMMED_STYLE : undefined}
           className={cn(
-            "flex-row items-center gap-2",
+            "flex-row items-center gap-2.5",
             inFolder
               ? cn(
-                  "min-h-[38px] py-1.5",
+                  "min-h-[44px] android:min-h-[50px] py-2",
                   sidebarPane
                     ? THREAD_LIST_V2_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME
                     : THREAD_LIST_V2_FOLDER_ROW_CONTENT_CLASS_NAME,
                 )
               : cn(
-                  "min-h-[44px] py-2",
+                  "min-h-[44px] android:min-h-[48px] py-2",
                   THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
                   sidebarPane && "px-3",
                 ),
@@ -2698,18 +2698,33 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               />
             </View>
           ) : null}
-          <View className="min-w-0 flex-1">
+          <View className="min-w-0 flex-1 gap-0.5">
             <Text
               className={cn(
-                "text-base",
+                "text-base leading-[21px]",
                 inFolder && !recede && "font-harpia-medium",
                 inFolder || selected ? titleColor : rowAppearance.mutedForegroundClassName,
-                (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
+                isRegeneratingTitle ? "opacity-55" : inFolder && fadeCard && "opacity-75",
               )}
-              numberOfLines={1}
+              numberOfLines={inFolder ? 2 : 1}
             >
               {thread.title}
             </Text>
+            {inFolder && showsError && thread.runtime?.lastError ? (
+              <Text
+                className={cn(
+                  "text-xs",
+                  selected
+                    ? selectedThreadRowColors.mutedForegroundClassName
+                    : status === "limited"
+                      ? "text-warning-foreground"
+                      : "text-danger-foreground",
+                )}
+                numberOfLines={1}
+              >
+                {thread.runtime.lastError}
+              </Text>
+            ) : null}
             {!inFolder && providerNameLabel ? (
               <Text
                 className={cn(

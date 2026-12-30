@@ -286,6 +286,7 @@ export function NewTaskDraftScreen(props: {
     });
   const queuesInsteadOfStarting = !environmentConnected || attachmentsUploading;
   const promptInputRef = useRef<ComposerEditorHandle>(null);
+  const autoFocusedDraftKeyRef = useRef<string | null>(null);
   const loadedBranchesProjectKeyRef = useRef<string | null>(null);
   const [isReturningToProjectPicker, setIsReturningToProjectPicker] = useState(false);
   const incomingShare = props.incomingShareId ? getShare(props.incomingShareId) : null;
@@ -399,6 +400,34 @@ export function NewTaskDraftScreen(props: {
   const isImportingContext = flow.draftKey ? contextImports[flow.draftKey] === true : false;
   const isComposerInteractionLocked =
     isIncomingShareTransferPending || flow.submitting || isImportingContext;
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- focuses the native composer input once when opening a ready new-task draft so quick instructions take zero extra taps
+  useEffect(() => {
+    if (
+      !isFocused ||
+      selectedProject === null ||
+      flow.draftKey === null ||
+      props.incomingShareId !== undefined ||
+      isProjectPickerReturnActive ||
+      cloneBlocksStart ||
+      isComposerInteractionLocked ||
+      autoFocusedDraftKeyRef.current === flow.draftKey
+    ) {
+      return;
+    }
+    autoFocusedDraftKeyRef.current = flow.draftKey;
+    const frame = requestAnimationFrame(() => {
+      promptInputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [
+    cloneBlocksStart,
+    flow.draftKey,
+    isComposerInteractionLocked,
+    isFocused,
+    isProjectPickerReturnActive,
+    props.incomingShareId,
+    selectedProject,
+  ]);
   const { environments, selectedEnvironmentId, switchEnvironment, switchingToEnvironmentId } = flow;
   const cycleEnvironment = () => {
     if (isComposerInteractionLocked) return true;

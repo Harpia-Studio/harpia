@@ -8,6 +8,7 @@ import {
   type TextDirection,
 } from "@harpia/shared/textDirection";
 import { useNavigation } from "@react-navigation/native";
+import * as Haptics from "expo-haptics";
 import { T, useGT, plural, part } from "gt-react-native";
 import { useRef } from "react";
 import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
@@ -249,10 +250,18 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             </T>
           </Text>
         ) : null}
-        {props.pendingUserInput.questions.map((question) => {
+        {props.pendingUserInput.questions.map((question, questionIndex) => {
           const draft = props.drafts[question.id];
           return (
             <View key={question.id} className="gap-2 pt-1">
+              {count > 1 ? (
+                <Text
+                  textRole="footnote"
+                  className="font-harpia-bold uppercase tracking-[0.8px] tabular-nums text-foreground-muted"
+                >
+                  {gt`Question ${{ current: questionIndex + 1 }} of ${{ total: count }}`}
+                </Text>
+              ) : null}
               <QuestionText
                 markdown={question.question}
                 environmentId={props.environmentId}
@@ -294,13 +303,14 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                           "min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-subtle",
                           responseDisabled && "opacity-45",
                         )}
-                        onPress={() =>
+                        onPress={() => {
+                          void Haptics.selectionAsync();
                           props.onSelectOption(
                             props.pendingUserInput.requestId,
                             question,
                             optionValue,
-                          )
-                        }
+                          );
+                        }}
                       >
                         <View className="min-w-0 flex-1 gap-0.5">
                           <Text
@@ -381,7 +391,10 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             fullWidth
             tone={props.answers ? "primary" : "secondary"}
             disabled={!props.canOperateThread || responseDisabled || props.answers === null}
-            onPress={() => void props.onSubmit()}
+            onPress={() => {
+              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+              void props.onSubmit();
+            }}
           />
         </View>
         {stopButton(false)}

@@ -1568,7 +1568,7 @@ const make = Effect.gen(function* () {
           const client = yield* makeRelayEnvironmentClient(connection).pipe(
             Effect.provideService(HttpClient.HttpClient, httpClient),
           );
-          return yield* client.server
+          const result = yield* client.server
             .updateLiveActivityPreference({
               params: { environmentId },
               payload: { cloudUserId: bytesToString(cloudUserId.value), liveActivitiesEnabled },
@@ -1578,6 +1578,11 @@ const make = Effect.gen(function* () {
               Effect.timeout("10 seconds"),
               Effect.catch(internalError("update-live-activity-preference")),
             );
+          if (result.ok && liveActivitiesEnabled) {
+            yield* savePreference(PUBLISH_AGENT_ACTIVITY_SECRET, true);
+            yield* awarenessRelay.requestCatchUp();
+          }
+          return result;
         }),
       );
     },
