@@ -10,9 +10,18 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost.ts";
+import {
+  createAndroidVirtualDevice,
+  createIosVirtualDevice,
+  listAndroidCreateOptions,
+  listIosCreateOptions,
+  removeAndroidVirtualDevice,
+  removeIosVirtualDevice,
+} from "./DeviceProvisioning.ts";
 
 const BOOT_TIMEOUT = Duration.minutes(3);
 const ANDROID_BOOT_COMPLETED_TIMEOUT = Duration.minutes(2);
@@ -106,12 +115,24 @@ export const makeDeviceHubOperations = (options: {
   readonly token?: string | undefined;
   readonly http: HttpClient.HttpClient;
   readonly run: DeviceHostReady["run"];
+  readonly nodePath?: string | undefined;
   readonly platformAvailable: (platform: DevicePlatform) => Effect.Effect<boolean>;
   /** Gates listing AVDs, which the hub does not report until they boot. Phones need only adb. */
   readonly avdsAvailable?: Effect.Effect<boolean>;
+  /** Shared host-scoped lock when a host constructs `DeviceOperations` views per readiness call. */
+  readonly androidBootLock?: Semaphore.Semaphore | undefined;
+  /** Shared host-scoped cache of newly created unbooted devices awaiting hub listing. */
+  readonly pendingCreatedDevices?: Map<string, HostDevice> | undefined;
 }): DeviceOperations => {
   const { hostId, origin, run } = options;
   const { token } = options;
+  const nodePath = options.nodePath ?? "node";
+  // expo-device-hub allocates emulator console ports by scanning `adb devices`; serialize its
+  // boot spawn+registration window per host so concurrent Android boots never claim the same port.
+  const androidBootLock = options.androidBootLock ?? Semaphore.makeUnsafe(1);
+  // expo-device-hub omits iOS simulators until their first boot sets lastUsedAt; retain newly
+  // created simulators until the hub lists them or they are removed.
+  const pendingCreatedDevices = options.pendingCreatedDevices ?? new Map<string, HostDevice>();
   const httpClient = (
     token === undefined
       ? options.http
@@ -281,6 +302,20 @@ export const makeDeviceHubOperations = (options: {
             physical: false,
           });
         }
+      }
+    }
+    for (const [id, created] of pendingCreatedDevices) {
+      const listedNow = devices.some(
+        (device) =>
+          device.id === id ||
+          (created.platform === "android" &&
+            device.platform === "android" &&
+            device.name === created.name),
+      );
+      if (listedNow) {
+        pendingCreatedDevices.delete(id);
+      } else {
+        devices.push(created);
       }
     }
     const simulatorsUnlisted =
@@ -495,11 +530,15 @@ export const makeDeviceHubOperations = (options: {
   });
 
   const boot: DeviceOperations["boot"] = Effect.fn("DeviceHubOperations.boot")(function* (device) {
-    const result = yield* postJson(
+    const requestBoot = postJson(
       "/api/devices/boot",
       { platform: device.platform, id: device.id, name: device.name },
       "boot",
     ).pipe(Effect.flatMap((request) => hubJson(request, HubActionResult, "boot", BOOT_TIMEOUT)));
+    const result =
+      device.platform === "android" && !device.physical
+        ? yield* androidBootLock.withPermit(requestBoot)
+        : yield* requestBoot;
     if (!result.ok) {
       // Keep the hub's launch command and nested failure available to agents for recovery.
       const diagnostics = [
@@ -679,5 +718,71 @@ export const makeDeviceHubOperations = (options: {
         Effect.withSpan("DeviceHubOperations.screenshot"),
       );
 
-  return { list, boot, attach, shutdown, screenshot };
+  const createOptions: NonNullable<DeviceOperations["createOptions"]> = Effect.gen(function* () {
+    const [iosAvailable, androidAvailable, avdsAvailable] = yield* Effect.all([
+      options.platformAvailable("ios"),
+      options.platformAvailable("android"),
+      options.avdsAvailable ?? Effect.succeed(true),
+    ]);
+    const [iosRuntimes, androidRuntimes] = yield* Effect.all([
+      iosAvailable
+        ? listIosCreateOptions(run).pipe(Effect.orElseSucceed(() => []))
+        : Effect.succeed([]),
+      androidAvailable && avdsAvailable
+        ? listAndroidCreateOptions(run, nodePath).pipe(Effect.orElseSucceed(() => []))
+        : Effect.succeed([]),
+    ]);
+    return {
+      ios: { runtimes: iosRuntimes },
+      android: { runtimes: androidRuntimes },
+    };
+  }).pipe(Effect.withSpan("DeviceHubOperations.createOptions"));
+
+  const create: NonNullable<DeviceOperations["create"]> = Effect.fn("DeviceHubOperations.create")(
+    function* (input) {
+      if (input.platform === "android") {
+        const avdsAvailable = yield* options.avdsAvailable ?? Effect.succeed(true);
+        if (!avdsAvailable) {
+          return yield* new DeviceOperationError({
+            operation: "create",
+            reason: "emulator_tooling_missing",
+            cause: "Android Emulator tooling is missing on this host.",
+          });
+        }
+      }
+      const created =
+        input.platform === "ios"
+          ? yield* createIosVirtualDevice(run, {
+              name: input.name,
+              runtime: input.runtime,
+              deviceType: input.deviceType,
+              sourceUdid: input.sourceDeviceId,
+            })
+          : yield* createAndroidVirtualDevice(run, nodePath, {
+              name: input.name,
+              runtime: input.runtime,
+              deviceType: input.deviceType,
+              sourceAvdName: input.sourceDeviceName ?? input.sourceDeviceId,
+            });
+      pendingCreatedDevices.set(created.id, created);
+      return created;
+    },
+  );
+
+  const remove: NonNullable<DeviceOperations["remove"]> = Effect.fn("DeviceHubOperations.remove")(
+    function* (device) {
+      if (device.booted) {
+        yield* shutdown({ id: device.id, platform: device.platform });
+      }
+      if (device.platform === "ios") {
+        yield* removeIosVirtualDevice(run, device.id);
+      } else {
+        yield* removeAndroidVirtualDevice(run, nodePath, device.name || device.id);
+      }
+      pendingCreatedDevices.delete(device.id);
+      pendingCreatedDevices.delete(device.name);
+    },
+  );
+
+  return { list, boot, attach, shutdown, screenshot, createOptions, create, remove };
 };

@@ -186,3 +186,11 @@ export const deviceSimlockIdentityCheck = createEnvironmentRpcQueryAtomFamily(
     idleTtlMs: 0,
   },
 );
+
+/** Installed runtimes and device profiles available to create a new virtual device on a host. */
+export const deviceCreateOptionsQuery = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:device:create-options-query",
+  tag: WS_METHODS.deviceCreateOptions,
+  staleTimeMs: 30_000,
+  idleTtlMs: 30_000,
+});

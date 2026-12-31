@@ -1,5 +1,6 @@
 import {
   AgentToolsListError,
+  DeviceOperationError,
   GitCommandError,
   HooksWorkflowsError,
   OrchestrationDispatchCommandError,
@@ -5252,6 +5253,17 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.deviceClose]: (input) => deviceService.close(input),
         [WS_METHODS.deviceShutdown]: (input) => deviceService.shutdown(input),
+        [WS_METHODS.deviceCreateOptions]: (input) => deviceService.createOptions(input),
+        [WS_METHODS.deviceCreate]: (input) => deviceService.create(input),
+        [WS_METHODS.deviceRemove]: (input) =>
+          deviceService.remove(input).pipe(
+            Effect.catchTags({
+              DeviceInUseError: (cause) =>
+                Effect.fail(
+                  new DeviceOperationError({ operation: "remove", reason: "device_busy", cause }),
+                ),
+            }),
+          ),
         [WS_METHODS.deviceDetail]: (input) => deviceService.detail(input),
         [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
         [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),

@@ -1,5 +1,7 @@
 import type {
+  DeviceActionUnavailableError,
   DeviceBootError,
+  DeviceCreateOptions,
   DeviceHostId,
   DeviceHostUnavailableError,
   DeviceHostSummary,
@@ -153,6 +155,24 @@ export interface DeviceOperations {
    * limits), so a session on a device the host stops listing is dropped.
    */
   readonly endsDevices?: boolean;
+  /** Runtimes and device models available to create new simulators/emulators on this host. */
+  readonly createOptions?: Effect.Effect<Omit<DeviceCreateOptions, "hostId">, DeviceOperationError>;
+  /** Creates a new stopped virtual device on the host (does not boot it). */
+  readonly create?: (input: {
+    readonly platform: DevicePlatform;
+    readonly name: string;
+    readonly runtime?: string | undefined;
+    readonly deviceType?: string | undefined;
+    readonly sourceDeviceId?: string | undefined;
+    readonly sourceDeviceName?: string | undefined;
+  }) => Effect.Effect<HostDevice, DeviceOperationError | DeviceActionUnavailableError>;
+  /** Deletes a virtual device from the host (shutting it down first if booted). */
+  readonly remove?: (device: {
+    readonly id: string;
+    readonly name: string;
+    readonly platform: DevicePlatform;
+    readonly booted: boolean;
+  }) => Effect.Effect<void, DeviceOperationError | DeviceActionUnavailableError>;
 }
 
 export interface DeviceHostReady {

@@ -282,6 +282,8 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       Effect.provideService(Digest.Digest, digest),
     );
   const lock = yield* Semaphore.make(1);
+  const androidBootLock = yield* Semaphore.make(1);
+  const pendingCreatedDevices = new Map<string, DeviceHost.HostDevice>();
   let stopped = false;
   let activated = false;
   let wantsAgent = false;
@@ -479,6 +481,9 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         token: remote.hubToken,
         http,
         run,
+        nodePath: remote.nodePath,
+        androidBootLock,
+        pendingCreatedDevices,
         // Keep probing negative reports so tooling installed after connecting is still found.
         platformAvailable: (platform) =>
           Effect.suspend(() =>
@@ -630,6 +635,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     Effect.gen(function* () {
       stopped = true;
       ready = null;
+      pendingCreatedDevices.clear();
       if (connectionScope) yield* Scope.close(connectionScope, Exit.void);
       connectionScope = null;
       if (activated) yield* provide(bootstrap(config, owner, "stop")).pipe(Effect.ignore);

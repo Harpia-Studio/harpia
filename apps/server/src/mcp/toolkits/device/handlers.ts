@@ -1,4 +1,5 @@
 import {
+  DeviceActionUnavailableError,
   type DeviceError,
   type DeviceHostId,
   type DeviceHostSummary,
@@ -6,6 +7,7 @@ import {
   type DevicePlatform,
   type DeviceServiceState,
   type DeviceSummary,
+  type DeviceToolInUseEntry,
   DeviceToolUnavailableError,
   LOCAL_DEVICE_HOST_ID,
   type ThreadId,
@@ -289,11 +291,82 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
 
 const toolError = (error: DeviceError | DeviceToolUnavailableError) => error;
 
+const threadActivityReader = Effect.gen(function* () {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const isThreadActive = (holderThreadId: ThreadId) =>
+    threads.getThreadShell(holderThreadId).pipe(
+      Effect.option,
+      Effect.map((shell) => {
+        if (Option.isNone(shell)) return true;
+        const thread = shell.value;
+        if (!thread) return false;
+        return (
+          thread.activeRunId !== null ||
+          backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
+        );
+      }),
+    );
+  const describeHolder = (holderThreadId: ThreadId) =>
+    threads.getThreadShell(holderThreadId).pipe(
+      Effect.option,
+      Effect.map((shell) => {
+        const thread = Option.getOrUndefined(shell);
+        return {
+          title: thread ? slicePrefix(thread.title, 64) : undefined,
+          label: thread ? `'${slicePrefix(thread.title, 64)}' (${thread.id})` : holderThreadId,
+        };
+      }),
+    );
+  return { isThreadActive, describeHolder };
+});
+
+const resolveAutoPlatform = Effect.fn("handlers.resolveAutoPlatform")(function* (
+  state: {
+    readonly hosts: ReadonlyArray<DeviceHostSummary>;
+    readonly hostStatuses: DeviceServiceState["hostStatuses"];
+    readonly devices: ReadonlyArray<DeviceSummary>;
+  },
+  input: {
+    readonly hostId: DeviceHostId;
+    readonly platform?: DevicePlatform | undefined;
+  },
+): Effect.fn.Return<DevicePlatform, DeviceToolUnavailableError> {
+  if (input.platform !== undefined) return input.platform;
+  const candidates = state.devices.filter((device) => device.hostId === input.hostId);
+  const devicePlatforms = new Set(candidates.map((device) => device.platform));
+  if (devicePlatforms.size === 1) return [...devicePlatforms][0]!;
+  if (devicePlatforms.size > 1) {
+    return yield* new DeviceToolUnavailableError({
+      reason: "Both iOS and Android devices are available; pass platform or deviceId.",
+    });
+  }
+  const host = state.hosts.find((candidate) => candidate.id === input.hostId);
+  const [failure] = failedHosts(state, [{ id: input.hostId }]);
+  if (failure !== undefined) {
+    return yield* new DeviceToolUnavailableError({ reason: failure.detail });
+  }
+  const availablePlatforms = (host?.platforms ?? [])
+    .filter((platform) => platform.available)
+    .map((platform) => platform.platform);
+  if (availablePlatforms.length === 1 && (host?.kind === "local" || host?.kind === "ssh")) {
+    return availablePlatforms[0]!;
+  }
+  if (availablePlatforms.length > 1) {
+    return yield* new DeviceToolUnavailableError({
+      reason: "Both iOS and Android platforms are available on this host; pass platform.",
+    });
+  }
+  return yield* new DeviceToolUnavailableError({
+    reason: "No simulators or emulators were found. Call device_list to see why.",
+  });
+});
+
 const handlers = {
   device_list: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* requireDeviceAccess;
       const devices = yield* DeviceService.DeviceService;
+      const { isThreadActive, describeHolder } = yield* threadActivityReader;
       const state = yield* devices.list;
       if (state.hostStatus === "disabled") {
         return yield* new DeviceToolUnavailableError({
@@ -309,6 +382,23 @@ const handlers = {
             (hostId === undefined || session.hostId === hostId),
         )
         .map((session) => ({ hostId: session.hostId, deviceId: session.deviceId }));
+      const activeHolders = yield* devices.activeDeviceHolders({
+        threadId: scope.thread.threadId,
+        hostId,
+        isThreadActive,
+      });
+      const inUse: ReadonlyArray<DeviceToolInUseEntry> = yield* Effect.forEach(
+        activeHolders,
+        (holder) =>
+          describeHolder(holder.threadId).pipe(
+            Effect.map(({ title }) => ({
+              hostId: holder.hostId,
+              deviceId: holder.deviceId,
+              threadId: holder.threadId,
+              ...(title !== undefined ? { threadTitle: title } : {}),
+            })),
+          ),
+      );
       return {
         hostStatuses: Object.fromEntries(
           Object.entries(state.hostStatuses).filter(([id]) => !hostId || id === hostId),
@@ -318,6 +408,7 @@ const handlers = {
           ? state.devices.filter((device) => device.hostId === hostId)
           : state.devices,
         open,
+        ...(inUse.length > 0 ? { inUse } : {}),
       };
     }).pipe(Effect.mapError(toolError)),
   ),
@@ -325,6 +416,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* requireDeviceAccess;
       const devices = yield* DeviceService.DeviceService;
+      const { isThreadActive, describeHolder } = yield* threadActivityReader;
       const state = yield* devices.list;
       if (state.hostStatus === "disabled") {
         return yield* new DeviceToolUnavailableError({
@@ -333,33 +425,128 @@ const handlers = {
         });
       }
       const hostId = yield* resolveHostId(state.hosts, input.hostId);
-      const target = yield* pickDevice(state, { ...input, hostId });
-      // Resolve consent and agent connectivity before booting or registering a session.
-      if (!(yield* devices.agentReadinessIfSupported(target.hostId))) {
-        return yield* new DeviceToolUnavailableError({
-          reason:
-            "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
-        });
-      }
-      const session = yield* devices
-        .open(
-          {
-            threadId: scope.thread.threadId,
-            hostId: target.hostId,
-            deviceId: target.id,
-            platform: target.platform,
-          },
-          { workspaceRoot: yield* threadWorkspaceRoot(scope.thread.threadId) },
-        )
-        .pipe(
-          Effect.mapError((error) =>
-            error._tag === "DeviceOperationError" && error.operation === "list"
-              ? new DeviceToolUnavailableError({
-                  reason: `${DeviceService.isDeviceListFailedError(error.cause) ? error.cause.message : error.message} Call device_list to retry.`,
-                })
-              : error,
-          ),
+      const workspaceRoot = yield* threadWorkspaceRoot(scope.thread.threadId);
+      const mapOpenError = (error: DeviceError) =>
+        error._tag === "DeviceOperationError" && error.operation === "list"
+          ? new DeviceToolUnavailableError({
+              reason: `${DeviceService.isDeviceListFailedError(error.cause) ? error.cause.message : error.message} Call device_list to retry.`,
+            })
+          : error;
+
+      let target: DeviceSummary;
+      let session: {
+        readonly threadId: ThreadId;
+        readonly hostId: DeviceHostId;
+        readonly deviceId: DeviceId;
+        readonly platform: DevicePlatform;
+      };
+      let provisioned = false;
+
+      const useSmartAllocation = input.deviceId === undefined || input.isolated === true;
+      if (!useSmartAllocation) {
+        target = yield* pickDevice(state, { ...input, hostId });
+        // Resolve consent and agent connectivity before booting or registering a session.
+        if (!(yield* devices.agentReadinessIfSupported(target.hostId))) {
+          return yield* new DeviceToolUnavailableError({
+            reason:
+              "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
+          });
+        }
+        session = yield* devices
+          .open(
+            {
+              threadId: scope.thread.threadId,
+              hostId: target.hostId,
+              deviceId: target.id,
+              platform: target.platform,
+            },
+            { workspaceRoot },
+          )
+          .pipe(Effect.mapError(mapOpenError));
+      } else {
+        let targetHostId = hostId ?? LOCAL_DEVICE_HOST_ID;
+        let targetPlatform: DevicePlatform;
+        let preferredDeviceId: DeviceId | undefined;
+        if (input.deviceId !== undefined) {
+          const explicitTarget = yield* pickDevice(state, { ...input, hostId });
+          targetHostId = explicitTarget.hostId;
+          targetPlatform = explicitTarget.platform;
+          preferredDeviceId = explicitTarget.id;
+        } else {
+          targetPlatform = yield* resolveAutoPlatform(state, {
+            hostId: targetHostId,
+            platform: input.platform,
+          });
+        }
+        // Resolve consent and agent connectivity before allocating, provisioning, or booting.
+        if (!(yield* devices.agentReadinessIfSupported(targetHostId))) {
+          return yield* new DeviceToolUnavailableError({
+            reason:
+              "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
+          });
+        }
+        const allocated = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const allocation = yield* devices
+              .allocateForThread({
+                threadId: scope.thread.threadId,
+                hostId: targetHostId,
+                platform: targetPlatform,
+                preferredDeviceId,
+                sourceDeviceId: input.sourceDeviceId,
+                isThreadActive,
+              })
+              .pipe(
+                Effect.catchTags({
+                  DeviceParallelLimitError: (error) =>
+                    Effect.forEach(error.holders, describeHolder).pipe(
+                      Effect.flatMap((described) => {
+                        const holdersText =
+                          described.length > 0
+                            ? ` Active holders: ${described.map((item) => item.label).join(", ")}.`
+                            : "";
+                        return Effect.fail(
+                          new DeviceToolUnavailableError({
+                            reason: `${error.message}${holdersText}`,
+                          }),
+                        );
+                      }),
+                    ),
+                  DeviceNotFoundError: (error) =>
+                    error.deviceId === targetPlatform
+                      ? Effect.fail(
+                          new DeviceToolUnavailableError({
+                            reason:
+                              input.platform === undefined
+                                ? "No simulators or emulators were found. Call device_list to see why."
+                                : `No ${targetPlatform} devices were found on host ${targetHostId}. Call device_list to see why.`,
+                          }),
+                        )
+                      : Effect.fail(error),
+                }),
+              );
+            const openedSession = yield* devices
+              .open(
+                {
+                  threadId: scope.thread.threadId,
+                  hostId: allocation.device.hostId,
+                  deviceId: allocation.device.id,
+                  platform: allocation.device.platform,
+                },
+                { workspaceRoot },
+              )
+              .pipe(Effect.mapError(mapOpenError));
+            return {
+              target: allocation.device,
+              session: openedSession,
+              provisioned: allocation.provisioned,
+            };
+          }),
         );
+        target = allocated.target;
+        session = allocated.session;
+        provisioned = allocated.provisioned;
+      }
       const after = yield* devices.state;
       const device =
         after.devices.find(
@@ -393,11 +580,16 @@ const handlers = {
         device,
         agentDevice: { command, targetArgs, session: agent.session },
         quickStart: [
+          ...(provisioned
+            ? [
+                `Provisioned dedicated parallel device ${device.name} (${device.id}) because existing ${device.platform} devices on this host are in use. It starts with no apps installed; install your build before running open <app>.`,
+              ]
+            : []),
           ...(holders.length > 0
             ? [
                 holders.length === 1
-                  ? `Thread ${holders[0]} also has this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for that thread.`
-                  : `Threads ${holders.join(", ")} also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.`,
+                  ? `Thread ${holders[0]} also has this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list, call device_open with isolated: true for a dedicated parallel device, or wait for that thread.`
+                  : `Threads ${holders.join(", ")} also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list, call device_open with isolated: true for a dedicated parallel device, or wait for those threads.`,
               ]
             : []),
           agentDeviceQuickStart(
@@ -478,6 +670,90 @@ const handlers = {
         ...(deviceId === undefined ? {} : { deviceId }),
         ...(input.shutdown === undefined ? {} : { shutdown: input.shutdown }),
       });
+      return {};
+    }).pipe(Effect.mapError(toolError)),
+  ),
+  device_create: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      yield* requireDeviceAccess;
+      const devices = yield* DeviceService.DeviceService;
+      const state = yield* devices.list;
+      if (state.hostStatus === "disabled") {
+        return yield* new DeviceToolUnavailableError({
+          reason:
+            "Device support is off. Ask the user to enable it in the Device panel before installing or starting device tools.",
+        });
+      }
+      const hostId = yield* resolveHostId(state.hosts, input.hostId);
+      const targetHostId = hostId ?? LOCAL_DEVICE_HOST_ID;
+      if (!(yield* devices.agentReadinessIfSupported(targetHostId))) {
+        return yield* new DeviceToolUnavailableError({
+          reason:
+            "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
+        });
+      }
+      const created = yield* devices.create({
+        platform: input.platform,
+        hostId: targetHostId,
+        ...(input.name === undefined ? {} : { name: input.name }),
+        ...(input.sourceDeviceId === undefined ? {} : { sourceDeviceId: input.sourceDeviceId }),
+        ...(input.runtime === undefined ? {} : { runtime: input.runtime }),
+        ...(input.deviceType === undefined ? {} : { deviceType: input.deviceType }),
+        ...(input.boot === undefined ? {} : { boot: input.boot }),
+      });
+      return { device: created };
+    }).pipe(Effect.mapError(toolError)),
+  ),
+  device_remove: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* requireDeviceAccess;
+      const devices = yield* DeviceService.DeviceService;
+      const { isThreadActive, describeHolder } = yield* threadActivityReader;
+      const state = yield* devices.list;
+      if (state.hostStatus === "disabled") {
+        return yield* new DeviceToolUnavailableError({
+          reason:
+            "Device support is off. Ask the user to enable it in the Device panel before installing or starting device tools.",
+        });
+      }
+      const hostId = yield* resolveHostId(state.hosts, input.hostId);
+      const target = yield* pickDevice(state, { deviceId: input.deviceId, hostId });
+      if (target.physical) {
+        return yield* new DeviceActionUnavailableError({
+          operation: "remove",
+          platform: target.platform,
+          reason: "unsupported",
+        });
+      }
+      if (!(yield* devices.agentReadinessIfSupported(target.hostId))) {
+        return yield* new DeviceToolUnavailableError({
+          reason:
+            "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
+        });
+      }
+      yield* devices
+        .remove(
+          {
+            hostId: target.hostId,
+            deviceId: target.id,
+            platform: target.platform,
+          },
+          { threadId: scope.thread.threadId, isThreadActive },
+        )
+        .pipe(
+          Effect.catchTags({
+            DeviceInUseError: (error) =>
+              Effect.forEach(error.holders, describeHolder).pipe(
+                Effect.flatMap((described) =>
+                  Effect.fail(
+                    new DeviceToolUnavailableError({
+                      reason: `Cannot remove ${error.deviceName} (${error.deviceId}) while it is actively in use by ${described.map((item) => item.label).join(", ")}.`,
+                    }),
+                  ),
+                ),
+              ),
+          }),
+        );
       return {};
     }).pipe(Effect.mapError(toolError)),
   ),

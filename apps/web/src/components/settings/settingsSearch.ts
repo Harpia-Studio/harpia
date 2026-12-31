@@ -1531,6 +1531,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("allow simulator emulator ios android drive tools sessions")],
   },
   {
+    id: "device-parallel-limit",
+    title: msg("Parallel devices limit"),
+    to: "/settings/devices",
+    targetId: "devices",
+    searchTerms: [msg("parallel emulator simulator concurrent threads auto create avd limit")],
+  },
+  {
     id: "device-hub",
     title: msg("Use devices"),
     to: "/settings/devices",

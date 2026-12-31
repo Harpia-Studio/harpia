@@ -21,6 +21,7 @@ import {
   DEFAULT_BROWSER_RECORDING_FRAME_RATE,
   DEFAULT_BROWSER_SEARCH_ENGINE,
   DEFAULT_BROWSER_VIEWPORT,
+  DEFAULT_MAX_PARALLEL_MANAGED_DEVICES,
   DEFAULT_PREVIEW_APPEARANCE,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   DEFAULT_SERVER_SETTINGS,
@@ -878,6 +879,7 @@ function DeviceIntegrationSettings() {
           environmentId={environmentId}
           enabled={settings.enableDeviceSupport}
           agentAccessEnabled={settings.enableAgentDeviceAccess}
+          maxParallelManagedDevices={settings.maxParallelManagedDevices}
         />
       </SettingsSection>
       <DeviceSourcesSettings
@@ -888,14 +890,18 @@ function DeviceIntegrationSettings() {
   );
 }
 
+const PARALLEL_DEVICE_LIMIT_OPTIONS = [0, 1, 2, 3, 4, 6, 8, 12] as const;
+
 function DeviceIntegrationControls({
   environmentId,
   enabled,
   agentAccessEnabled,
+  maxParallelManagedDevices,
 }: {
   environmentId: EnvironmentId | null;
   enabled: boolean;
   agentAccessEnabled: boolean;
+  maxParallelManagedDevices: number;
 }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -1003,6 +1009,14 @@ function DeviceIntegrationControls({
     );
   };
 
+  const parallelLimitDisabled =
+    !canConfigure ||
+    projectScope ||
+    connectedEnvironments.length === 0 ||
+    !loaded ||
+    !anyHubEnabled ||
+    pending !== null;
+
   return (
     <>
       <SettingsRow
@@ -1078,6 +1092,66 @@ function DeviceIntegrationControls({
               }
             />
           </>
+        }
+      />
+      <SettingsRow
+        {...searchableSetting("device-parallel-limit")}
+        serverScoped
+        settingKeys={["maxParallelManagedDevices"]}
+        description={gt`Max Harpia-managed parallel simulators or emulators per host and platform that agents may auto-create when existing devices are busy.`}
+        resetAction={
+          !parallelLimitDisabled &&
+          maxParallelManagedDevices !== DEFAULT_MAX_PARALLEL_MANAGED_DEVICES ? (
+            <SettingResetButton
+              ariaLabel={gt`Reset parallel devices limit to default`}
+              onClick={() =>
+                updateSettings({
+                  maxParallelManagedDevices: DEFAULT_MAX_PARALLEL_MANAGED_DEVICES,
+                })
+              }
+            />
+          ) : null
+        }
+        control={
+          <Select
+            value={String(maxParallelManagedDevices)}
+            disabled={parallelLimitDisabled}
+            onValueChange={(value) => {
+              const parsed = Number(value);
+              if (!Number.isInteger(parsed) || parsed < 0 || parsed > 12) return;
+              updateSettings({ maxParallelManagedDevices: parsed });
+            }}
+          >
+            <SelectTrigger size="sm" aria-label={gt`Parallel devices limit`}>
+              <SelectValue>
+                {(value: string) =>
+                  value === "0"
+                    ? gt({ context: "auto-provision disabled" })`Off`
+                    : value === String(DEFAULT_MAX_PARALLEL_MANAGED_DEVICES)
+                      ? gt`${{ count: value }} (Default)`
+                      : value
+                }
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              {PARALLEL_DEVICE_LIMIT_OPTIONS.map((limit) => (
+                <SelectItem key={limit} value={String(limit)}>
+                  {limit === 0
+                    ? gt({ context: "auto-provision disabled" })`Off`
+                    : limit === DEFAULT_MAX_PARALLEL_MANAGED_DEVICES
+                      ? gt`${{ count: String(limit) }} (Default)`
+                      : String(limit)}
+                </SelectItem>
+              ))}
+              {!(PARALLEL_DEVICE_LIMIT_OPTIONS as ReadonlyArray<number>).includes(
+                maxParallelManagedDevices,
+              ) ? (
+                <SelectItem value={String(maxParallelManagedDevices)}>
+                  {String(maxParallelManagedDevices)}
+                </SelectItem>
+              ) : null}
+            </SelectPopup>
+          </Select>
         }
       />
       {environmentId ? (

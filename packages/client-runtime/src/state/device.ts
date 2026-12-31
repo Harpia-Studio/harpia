@@ -37,6 +37,27 @@ export function createDeviceEnvironmentAtoms<R, E>(
     }) =>
       JSON.stringify([environmentId, "open", input.threadId, input.hostId ?? null, input.deviceId]),
   };
+  const createConcurrency = {
+    mode: "serial" as const,
+    key: ({
+      environmentId,
+      input,
+    }: {
+      environmentId: string;
+      input: {
+        readonly hostId?: string | undefined;
+        readonly platform: string;
+        readonly name?: string | undefined;
+      };
+    }) =>
+      JSON.stringify([
+        environmentId,
+        "create",
+        input.hostId ?? null,
+        input.platform,
+        input.name ?? null,
+      ]),
+  };
   return {
     state: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:device:state",
@@ -78,6 +99,22 @@ export function createDeviceEnvironmentAtoms<R, E>(
     shutdown: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:device:shutdown",
       tag: WS_METHODS.deviceShutdown,
+      scheduler,
+      concurrency,
+    }),
+    createOptions: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:device:create-options",
+      tag: WS_METHODS.deviceCreateOptions,
+    }),
+    create: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:device:create",
+      tag: WS_METHODS.deviceCreate,
+      scheduler,
+      concurrency: createConcurrency,
+    }),
+    remove: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:device:remove",
+      tag: WS_METHODS.deviceRemove,
       scheduler,
       concurrency,
     }),

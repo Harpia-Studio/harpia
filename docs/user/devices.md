@@ -27,6 +27,14 @@ Enable **Settings → Devices → Agents can use devices** so agents can drive d
 
 When an agent opens a device, it floats over chat by default (disable **Settings → Browser → Auto-show floating preview** to open in the right panel instead). On mobile, tap the device button above the composer to watch and interact.
 
+## Parallel devices
+
+Multiple threads can run simulators or emulators at the same time on the same local or SSH host without colliding on one screen:
+
+- `device_list` reports which devices are currently in use by other active threads, and the Device panel marks them **In use**.
+- Calling `device_open` with a `platform` (or `isolated: true`) picks a free virtual device first. When all existing virtual devices on that host and platform are busy with other active threads, Harpia creates and boots a dedicated parallel simulator or emulator reusing your installed runtime or Android system image (up to **Settings → Devices → Parallel devices limit**, default `4`).
+- Created parallel slots are reused by later threads to avoid cold-boot and reinstall overhead. You can also create a parallel copy or delete unused Harpia-managed parallel devices from the Device panel (or via `device_create` / `device_remove`).
+
 ## Remote connections
 
 Device video streams through the environment server (works over LAN, Tailscale, and Harpia Connect). Live video requires HTTPS or `localhost`—plain HTTP remote origins fall back to still images on iOS and disable video on Android (except Expo Simulators).
