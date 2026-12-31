@@ -4,6 +4,8 @@ import {
   buildAndroidLocalMonitorPayload,
   createLocalThreadNotificationGate,
   encodeLocalThreadPath,
+  resolveAndroidMonitorSyncDecision,
+  resolveInlineReplyDisposition,
   shouldDeliverLocalAlertKind,
   type LocalThreadAlertKind,
   type LocalThreadNotificationObservation,
@@ -131,5 +133,137 @@ describe("localThreadNotifications.logic", () => {
     expect(payload.active).toBe("false");
     expect(payload.activity_line_0).toBeUndefined();
     expect(payload.activity_body).toContain("Listening");
+  });
+
+  it("defers Android monitor sync until OS permission, catalog, and preferences finish hydrating", () => {
+    expect(
+      resolveAndroidMonitorSyncDecision({
+        osPermissionGranted: null,
+        catalogReady: true,
+        prefsLoaded: true,
+        localEnabled: true,
+        backgroundMonitorEnabled: true,
+        uncoveredEnvironmentCount: 1,
+      }),
+    ).toBe("defer");
+
+    expect(
+      resolveAndroidMonitorSyncDecision({
+        osPermissionGranted: true,
+        catalogReady: false,
+        prefsLoaded: true,
+        localEnabled: true,
+        backgroundMonitorEnabled: true,
+        uncoveredEnvironmentCount: 0,
+      }),
+    ).toBe("defer");
+
+    expect(
+      resolveAndroidMonitorSyncDecision({
+        osPermissionGranted: true,
+        catalogReady: true,
+        prefsLoaded: false,
+        localEnabled: true,
+        backgroundMonitorEnabled: true,
+        uncoveredEnvironmentCount: 1,
+      }),
+    ).toBe("defer");
+
+    expect(
+      resolveAndroidMonitorSyncDecision({
+        osPermissionGranted: true,
+        catalogReady: true,
+        prefsLoaded: true,
+        pendingUserPause: true,
+        localEnabled: true,
+        backgroundMonitorEnabled: true,
+        uncoveredEnvironmentCount: 1,
+      }),
+    ).toBe("defer");
+
+    expect(
+      resolveAndroidMonitorSyncDecision({
+        osPermissionGranted: true,
+        catalogReady: true,
+        prefsLoaded: true,
+        localEnabled: true,
+        backgroundMonitorEnabled: true,
+        uncoveredEnvironmentCount: 1,
+      }),
+    ).toBe("run");
+
+    expect(
+      resolveAndroidMonitorSyncDecision({
+        osPermissionGranted: false,
+        catalogReady: true,
+        prefsLoaded: true,
+        localEnabled: true,
+        backgroundMonitorEnabled: true,
+        uncoveredEnvironmentCount: 1,
+      }),
+    ).toBe("stop");
+  });
+
+  it("enqueues inline replies once the catalog confirms the environment and drops invalid targets", () => {
+    expect(
+      resolveInlineReplyDisposition({
+        scopeDenied: false,
+        catalogReady: false,
+        environmentExists: false,
+        hasThread: false,
+        shellLiveWithSnapshot: false,
+      }),
+    ).toBe("wait");
+
+    // Offline / headless wake: enqueue durably without waiting for a live shell or session response.
+    expect(
+      resolveInlineReplyDisposition({
+        scopeDenied: false,
+        catalogReady: true,
+        environmentExists: true,
+        hasThread: false,
+        shellLiveWithSnapshot: false,
+      }),
+    ).toBe("send");
+
+    expect(
+      resolveInlineReplyDisposition({
+        scopeDenied: false,
+        catalogReady: true,
+        environmentExists: true,
+        hasThread: true,
+        shellLiveWithSnapshot: false,
+      }),
+    ).toBe("send");
+
+    expect(
+      resolveInlineReplyDisposition({
+        scopeDenied: true,
+        catalogReady: true,
+        environmentExists: true,
+        hasThread: true,
+        shellLiveWithSnapshot: true,
+      }),
+    ).toBe("drop");
+
+    expect(
+      resolveInlineReplyDisposition({
+        scopeDenied: false,
+        catalogReady: true,
+        environmentExists: false,
+        hasThread: false,
+        shellLiveWithSnapshot: false,
+      }),
+    ).toBe("drop");
+
+    expect(
+      resolveInlineReplyDisposition({
+        scopeDenied: false,
+        catalogReady: true,
+        environmentExists: true,
+        hasThread: false,
+        shellLiveWithSnapshot: true,
+      }),
+    ).toBe("drop");
   });
 });

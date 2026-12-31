@@ -5,38 +5,69 @@ import {
   presentThreadShell,
 } from "@harpia/client-runtime/state/models";
 import { isShownUnderParent } from "@harpia/client-runtime/state/threads";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@harpia/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  type OrchestrationV2ThreadShell,
+} from "@harpia/contracts";
 import * as Notifications from "expo-notifications";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, type Atom } from "effect/reactivity";
 import { msg } from "gt-react-native";
 import { AppState, Platform } from "react-native";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { m } from "../../i18n/messages";
+import { makeQueuedMessageMetadata } from "../../lib/commandMetadata";
 import { runtime } from "../../lib/runtime";
+import type { NotificationSoundId } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { environmentServerConfigsAtom } from "../../state/server";
+import {
+  environmentSession,
+  readEnvironmentScope,
+  readEnvironmentScopeDenied,
+} from "../../state/session";
 import { environmentShell } from "../../state/shell";
+import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { environmentThreadShells } from "../../state/threads";
 import {
+  acknowledgePendingAndroidNotificationReply,
   cancelAllAndroidLocalAlerts,
   cancelAndroidLocalAlert,
+  configureAndroidAlertAudio,
+  consumePendingAndroidMonitorPaused,
+  hasPendingAndroidMonitorPaused,
   isAndroidLocalMonitorRunning,
+  peekPendingAndroidNotificationReplies,
   postAndroidLocalAlert,
   subscribeAndroidMonitorPaused,
   subscribeAndroidMonitorRunningChanged,
+  subscribeAndroidNotificationReply,
   supportsAndroidBackgroundMonitor,
   supportsAndroidLocalNotifications,
   updateAndroidLocalMonitor,
+  type AndroidNotificationReplyEvent,
 } from "./androidNotifications";
+import {
+  DEFAULT_NOTIFICATION_SOUND,
+  resolveAlertSoundKind,
+  resolveIosNotificationSound,
+} from "./notificationSound";
+import { formatThreadMessagePreview } from "./threadPreview";
 import {
   buildAndroidLocalMonitorPayload,
   buildLocalNotificationObservation,
   createLocalThreadNotificationGate,
   encodeLocalThreadPath,
   isSnoozedForLocalNotification,
+  resolveAndroidMonitorSyncDecision,
+  resolveInlineReplyDisposition,
   shouldDeliverLocalAlertKind,
   type LocalMonitorThreadSummary,
   type LocalThreadAlertKind,
@@ -63,7 +94,7 @@ interface WatchedEnvironment {
   readonly gate: ReturnType<typeof createLocalThreadNotificationGate<ThreadId>>;
 }
 
-let osPermissionGranted = false;
+let osPermissionGranted: boolean | null = null;
 let currentPathOnScreen: string | null = null;
 let localAlertSeq = 0;
 const activeExpoAlertIds = new Map<string, string>();
@@ -155,6 +186,8 @@ function readLocalPreferences(): {
   readonly localEnabled: boolean;
   readonly onlyWhenNeeded: boolean;
   readonly backgroundMonitorEnabled: boolean;
+  readonly soundId: NotificationSoundId;
+  readonly vibrationEnabled: boolean;
 } | null {
   const result = appAtomRegistry.get(mobilePreferencesAtom);
   if (!AsyncResult.isSuccess(result)) {
@@ -164,6 +197,8 @@ function readLocalPreferences(): {
     localEnabled: result.value.localNotificationsEnabled !== false,
     onlyWhenNeeded: result.value.notificationsOnlyWhenNeeded === true,
     backgroundMonitorEnabled: result.value.backgroundMonitorEnabled !== false,
+    soundId: result.value.notificationSound ?? DEFAULT_NOTIFICATION_SOUND,
+    vibrationEnabled: result.value.notificationVibrationEnabled !== false,
   };
 }
 
@@ -214,13 +249,19 @@ function formatLocalAlertCopy(
         body: errorText ? `${detail}\n${errorText}` : detail,
         actionLabel: m(msg({ context: "notification action button" })`Open`),
       };
-    case "completion":
+    case "completion": {
+      const preview = formatThreadMessagePreview(thread.latestVisibleMessage, 240);
       return {
         title: m(msg("Finished")),
-        body: detail,
+        body: preview ? `${detail}\n${preview}` : detail,
         actionLabel: m(msg({ context: "notification action button" })`Open`),
       };
+    }
   }
+}
+
+function supportsInlineReplyForAlertKind(kind: LocalThreadAlertKind): boolean {
+  return kind === "completion" || kind === "failed" || kind === "limited";
 }
 
 async function deliverLocalNotification(input: {
@@ -229,6 +270,8 @@ async function deliverLocalNotification(input: {
   readonly kind: LocalThreadAlertKind;
   readonly thread: EnvironmentThreadShell;
   readonly projectName: string;
+  readonly soundId: NotificationSoundId;
+  readonly vibrationEnabled: boolean;
 }): Promise<void> {
   const path = encodeLocalThreadPath(String(input.environmentId), String(input.threadId));
   if (AppState.currentState === "active" && currentPathOnScreen === path) {
@@ -239,14 +282,29 @@ async function deliverLocalNotification(input: {
     input.thread,
     input.projectName,
   );
+  const soundKind = resolveAlertSoundKind(input.kind);
   const alertKey = alertKeyFor(input.environmentId, input.threadId);
   if (Platform.OS === "android" && supportsAndroidLocalNotifications()) {
+    const canInlineReply =
+      supportsInlineReplyForAlertKind(input.kind) &&
+      readEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope);
     postAndroidLocalAlert({
       alertKey,
       title,
       body,
       path,
       actionLabel,
+      soundKind,
+      soundId: input.soundId,
+      vibrationEnabled: input.vibrationEnabled,
+      ...(canInlineReply
+        ? {
+            replyEnvironmentId: String(input.environmentId),
+            replyThreadId: String(input.threadId),
+            replyLabel: m(msg({ context: "notification action button" })`Reply`),
+            replyHint: m(msg("Send a follow-up…")),
+          }
+        : {}),
     });
     return;
   }
@@ -265,7 +323,7 @@ async function deliverLocalNotification(input: {
       content: {
         title,
         body,
-        sound: true,
+        sound: resolveIosNotificationSound(input.soundId, soundKind),
         data: {
           environmentId: String(input.environmentId),
           threadId: String(input.threadId),
@@ -286,7 +344,9 @@ async function deliverLocalNotification(input: {
 }
 
 /** Sends a real high-priority test notification so the user can verify alerts immediately. */
-export async function sendLocalTestNotification(): Promise<
+export async function sendLocalTestNotification(
+  soundKind: "input" | "completion" = "input",
+): Promise<
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: "denied"; readonly canAskAgain: boolean }
   | { readonly ok: false; readonly reason: "error"; readonly detail: string }
@@ -309,27 +369,44 @@ export async function sendLocalTestNotification(): Promise<
   syncMonitorNow?.();
   notifyMonitorStatusListeners();
 
+  const prefs = readLocalPreferences();
+  const soundId = prefs?.soundId ?? DEFAULT_NOTIFICATION_SOUND;
+  const vibrationEnabled = prefs?.vibrationEnabled ?? true;
+
   const title = m(msg("Harpia notifications are working"));
   const body = m(
     msg("You will be alerted here when an agent needs approval, asks a question, or finishes."),
   );
 
   if (Platform.OS === "android" && supportsAndroidLocalNotifications()) {
-    const posted = postAndroidLocalAlert({
-      alertKey: "test",
-      title,
-      body,
-      path: "/",
-      actionLabel: m(msg({ context: "notification action button" })`Open`),
-      bypassOnScreenCheck: true,
-    });
-    return posted
-      ? { ok: true }
-      : {
-          ok: false,
-          reason: "error",
-          detail: m(msg("The Agent alerts channel is muted in Android notification settings.")),
-        };
+    try {
+      configureAndroidAlertAudio(soundId, vibrationEnabled);
+      const posted = postAndroidLocalAlert({
+        alertKey: "test",
+        title,
+        body,
+        path: "/",
+        actionLabel: m(msg({ context: "notification action button" })`Open`),
+        bypassOnScreenCheck: true,
+        soundKind,
+        soundId,
+        vibrationEnabled,
+      });
+      return posted
+        ? { ok: true }
+        : {
+            ok: false,
+            reason: "error",
+            detail: m(msg("The Agent alerts channel is muted in Android notification settings.")),
+          };
+    } catch (error) {
+      return {
+        ok: false,
+        reason: "error",
+        detail:
+          error instanceof Error ? error.message : m(msg("Could not post test notification.")),
+      };
+    }
   }
 
   try {
@@ -337,7 +414,7 @@ export async function sendLocalTestNotification(): Promise<
       content: {
         title,
         body,
-        sound: true,
+        sound: resolveIosNotificationSound(soundId, soundKind),
         data: { deepLink: "/" },
       },
       trigger: null,
@@ -360,27 +437,36 @@ export async function sendLocalTestNotification(): Promise<
 export function installLocalThreadNotifications(): () => void {
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
   const deliveredVisitedAtMs = new Map<string, number>();
+  const pendingReplyDisposers = new Set<() => void>();
+  let syncingEnvironments = false;
+  let pendingPauseSaves = 0;
+  let disposed = false;
 
   const visitedAtMs = (thread: EnvironmentThreadShell) =>
     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
 
   const syncAndroidMonitor = () => {
     if (Platform.OS !== "android" || !supportsAndroidBackgroundMonitor()) return;
+    if (syncingEnvironments || disposed) return;
     const prefs = readLocalPreferences();
-    if (prefs === null) return;
     const uncoveredEnvironments: Array<[EnvironmentId, WatchedEnvironment]> = [];
     for (const entry of watched) {
       if (!isEnvironmentCoveredByCloudPush(entry[0])) {
         uncoveredEnvironments.push(entry);
       }
     }
-    const shouldRun =
-      osPermissionGranted &&
-      prefs.localEnabled &&
-      prefs.backgroundMonitorEnabled &&
-      uncoveredEnvironments.length > 0;
+    const decision = resolveAndroidMonitorSyncDecision({
+      osPermissionGranted,
+      catalogReady: appAtomRegistry.get(environmentCatalog.catalogValueAtom).isReady,
+      prefsLoaded: prefs !== null,
+      pendingUserPause: pendingPauseSaves > 0,
+      localEnabled: prefs?.localEnabled ?? false,
+      backgroundMonitorEnabled: prefs?.backgroundMonitorEnabled ?? false,
+      uncoveredEnvironmentCount: uncoveredEnvironments.length,
+    });
+    if (decision === "defer") return;
 
-    if (!shouldRun) {
+    if (decision === "stop") {
       updateAndroidLocalMonitor(false, {});
       notifyMonitorStatusListeners();
       return;
@@ -428,7 +514,7 @@ export function installLocalThreadNotifications(): () => void {
     state: WatchedThreadState,
     kind: LocalThreadAlertKind,
   ) => {
-    if (!osPermissionGranted) return;
+    if (osPermissionGranted !== true) return;
     const prefs = readLocalPreferences();
     if (prefs === null || !prefs.localEnabled) return;
     // Skip local alert only when this environment is covered by cloud FCM/APNs push.
@@ -443,6 +529,8 @@ export function installLocalThreadNotifications(): () => void {
       kind,
       thread: state.thread,
       projectName: state.projectName,
+      soundId: prefs.soundId,
+      vibrationEnabled: prefs.vibrationEnabled,
     });
   };
 
@@ -582,19 +670,50 @@ export function installLocalThreadNotifications(): () => void {
   const syncEnvironments = () => {
     const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
     const activeIds = new Set(enabledEnvironmentIds(catalog));
-    for (const [environmentId, entry] of watched) {
-      if (!activeIds.has(environmentId)) {
-        entry.unsubscribe();
-        watched.delete(environmentId);
+    syncingEnvironments = true;
+    try {
+      for (const [environmentId, entry] of watched) {
+        if (!activeIds.has(environmentId)) {
+          entry.unsubscribe();
+          watched.delete(environmentId);
+        }
       }
-    }
-    for (const environmentId of activeIds) {
-      if (!watched.has(environmentId)) {
-        watched.set(environmentId, watchEnvironment(environmentId));
+      for (const environmentId of activeIds) {
+        if (!watched.has(environmentId)) {
+          watched.set(environmentId, watchEnvironment(environmentId));
+        }
       }
+    } finally {
+      syncingEnvironments = false;
     }
     syncAndroidMonitor();
   };
+
+  const handleMonitorPaused = () => {
+    pendingPauseSaves += 1;
+    notifyMonitorStatusListeners();
+    void runtime
+      .runPromiseExit(
+        saveMobilePreferences.run(appAtomRegistry, { backgroundMonitorEnabled: false }),
+      )
+      .then((exit) => {
+        if (Platform.OS === "android" && Exit.isSuccess(exit)) {
+          consumePendingAndroidMonitorPaused();
+        }
+      })
+      .finally(() => {
+        pendingPauseSaves = Math.max(0, pendingPauseSaves - 1);
+        if (disposed) return;
+        syncAndroidMonitor();
+        notifyMonitorStatusListeners();
+      });
+  };
+
+  // Subscribe and detect any headless/pre-subscription user pause before the first monitor sync.
+  const unsubscribeMonitorPaused = subscribeAndroidMonitorPaused(handleMonitorPaused);
+  if (Platform.OS === "android" && hasPendingAndroidMonitorPaused()) {
+    handleMonitorPaused();
+  }
 
   const unsubscribeCatalog = appAtomRegistry.subscribe(
     environmentCatalog.catalogValueAtom,
@@ -602,14 +721,26 @@ export function installLocalThreadNotifications(): () => void {
     { immediate: true },
   );
 
-  const unsubscribePreferences = appAtomRegistry.subscribe(mobilePreferencesAtom, () => {
+  const syncAlertAudioConfig = () => {
+    if (Platform.OS !== "android" || !supportsAndroidLocalNotifications()) return;
     const prefs = readLocalPreferences();
-    if (prefs !== null && !prefs.localEnabled) {
-      deliveredVisitedAtMs.clear();
-      cancelAllLocalAlerts();
-    }
-    syncAndroidMonitor();
-  });
+    if (prefs === null) return;
+    configureAndroidAlertAudio(prefs.soundId, prefs.vibrationEnabled);
+  };
+
+  const unsubscribePreferences = appAtomRegistry.subscribe(
+    mobilePreferencesAtom,
+    () => {
+      const prefs = readLocalPreferences();
+      if (prefs !== null && !prefs.localEnabled) {
+        deliveredVisitedAtMs.clear();
+        cancelAllLocalAlerts();
+      }
+      syncAlertAudioConfig();
+      syncAndroidMonitor();
+    },
+    { immediate: true },
+  );
 
   const unsubscribeCloudRegistration = subscribeAgentAwarenessRegistrationStatus(() => {
     syncAndroidMonitor();
@@ -625,20 +756,163 @@ export function installLocalThreadNotifications(): () => void {
     }
   });
 
-  const unsubscribeMonitorPaused = subscribeAndroidMonitorPaused(() => {
-    void runtime.runPromiseExit(
-      saveMobilePreferences.run(appAtomRegistry, { backgroundMonitorEnabled: false }),
-    );
-    notifyMonitorStatusListeners();
-  });
-
   const unsubscribeMonitorRunningChanged = subscribeAndroidMonitorRunningChanged(() => {
     notifyMonitorStatusListeners();
   });
 
+  const resolveReplyThread = (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ): EnvironmentThreadShell | null =>
+    watched.get(environmentId)?.previous.get(threadId)?.thread ??
+    appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
+
+  const handledReplyIds = new Set<string>();
+
+  const acknowledgeReply = (replyId: string | undefined): void => {
+    if (replyId !== undefined) {
+      acknowledgePendingAndroidNotificationReply(replyId);
+    }
+  };
+
+  const enqueueInlineReply = (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    text: string,
+    thread: EnvironmentThreadShell | null,
+    replyId: string | undefined,
+  ): Promise<boolean> => {
+    const metadata = makeQueuedMessageMetadata();
+    const messageId = replyId ? `inline-reply-msg-${replyId}` : metadata.messageId;
+    const commandId = replyId ? `inline-reply-cmd-${replyId}` : metadata.commandId;
+    return enqueueThreadOutboxMessage({
+      environmentId,
+      threadId,
+      messageId: MessageId.make(messageId),
+      commandId: CommandId.make(commandId),
+      text,
+      attachments: [],
+      ...(thread !== null
+        ? {
+            modelSelection: thread.modelSelection,
+            runtimeMode: thread.runtimeMode,
+            interactionMode: thread.interactionMode,
+          }
+        : {}),
+      createdAt: metadata.createdAt,
+    }).then(
+      () => true,
+      () => false,
+    );
+  };
+
+  const handleNotificationReply = (event: AndroidNotificationReplyEvent) => {
+    const replyId = event.replyId?.trim() || undefined;
+    if (replyId !== undefined) {
+      if (handledReplyIds.has(replyId)) return;
+      handledReplyIds.add(replyId);
+    }
+    const text = event.text.trim();
+    if (!text) {
+      acknowledgeReply(replyId);
+      return;
+    }
+    const environmentId = EnvironmentId.make(event.environmentId);
+    const threadId = ThreadId.make(event.threadId);
+    const threadRef = { environmentId, threadId };
+
+    const trySend = (): "done" | "wait" => {
+      const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
+      const thread = resolveReplyThread(environmentId, threadId);
+      const shellState = appAtomRegistry.get(environmentShell.stateValueAtom(environmentId));
+      const disposition = resolveInlineReplyDisposition({
+        scopeDenied: readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope),
+        catalogReady: catalog.isReady,
+        environmentExists: catalog.entries.has(environmentId),
+        hasThread: thread !== null,
+        shellLiveWithSnapshot: shellState.status === "live" && Option.isSome(shellState.snapshot),
+      });
+      if (disposition === "drop") {
+        acknowledgeReply(replyId);
+        return "done";
+      }
+      if (disposition === "send") {
+        void enqueueInlineReply(environmentId, threadId, text, thread, replyId).then((enqueued) => {
+          if (enqueued) {
+            acknowledgeReply(replyId);
+          } else if (replyId !== undefined) {
+            handledReplyIds.delete(replyId);
+          }
+        });
+        return "done";
+      }
+      return "wait";
+    };
+
+    if (trySend() === "done") return;
+
+    const unsubs: Array<() => void> = [];
+    let replyDisposed = false;
+    let settled = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (replyDisposed) return;
+      replyDisposed = true;
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      for (const unsubscribe of unsubs) {
+        unsubscribe();
+      }
+      unsubs.length = 0;
+      pendingReplyDisposers.delete(cleanup);
+      if (!settled && replyId !== undefined) {
+        handledReplyIds.delete(replyId);
+      }
+    };
+
+    const recheck = () => {
+      if (replyDisposed) return;
+      if (trySend() === "done") {
+        settled = true;
+        cleanup();
+      }
+    };
+
+    const subscribeAndTrack = <A>(atom: Atom.Atom<A>): boolean => {
+      const unsubscribe = appAtomRegistry.subscribe(atom, recheck);
+      if (replyDisposed) {
+        unsubscribe();
+        return false;
+      }
+      unsubs.push(unsubscribe);
+      return true;
+    };
+
+    pendingReplyDisposers.add(cleanup);
+    if (
+      !subscribeAndTrack(environmentShell.stateValueAtom(environmentId)) ||
+      !subscribeAndTrack(environmentThreadShells.threadShellAtom(threadRef)) ||
+      !subscribeAndTrack(environmentSession.sessionStateAtom(environmentId)) ||
+      !subscribeAndTrack(environmentCatalog.catalogValueAtom)
+    ) {
+      return;
+    }
+    timeoutId = setTimeout(cleanup, 60_000);
+    recheck();
+  };
+
+  const unsubscribeNotificationReply = subscribeAndroidNotificationReply(handleNotificationReply);
+  for (const pendingReply of peekPendingAndroidNotificationReplies()) {
+    handleNotificationReply(pendingReply);
+  }
+
   void refreshLocalNotificationsPermission();
 
   return () => {
+    disposed = true;
     syncMonitorNow = null;
     unsubscribeCatalog();
     unsubscribePreferences();
@@ -647,6 +921,11 @@ export function installLocalThreadNotifications(): () => void {
     appStateSub.remove();
     unsubscribeMonitorPaused();
     unsubscribeMonitorRunningChanged();
+    unsubscribeNotificationReply();
+    for (const disposeReply of pendingReplyDisposers) {
+      disposeReply();
+    }
+    pendingReplyDisposers.clear();
     for (const entry of watched.values()) {
       entry.unsubscribe();
     }

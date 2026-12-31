@@ -11,14 +11,14 @@ import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import {
   selectNextAttentionThread,
   type HomeAttentionItem,
-  type HomeAttentionKind,
+  type HomeNeedsAttentionKind,
 } from "../home/home-attention";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useThreadListNow } from "./use-thread-list-now";
 
 const TRIAGE_KIND_STYLE: Readonly<
   Record<
-    HomeAttentionKind,
+    HomeNeedsAttentionKind,
     {
       readonly label: string | Msg;
       readonly icon: AppSymbolName;
@@ -72,7 +72,7 @@ const TRIAGE_KIND_STYLE: Readonly<
 };
 
 function useNextAttentionThread(currentThreadKey: string): {
-  readonly next: HomeAttentionItem | null;
+  readonly next: HomeAttentionItem<HomeNeedsAttentionKind> | null;
   readonly remainingCount: number;
 } {
   const threads = useAtomValue(steadyNavigationThreadShellsAtom);

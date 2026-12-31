@@ -2,21 +2,32 @@ import Constants from "expo-constants";
 import { requireOptionalNativeModule } from "expo";
 import { Linking, Platform } from "react-native";
 
-interface AndroidAgentNotifications {
+import type { NotificationSoundId } from "../../persistence/mobile-preferences";
+import {
+  acknowledgePendingAndroidNotificationReplyOn,
+  consumePendingAndroidMonitorPausedOn,
+  hasPendingAndroidMonitorPausedOn,
+  peekPendingAndroidNotificationRepliesOn,
+  postAndroidLocalAlertOn,
+  supportsAndroidLocalNotificationsOn,
+  type AndroidLocalAlertInput,
+  type AndroidLocalAlertNative,
+  type AndroidNotificationReplyEvent,
+} from "./androidNotifications.logic";
+
+export type { AndroidNotificationReplyEvent };
+
+interface AndroidAgentNotifications extends AndroidLocalAlertNative {
   configure(deviceId: string, userId: string, scheme: string, ongoingEnabled: boolean): void;
+  configureAlertAudio?(soundId: string, vibrationEnabled: boolean): void;
+  playSoundPreview?(soundId: string, soundKind: string): boolean;
+  stopSoundPreview?(): void;
   clear(): void;
   setThreadOnScreen?(path: string | null): void;
   openLiveUpdateSettings?(): boolean;
+  isIgnoringBatteryOptimizations?(): boolean;
+  openBatteryOptimizationSettings?(): boolean;
   showShowcaseActivity?(scheme: string, data: Record<string, string>): void;
-  postLocalAlert?(
-    scheme: string,
-    alertKey: StringOrText,
-    title: string,
-    body: string,
-    path: string | null,
-    actionLabel: string | null,
-    bypassOnScreenCheck: boolean,
-  ): boolean;
   cancelLocalAlert?(alertKey: string): void;
   cancelAllLocalAlerts?(): void;
   updateLocalMonitor?(scheme: string, enabled: boolean, data: Record<string, string>): boolean;
@@ -26,9 +37,11 @@ interface AndroidAgentNotifications {
     eventName: "onMonitorRunningChanged",
     listener: (event: { readonly running: boolean }) => void,
   ): { remove(): void };
+  addListener?(
+    eventName: "onNotificationReply",
+    listener: (event: AndroidNotificationReplyEvent) => void,
+  ): { remove(): void };
 }
-
-type StringOrText = string;
 
 const native =
   Platform.OS === "android"
@@ -40,11 +53,19 @@ export function supportsAndroidAgentNotifications(): boolean {
 }
 
 export function supportsAndroidLocalNotifications(): boolean {
-  return typeof native?.postLocalAlert === "function";
+  return supportsAndroidLocalNotificationsOn(native);
 }
 
 export function supportsAndroidBackgroundMonitor(): boolean {
   return typeof native?.updateLocalMonitor === "function";
+}
+
+export function supportsAndroidBatteryOptimizationSettings(): boolean {
+  return (
+    Platform.OS === "android" &&
+    typeof native?.isIgnoringBatteryOptimizations === "function" &&
+    typeof native?.openBatteryOptimizationSettings === "function"
+  );
 }
 
 function appScheme(): string {
@@ -58,6 +79,24 @@ export function configureAndroidAgentNotifications(
   ongoingEnabled: boolean,
 ): void {
   native?.configure?.(deviceId, userId, appScheme(), ongoingEnabled);
+}
+
+export function configureAndroidAlertAudio(
+  soundId: NotificationSoundId,
+  vibrationEnabled: boolean,
+): void {
+  native?.configureAlertAudio?.(soundId, vibrationEnabled);
+}
+
+export function playAndroidSoundPreview(
+  soundId: NotificationSoundId,
+  soundKind: "input" | "completion",
+): boolean {
+  return native?.playSoundPreview?.(soundId, soundKind) ?? false;
+}
+
+export function stopAndroidSoundPreview(): void {
+  native?.stopSoundPreview?.();
 }
 
 export function showAndroidShowcaseAgentActivity(data: Record<string, string>): boolean {
@@ -74,24 +113,8 @@ export function setAndroidThreadOnScreen(path: string | null): void {
   native?.setThreadOnScreen?.(path);
 }
 
-export function postAndroidLocalAlert(input: {
-  readonly alertKey: string;
-  readonly title: string;
-  readonly body: string;
-  readonly path: string | null;
-  readonly actionLabel?: string | null;
-  readonly bypassOnScreenCheck?: boolean;
-}): boolean {
-  if (!native?.postLocalAlert) return false;
-  return native.postLocalAlert(
-    appScheme(),
-    input.alertKey,
-    input.title,
-    input.body,
-    input.path,
-    input.actionLabel ?? null,
-    input.bypassOnScreenCheck === true,
-  );
+export function postAndroidLocalAlert(input: AndroidLocalAlertInput): boolean {
+  return postAndroidLocalAlertOn(native, appScheme(), input);
 }
 
 export function cancelAndroidLocalAlert(alertKey: string): void {
@@ -111,6 +134,15 @@ export function isAndroidLocalMonitorRunning(): boolean {
   return native?.isLocalMonitorRunning?.() ?? false;
 }
 
+export function isAndroidIgnoringBatteryOptimizations(): boolean {
+  if (Platform.OS !== "android") return true;
+  return native?.isIgnoringBatteryOptimizations?.() ?? true;
+}
+
+export function openAndroidBatteryOptimizationSettings(): boolean {
+  return native?.openBatteryOptimizationSettings?.() ?? false;
+}
+
 export function subscribeAndroidMonitorPaused(listener: () => void): () => void {
   const subscription = native?.addListener?.("onMonitorPaused", listener);
   return () => subscription?.remove();
@@ -120,17 +152,48 @@ export function subscribeAndroidMonitorRunningChanged(
   listener: (running: boolean) => void,
 ): () => void {
   const subscription = native?.addListener?.("onMonitorRunningChanged", (event) => {
-    listener(event.running);
+    listener(event.running === true);
   });
   return () => subscription?.remove();
 }
 
+export function subscribeAndroidNotificationReply(
+  listener: (event: AndroidNotificationReplyEvent) => void,
+): () => void {
+  const subscription = native?.addListener?.("onNotificationReply", listener);
+  return () => subscription?.remove();
+}
+
+export function peekPendingAndroidNotificationReplies(): ReadonlyArray<AndroidNotificationReplyEvent> {
+  return peekPendingAndroidNotificationRepliesOn(native);
+}
+
+export function acknowledgePendingAndroidNotificationReply(replyId: string): boolean {
+  return acknowledgePendingAndroidNotificationReplyOn(native, replyId);
+}
+
+export function consumePendingAndroidNotificationReplies(): ReadonlyArray<AndroidNotificationReplyEvent> {
+  return native?.consumePendingNotificationReplies?.() ?? [];
+}
+
+export function hasPendingAndroidMonitorPaused(): boolean {
+  return hasPendingAndroidMonitorPausedOn(native);
+}
+
+export function consumePendingAndroidMonitorPaused(): boolean {
+  return consumePendingAndroidMonitorPausedOn(native);
+}
+
 export function supportsAndroidLiveUpdateSettings(): boolean {
-  return Platform.OS === "android" && Number(Platform.Version) >= 36;
+  return (
+    Platform.OS === "android" &&
+    typeof Platform.Version === "number" &&
+    Platform.Version >= 36 &&
+    typeof native?.openLiveUpdateSettings === "function"
+  );
 }
 
 export async function openAndroidLiveUpdateSettings(): Promise<void> {
-  if (!native?.openLiveUpdateSettings?.()) {
-    await Linking.openSettings();
-  }
+  if (native?.openLiveUpdateSettings?.()) return;
+  await Linking.openSettings();
 }

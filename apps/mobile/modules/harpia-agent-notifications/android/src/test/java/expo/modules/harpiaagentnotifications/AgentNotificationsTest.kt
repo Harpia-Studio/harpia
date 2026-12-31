@@ -7,13 +7,21 @@ import android.app.NotificationChannel
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ComponentName
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.Bundle
+import android.os.Looper
 import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.facebook.react.ReactApplication
+import com.facebook.react.ReactHost
+import com.facebook.react.interfaces.TaskInterface
+import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -47,6 +55,11 @@ abstract class AgentNotificationsFixture {
       }
     )
     AgentNotifications.clear(context)
+    AgentNotifications.setNotificationReplyListener(null)
+    AgentNotifications.consumePendingNotificationReplies(context)
+    AgentMonitorService.setOnPausedListener(null)
+    AgentMonitorService.stop(context)
+    AgentMonitorService.consumePendingMonitorPaused(context)
     AgentNotifications.configure(context, "device", "user", "harpia-dev", true)
     AgentNotifications.setThreadOnScreen("/threads/environment/thread")
   }
@@ -837,5 +850,283 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
     shadowOf(manager).setNotificationsEnabled(false)
     AgentNotifications.receive(context, update("revoked-permission", true))
     assertEquals(1, manager.activeNotifications.size)
+  }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [24, 26, 33, 36], manifest = Config.NONE)
+class AgentLocalNotificationsAndAudioTest : AgentNotificationsFixture() {
+  @Test
+  fun dynamicAlertAudioUsesStableRawResourceNameAndPreservesPreOreoPushAudio() {
+    AgentNotifications.configureAlertAudio(context, "harpia", true)
+    AgentNotifications.receive(
+      context,
+      update("push-input", false) + mapOf("activity_phase" to "waiting_for_approval")
+    )
+    val alert = manager.activeNotifications.single { it.tag.startsWith("harpia-agent-alert") }
+    val expectedUri = "android.resource://${context.packageName}/raw/agent_alert_input"
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val channel = manager.getNotificationChannel(alert.notification.channelId)
+      assertEquals(expectedUri, channel.sound?.toString())
+      assertTrue(channel.shouldVibrate())
+    } else {
+      @Suppress("DEPRECATION")
+      assertEquals(expectedUri, alert.notification.sound?.toString())
+      @Suppress("DEPRECATION")
+      assertTrue((alert.notification.vibrate?.size ?: 0) > 1)
+    }
+
+    AgentNotifications.receive(
+      context,
+      update("push-done", false) + mapOf("activity_phase" to "completed")
+    )
+    val doneAlert = manager.activeNotifications.single { it.tag.startsWith("harpia-agent-alert") }
+    val expectedDoneUri = "android.resource://${context.packageName}/raw/agent_alert_completion"
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val channel = manager.getNotificationChannel(doneAlert.notification.channelId)
+      assertEquals(expectedDoneUri, channel.sound?.toString())
+    } else {
+      @Suppress("DEPRECATION")
+      assertEquals(expectedDoneUri, doneAlert.notification.sound?.toString())
+    }
+  }
+
+  @Test
+  fun silentToneWithVibrationEnabledDoesNotSilenceNotification() {
+    AgentNotifications.configureAlertAudio(context, "silent", true)
+    AgentNotifications.postLocalAlert(
+      context,
+      "harpia-dev",
+      AgentNotifications.LocalAlert(
+        alertKey = "env:thread",
+        title = "Finished",
+        body = "Done",
+        path = "/threads/env/thread",
+        actionLabel = "Open",
+        bypassOnScreenCheck = true,
+        soundKind = "completion",
+        soundId = "silent",
+        vibrationEnabled = true
+      )
+    )
+    val localAlert = manager.activeNotifications.single { it.tag == "harpia-local-alert:env:thread" }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val channel = manager.getNotificationChannel(localAlert.notification.channelId)
+      assertEquals(null, channel.sound)
+      assertTrue(channel.shouldVibrate())
+      assertFalse(
+        localAlert.notification.groupAlertBehavior == Notification.GROUP_ALERT_SUMMARY
+      )
+    } else {
+      @Suppress("DEPRECATION")
+      assertEquals(null, localAlert.notification.sound)
+      @Suppress("DEPRECATION")
+      assertTrue((localAlert.notification.vibrate?.size ?: 0) > 1)
+    }
+  }
+
+  @Test
+  fun inlineReplyClearsNotificationOnWhitespaceAndQueuesWhenNoListenerIsAttached() {
+    AgentNotifications.postLocalAlert(
+      context,
+      "harpia-dev",
+      AgentNotifications.LocalAlert(
+        alertKey = "env:thread",
+        title = "Finished",
+        body = "Done",
+        path = "/threads/env/thread",
+        actionLabel = "Open",
+        bypassOnScreenCheck = true,
+        replyEnvironmentId = "env",
+        replyThreadId = "thread",
+        replyLabel = "Reply",
+        replyHint = "Send a follow-up…"
+      )
+    )
+    val posted = manager.activeNotifications.single { it.tag == "harpia-local-alert:env:thread" }
+    val replyAction = posted.notification.actions.first { it.title == "Reply" }
+    val blankIntent = Intent(shadowOf(replyAction.actionIntent).savedIntent)
+    RemoteInput.addResultsToIntent(
+      arrayOf(RemoteInput.Builder("harpia_inline_reply").build()),
+      blankIntent,
+      Bundle().apply { putCharSequence("harpia_inline_reply", "   \n ") }
+    )
+    AgentAlertReplyReceiver().onReceive(context, blankIntent)
+    assertTrue(manager.activeNotifications.none { it.tag == "harpia-local-alert:env:thread" })
+    assertTrue(AgentNotifications.consumePendingNotificationReplies(context).isEmpty())
+
+    AgentNotifications.postLocalAlert(
+      context,
+      "harpia-dev",
+      AgentNotifications.LocalAlert(
+        alertKey = "env:thread",
+        title = "Finished",
+        body = "Done",
+        path = "/threads/env/thread",
+        actionLabel = "Open",
+        bypassOnScreenCheck = true,
+        replyEnvironmentId = "env",
+        replyThreadId = "thread",
+        replyLabel = "Reply",
+        replyHint = "Send a follow-up…"
+      )
+    )
+    val validIntent = Intent(shadowOf(replyAction.actionIntent).savedIntent)
+    RemoteInput.addResultsToIntent(
+      arrayOf(RemoteInput.Builder("harpia_inline_reply").build()),
+      validIntent,
+      Bundle().apply { putCharSequence("harpia_inline_reply", "Ship it") }
+    )
+    AgentAlertReplyReceiver().onReceive(context, validIntent)
+    assertTrue(manager.activeNotifications.none { it.tag == "harpia-local-alert:env:thread" })
+    val peeked = AgentNotifications.peekPendingNotificationReplies(context)
+    assertEquals(1, peeked.size)
+    assertTrue(peeked.single().replyId.isNotBlank())
+    assertEquals("env", peeked.single().environmentId)
+    assertEquals("thread", peeked.single().threadId)
+    assertEquals("Ship it", peeked.single().text)
+    assertEquals("env:thread", peeked.single().alertKey)
+    // Peeking does not discard the persisted reply until JS acknowledges it.
+    assertEquals(1, AgentNotifications.peekPendingNotificationReplies(context).size)
+    assertTrue(
+      AgentNotifications.acknowledgePendingNotificationReply(context, peeked.single().replyId)
+    )
+    assertFalse(
+      AgentNotifications.acknowledgePendingNotificationReply(context, peeked.single().replyId)
+    )
+    assertTrue(AgentNotifications.peekPendingNotificationReplies(context).isEmpty())
+  }
+
+  @Test
+  fun inlineReplyPersistsUntilAcknowledgedEvenWhenListenerIsAttached() {
+    val received = mutableListOf<AgentNotifications.PendingNotificationReply>()
+    AgentNotifications.setNotificationReplyListener { received.add(it) }
+    AgentNotifications.postLocalAlert(
+      context,
+      "harpia-dev",
+      AgentNotifications.LocalAlert(
+        alertKey = "env:thread",
+        title = "Finished",
+        body = "Done",
+        path = "/threads/env/thread",
+        actionLabel = "Open",
+        bypassOnScreenCheck = true,
+        replyEnvironmentId = "env",
+        replyThreadId = "thread",
+        replyLabel = "Reply",
+        replyHint = "Send a follow-up…"
+      )
+    )
+    val posted = manager.activeNotifications.single { it.tag == "harpia-local-alert:env:thread" }
+    val replyAction = posted.notification.actions.first { it.title == "Reply" }
+    val replyIntent = Intent(shadowOf(replyAction.actionIntent).savedIntent)
+    RemoteInput.addResultsToIntent(
+      arrayOf(RemoteInput.Builder("harpia_inline_reply").build()),
+      replyIntent,
+      Bundle().apply { putCharSequence("harpia_inline_reply", "Run tests") }
+    )
+
+    AgentAlertReplyReceiver().onReceive(context, replyIntent)
+    assertEquals(1, received.size)
+    val persisted = AgentNotifications.peekPendingNotificationReplies(context)
+    assertEquals(1, persisted.size)
+    assertEquals(received.single().replyId, persisted.single().replyId)
+    assertTrue(
+      AgentNotifications.acknowledgePendingNotificationReply(context, received.single().replyId)
+    )
+    assertTrue(AgentNotifications.peekPendingNotificationReplies(context).isEmpty())
+  }
+
+  @Test
+  fun userPauseWithoutObserverPersistsPendingPauseAndBlocksSyncUntilConsumed() {
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentMonitorService.stopFromUser(context)
+
+    assertTrue(AgentMonitorService.hasPendingMonitorPaused(context))
+    assertFalse(AgentMonitorService.sync(context, "harpia-dev", true, mapOf("active" to "false")))
+    val prefs = context.getSharedPreferences("harpia-agent-monitor", Application.MODE_PRIVATE)
+    assertFalse(prefs.getBoolean("persisted_enabled", false))
+    assertTrue(AgentMonitorService.consumePendingMonitorPaused(context))
+    assertFalse(AgentMonitorService.hasPendingMonitorPaused(context))
+    assertFalse(AgentMonitorService.consumePendingMonitorPaused(context))
+
+    assertTrue(AgentMonitorService.sync(context, "harpia-dev", true, mapOf("active" to "false")))
+    assertTrue(prefs.getBoolean("persisted_enabled", false))
+  }
+
+  @Test
+  fun userPauseWithObserverNotifiesListenerAndBlocksSyncUntilConsumed() {
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    var pausedCount = 0
+    AgentMonitorService.setOnPausedListener { pausedCount += 1 }
+    AgentMonitorService.stopFromUser(context)
+
+    assertEquals(1, pausedCount)
+    assertTrue(AgentMonitorService.hasPendingMonitorPaused(context))
+    assertFalse(AgentMonitorService.sync(context, "harpia-dev", true, mapOf("active" to "false")))
+    val prefs = context.getSharedPreferences("harpia-agent-monitor", Application.MODE_PRIVATE)
+    assertFalse(prefs.getBoolean("persisted_enabled", false))
+
+    assertTrue(AgentMonitorService.consumePendingMonitorPaused(context))
+    assertTrue(AgentMonitorService.sync(context, "harpia-dev", true, mapOf("active" to "false")))
+    assertTrue(prefs.getBoolean("persisted_enabled", false))
+  }
+
+  @Test
+  fun backgroundSyncAndFailedStartDoNotPersistEnabledState() {
+    val prefs = context.getSharedPreferences("harpia-agent-monitor", Application.MODE_PRIVATE)
+    lifecycle.currentState = Lifecycle.State.CREATED
+    assertFalse(AgentMonitorService.sync(context, "harpia-dev", true, mapOf("active" to "false")))
+    assertFalse(prefs.getBoolean("persisted_enabled", false))
+
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    val blockingContext = object : ContextWrapper(context) {
+      override fun startForegroundService(service: Intent?): ComponentName? {
+        throw SecurityException("blocked")
+      }
+
+      override fun startService(service: Intent?): ComponentName? {
+        throw SecurityException("blocked")
+      }
+    }
+    assertFalse(
+      AgentMonitorService.sync(blockingContext, "harpia-dev", true, mapOf("active" to "false"))
+    )
+    assertFalse(prefs.getBoolean("persisted_enabled", false))
+
+    assertTrue(AgentMonitorService.sync(context, "harpia-dev", true, mapOf("active" to "false")))
+    assertTrue(prefs.getBoolean("persisted_enabled", false))
+  }
+
+  @Test
+  fun ensureReactHostStartedNoOpsOnPlainApplicationAndStartsIdleReactHost() {
+    AgentMonitorService.ensureReactHostStarted(context)
+    shadowOf(Looper.getMainLooper()).idle()
+
+    var startCalls = 0
+    val task = Proxy.newProxyInstance(
+      TaskInterface::class.java.classLoader,
+      arrayOf(TaskInterface::class.java)
+    ) { _, _, _ -> null }
+    val fakeHost = Proxy.newProxyInstance(
+      ReactHost::class.java.classLoader,
+      arrayOf(ReactHost::class.java)
+    ) { _, method, _ ->
+      when (method.name) {
+        "getCurrentReactContext" -> null
+        "start" -> {
+          startCalls += 1
+          task
+        }
+        else -> null
+      }
+    } as ReactHost
+    val reactApp = object : Application(), ReactApplication {
+      override val reactHost: ReactHost = fakeHost
+    }
+
+    AgentMonitorService.ensureReactHostStarted(reactApp)
+    shadowOf(Looper.getMainLooper()).idle()
+    assertEquals(1, startCalls)
   }
 }

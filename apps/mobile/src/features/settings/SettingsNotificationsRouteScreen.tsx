@@ -15,14 +15,14 @@ import { useAuth } from "@clerk/expo";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as Haptics from "expo-haptics";
 import * as Notifications from "expo-notifications";
-import { useNavigation } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { useRef, useState, useSyncExternalStore } from "react";
-import { Linking, Platform } from "react-native";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AppState, Linking, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { m as resolveMessage } from "../../i18n/messages";
 
@@ -34,12 +34,29 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@harpia/client-runtime/state/runtime";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { RowPressable } from "../../components/ui/RowPressable";
+import { cn } from "../../lib/cn";
+import type { NotificationSoundId } from "../../persistence/mobile-preferences";
 import { supportsAgentAwarenessPush } from "../agent-awareness/capabilities";
 import {
+  configureAndroidAlertAudio,
+  consumePendingAndroidMonitorPaused,
+  isAndroidIgnoringBatteryOptimizations,
+  openAndroidBatteryOptimizationSettings,
   openAndroidLiveUpdateSettings,
   supportsAndroidBackgroundMonitor,
+  supportsAndroidBatteryOptimizationSettings,
   supportsAndroidLiveUpdateSettings,
 } from "../agent-awareness/androidNotifications";
+import {
+  canPreviewNotificationSound,
+  DEFAULT_NOTIFICATION_SOUND,
+  NOTIFICATION_SOUND_OPTIONS,
+  playNotificationSoundPreview,
+  stopNotificationSoundPreview,
+} from "../agent-awareness/notificationSound";
 import {
   LiveActivityEnvironmentUpdateError,
   setLiveActivityUpdatesEnabled,
@@ -230,6 +247,7 @@ export function SettingsNotificationsRouteScreen() {
 
 function DirectNotificationsSection(props: { readonly cloudConfigured: boolean }) {
   const gt = useGT();
+  const m = useMessages();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const notificationStatus = useAtomValue(notificationStatusAtom);
   const setNotificationStatus = useAtomSet(notificationStatusAtom);
@@ -237,6 +255,9 @@ function DirectNotificationsSection(props: { readonly cloudConfigured: boolean }
   const monitorRunning = useLocalMonitorRunning();
   const [testing, setTesting] = useState(false);
   const [savingOnlyWhenNeeded, setSavingOnlyWhenNeeded] = useState(false);
+  const [batteryUnrestricted, setBatteryUnrestricted] = useState(() =>
+    isAndroidIgnoringBatteryOptimizations(),
+  );
 
   const preferencesReady = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
   const localEnabled =
@@ -248,7 +269,37 @@ function DirectNotificationsSection(props: { readonly cloudConfigured: boolean }
   const notificationsOnlyWhenNeeded =
     AsyncResult.isSuccess(preferencesResult) &&
     preferencesResult.value.notificationsOnlyWhenNeeded === true;
+  const notificationSound: NotificationSoundId =
+    AsyncResult.isSuccess(preferencesResult) && preferencesResult.value.notificationSound
+      ? preferencesResult.value.notificationSound
+      : DEFAULT_NOTIFICATION_SOUND;
+  const vibrationEnabled =
+    !AsyncResult.isSuccess(preferencesResult) ||
+    preferencesResult.value.notificationVibrationEnabled !== false;
   const supportsMonitor = Platform.OS === "android" && supportsAndroidBackgroundMonitor();
+  const supportsBatteryCheck = supportsAndroidBatteryOptimizationSettings();
+
+  useFocusEffect(
+    useCallback(() => {
+      if (supportsBatteryCheck) {
+        setBatteryUnrestricted(isAndroidIgnoringBatteryOptimizations());
+      }
+      return () => {
+        stopNotificationSoundPreview();
+      };
+    }, [supportsBatteryCheck]),
+  );
+
+  // oxlint-disable-next-line harpia/no-unreasoned-state-sync -- refreshes Android battery exemption status when returning from system Settings
+  useEffect(() => {
+    if (!supportsBatteryCheck) return;
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        setBatteryUnrestricted(isAndroidIgnoringBatteryOptimizations());
+      }
+    });
+    return () => sub.remove();
+  }, [supportsBatteryCheck]);
 
   const requestSystemPermission = async (): Promise<boolean> => {
     const result = await settleAsyncResult(() =>
@@ -325,10 +376,13 @@ function DirectNotificationsSection(props: { readonly cloudConfigured: boolean }
       const granted = await requestSystemPermission();
       if (!granted) return;
     }
-    await savePreferences({
+    const saved = await savePreferences({
       backgroundMonitorEnabled: enabled,
       ...(enabled ? { localNotificationsEnabled: true } : {}),
     });
+    if (enabled && saved._tag === "Success" && Platform.OS === "android") {
+      consumePendingAndroidMonitorPaused();
+    }
     await refreshLocalNotificationsPermission();
   };
 
@@ -336,8 +390,9 @@ function DirectNotificationsSection(props: { readonly cloudConfigured: boolean }
     if (testing) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setTesting(true);
-    const result = await sendLocalTestNotification();
-    setTesting(false);
+    const result = await sendLocalTestNotification().finally(() => {
+      setTesting(false);
+    });
     if (result.ok) {
       setNotificationStatus("enabled");
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -359,69 +414,196 @@ function DirectNotificationsSection(props: { readonly cloudConfigured: boolean }
     Dialog.alert(gt`Could not send test notification`, result.detail);
   };
 
+  const handleSelectSound = async (
+    soundId: NotificationSoundId,
+    previewKind: "input" | "completion",
+  ) => {
+    void Haptics.selectionAsync();
+    playNotificationSoundPreview(soundId, previewKind);
+    if (Platform.OS === "android") {
+      configureAndroidAlertAudio(soundId, vibrationEnabled);
+    }
+    await savePreferences({ notificationSound: soundId });
+  };
+
+  const handleVibrationChange = async (enabled: boolean) => {
+    void Haptics.selectionAsync();
+    if (Platform.OS === "android") {
+      configureAndroidAlertAudio(notificationSound, enabled);
+    }
+    await savePreferences({ notificationVibrationEnabled: enabled });
+  };
+
   const alertsActive = notificationStatus === "enabled" && localEnabled;
 
   return (
-    <SettingsSection title={gt`Agent alerts`}>
-      <SettingsSwitchRow
-        icon="bell.badge"
-        label={gt`Agent notifications`}
-        subtitle={
-          notificationStatus === "disabled"
-            ? gt`System permission is off. Turn on to allow alerts over Tailscale, LAN, or Connect.`
-            : gt`Alert when an agent needs approval, asks a question, fails, or finishes.`
-        }
-        disabled={notificationStatus === "checking" || notificationStatus === "unsupported"}
-        value={alertsActive}
-        onValueChange={(value) => void handleLocalAlertsToggle(value)}
-      />
-      <SettingsSwitchRow
-        icon="person.badge.clock"
-        label={gt`Only when a thread needs you`}
-        subtitle={gt`Approvals, questions and failures. Finished turns stay quiet.`}
-        disabled={!preferencesReady || savingOnlyWhenNeeded}
-        value={notificationsOnlyWhenNeeded}
-        onValueChange={(value) => void handleOnlyWhenNeededChange(value)}
-      />
-      {supportsMonitor ? (
+    <>
+      <SettingsSection title={gt`Agent alerts`}>
         <SettingsSwitchRow
-          icon="bolt.circle"
-          label={gt`Background monitoring`}
+          icon="bell.badge"
+          label={gt`Agent notifications`}
           subtitle={
-            monitorRunning
-              ? gt`Running: keeps direct connections alive and shows live status in your shade.`
-              : gt`Keeps Tailscale and LAN connections alive in the background so alerts arrive while locked.`
+            notificationStatus === "disabled"
+              ? gt`System permission is off. Turn on to allow alerts over Tailscale, LAN, or Connect.`
+              : gt`Alert when an agent needs approval, asks a question, fails, or finishes.`
           }
-          disabled={!preferencesReady || notificationStatus === "checking"}
-          value={alertsActive && backgroundMonitorEnabled}
-          onValueChange={(value) => void handleBackgroundMonitorToggle(value)}
+          disabled={notificationStatus === "checking" || notificationStatus === "unsupported"}
+          value={alertsActive}
+          onValueChange={(value) => void handleLocalAlertsToggle(value)}
         />
-      ) : null}
-      <SettingsRow
-        icon="bell.badge"
-        label={testing ? gt`Sending test notification…` : gt`Send test notification`}
-        value={gt`Verifies permission, sound, and tap-to-open right now.`}
-        valuePosition="below"
-        disabled={testing}
-        onPress={() => void handleSendTest()}
-      />
-      {supportsAndroidLiveUpdateSettings() ? (
+        <SettingsSwitchRow
+          icon="person.badge.clock"
+          label={gt`Only when a thread needs you`}
+          subtitle={gt`Approvals, questions and failures. Finished turns stay quiet.`}
+          disabled={!preferencesReady || savingOnlyWhenNeeded}
+          value={notificationsOnlyWhenNeeded}
+          onValueChange={(value) => void handleOnlyWhenNeededChange(value)}
+        />
+        {supportsMonitor ? (
+          <SettingsSwitchRow
+            icon="bolt.circle"
+            label={gt`Background monitoring`}
+            subtitle={
+              monitorRunning
+                ? gt`Running: stays connected even when you close Harpia from Recents.`
+                : gt`Keeps Tailscale and LAN connections alive in the background even after closing Harpia.`
+            }
+            disabled={!preferencesReady || notificationStatus === "checking"}
+            value={alertsActive && backgroundMonitorEnabled}
+            onValueChange={(value) => void handleBackgroundMonitorToggle(value)}
+          />
+        ) : null}
+        {supportsBatteryCheck ? (
+          <SettingsRow
+            icon="battery.100"
+            label={gt`Battery optimization`}
+            value={
+              batteryUnrestricted
+                ? gt`Unrestricted: Android will not pause background alerts.`
+                : gt`Optimized: tap to set Unrestricted battery so closed-app alerts stay reliable.`
+            }
+            valuePosition="below"
+            onPress={() => {
+              void Haptics.selectionAsync();
+              if (!openAndroidBatteryOptimizationSettings()) {
+                void Linking.openSettings();
+              }
+            }}
+          />
+        ) : null}
         <SettingsRow
-          icon="slider.horizontal.3"
-          label={gt`Live Update Settings`}
-          value={gt`Promote ongoing agent status to the status bar chip on Android 16+.`}
+          icon="bell.badge"
+          label={testing ? gt`Sending test notification…` : gt`Send test notification`}
+          value={gt`Verifies permission, sound, and tap-to-open right now.`}
           valuePosition="below"
-          onPress={() => {
-            void openAndroidLiveUpdateSettings().catch(() => {
-              Dialog.alert(
-                gt`Couldn't open Settings`,
-                gt`Open Android Settings, select ${{ product: "Harpia" }}, then enable Live Updates in Notifications.`,
-              );
-            });
-          }}
+          disabled={testing}
+          onPress={() => void handleSendTest()}
         />
-      ) : null}
-    </SettingsSection>
+        {supportsAndroidLiveUpdateSettings() ? (
+          <SettingsRow
+            icon="slider.horizontal.3"
+            label={gt`Live Update Settings`}
+            value={gt`Promote ongoing agent status to the status bar chip on Android 16+.`}
+            valuePosition="below"
+            onPress={() => {
+              void openAndroidLiveUpdateSettings().catch(() => {
+                Dialog.alert(
+                  gt`Couldn't open Settings`,
+                  gt`Open Android Settings, select ${{ product: "Harpia" }}, then enable Live Updates in Notifications.`,
+                );
+              });
+            }}
+          />
+        ) : null}
+      </SettingsSection>
+
+      <SettingsSection title={gt`Sound & haptics`}>
+        <View>
+          {NOTIFICATION_SOUND_OPTIONS.map((option, index) => {
+            const selected = notificationSound === option.id;
+            const canPreview = canPreviewNotificationSound(option.id, Platform.OS);
+            return (
+              <View
+                key={option.id}
+                className={index > 0 ? "border-t border-border-subtle" : undefined}
+              >
+                <RowPressable
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  accessibilityLabel={m(option.label)}
+                  disabled={!preferencesReady}
+                  onPress={() => void handleSelectSound(option.id, option.previewKind)}
+                  className={cn(
+                    "min-h-[58px] flex-row items-center gap-3 px-4 py-3",
+                    !preferencesReady && "opacity-50",
+                  )}
+                >
+                  <View className="size-6 shrink-0 items-center justify-center">
+                    {selected ? (
+                      <SymbolView
+                        name="checkmark"
+                        size={17}
+                        tintColorClassName="accent-primary-text"
+                        type="monochrome"
+                        weight="semibold"
+                      />
+                    ) : (
+                      <SymbolView
+                        name={option.id === "silent" ? "speaker.slash" : "speaker.wave.2"}
+                        size={16}
+                        tintColorClassName="accent-icon-muted"
+                      />
+                    )}
+                  </View>
+                  <View className="min-w-0 flex-1 gap-0.5">
+                    <Text
+                      className={cn(
+                        "text-sm text-foreground",
+                        selected ? "font-harpia-semibold" : "font-harpia-medium",
+                      )}
+                    >
+                      {m(option.label)}
+                    </Text>
+                    <Text className="text-xs text-foreground-muted">{m(option.detail)}</Text>
+                  </View>
+                  {canPreview ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Preview ${{ sound: m(option.label) }}`}
+                      hitSlop={4}
+                      onPress={(event) => {
+                        event.stopPropagation();
+                        void Haptics.selectionAsync();
+                        playNotificationSoundPreview(option.id, option.previewKind);
+                      }}
+                      className="size-10 shrink-0 items-center justify-center rounded-full bg-subtle active:opacity-70"
+                    >
+                      <SymbolView
+                        name="play.fill"
+                        size={13}
+                        tintColorClassName="accent-foreground"
+                      />
+                    </Pressable>
+                  ) : null}
+                </RowPressable>
+              </View>
+            );
+          })}
+        </View>
+        {Platform.OS === "android" ? (
+          <View className="border-t border-border-subtle">
+            <SettingsSwitchRow
+              icon="iphone.radiowaves.left.and.right"
+              label={gt`Vibration`}
+              subtitle={gt`Vibrate when an agent alert arrives.`}
+              disabled={!preferencesReady}
+              value={vibrationEnabled}
+              onValueChange={(value) => void handleVibrationChange(value)}
+            />
+          </View>
+        ) : null}
+      </SettingsSection>
+    </>
   );
 }
 

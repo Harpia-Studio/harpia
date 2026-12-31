@@ -1,5 +1,6 @@
 import type { EnvironmentThreadShell } from "@harpia/client-runtime/state/shell";
-import { EnvironmentId, ProjectId, ThreadId } from "@harpia/contracts";
+import * as DateTime from "effect/DateTime";
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@harpia/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { computeHomePulse, selectNextAttentionThread } from "./home-attention";
@@ -95,5 +96,44 @@ describe("home-attention", () => {
     const fromOther = selectNextAttentionThread([approval, input], "env-1:other", NOW);
     expect(fromOther.next?.thread.id).toBe("approve");
     expect(fromOther.remainingCount).toBe(2);
+  });
+
+  it("includes seen finished threads in Done ordered after unseen completions with reply previews", () => {
+    const unseenDone = makeThread("unseen", {
+      latestRun: {
+        status: "completed",
+        completedAt: "2026-12-30T18:50:00.000Z",
+      } as EnvironmentThreadShell["latestRun"],
+      lastVisitedAt: "2026-12-30T18:40:00.000Z",
+      latestVisibleMessage: {
+        id: MessageId.make("m-1"),
+        role: "assistant",
+        text: "**All 24 tests passed** on Android 16.",
+        updatedAt: DateTime.makeUnsafe("2026-12-30T18:50:00.000Z"),
+      },
+    });
+    const seenFinished = makeThread("seen", {
+      latestRun: {
+        status: "completed",
+        completedAt: "2026-12-30T18:55:00.000Z",
+      } as EnvironmentThreadShell["latestRun"],
+      lastVisitedAt: "2026-12-30T18:56:00.000Z",
+    });
+    const settled = makeThread("settled", {
+      settledOverride: "settled",
+      latestRun: {
+        status: "completed",
+        completedAt: "2026-12-30T18:57:00.000Z",
+      } as EnvironmentThreadShell["latestRun"],
+    });
+
+    const pulse = computeHomePulse([seenFinished, settled, unseenDone], NOW);
+    expect(pulse.attention.map((item) => item.thread.id)).toEqual(["unseen"]);
+    expect(pulse.done.map((item) => [item.thread.id, item.kind])).toEqual([
+      ["unseen", "done"],
+      ["seen", "ready"],
+    ]);
+    expect(pulse.doneCount).toBe(2);
+    expect(pulse.done[0]?.previewSnippet).toBe("All 24 tests passed on Android 16.");
   });
 });

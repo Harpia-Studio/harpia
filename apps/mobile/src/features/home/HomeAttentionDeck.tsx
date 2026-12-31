@@ -20,6 +20,7 @@ import { Linking, Platform, Pressable, ScrollView, Text as RNText, View } from "
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { cn } from "../../lib/cn";
 import { runtime } from "../../lib/runtime";
@@ -90,6 +91,12 @@ const ATTENTION_META: Readonly<
     icon: "checkmark.circle",
     textClassName: "text-adaptive-emerald-700-300",
     iconTintClassName: "accent-adaptive-emerald-700-300",
+  },
+  ready: {
+    label: msg({ context: "triage badge, finished and already viewed" })`Ready`,
+    icon: "checkmark.circle",
+    textClassName: "text-foreground-muted",
+    iconTintClassName: "accent-icon-muted",
   },
 };
 
@@ -344,15 +351,24 @@ export function HomeAttentionDeck(props: {
   readonly now: string;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   readonly onSettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
+  readonly onSettleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
   readonly sidebarPane?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
   const [settlingKeys, setSettlingKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [settlingAll, setSettlingAll] = useState(false);
   const { pulse, activeFilter } = props;
 
   const totalNeedsYou = pulse.attention.length;
+
+  const isSettleable = (item: HomeAttentionItem) =>
+    (item.kind === "done" || item.kind === "woke" || item.kind === "ready") &&
+    props.settlementEnvironmentIds.has(item.thread.environmentId) &&
+    props.canOperateEnvironment(item.thread.environmentId);
+
+  const settleableDoneItems = activeFilter === "done" ? pulse.done.filter(isSettleable) : [];
 
   const handleQuickSettle = async (item: HomeAttentionItem) => {
     if (settlingKeys.has(item.threadKey)) return;
@@ -364,6 +380,45 @@ export function HomeAttentionDeck(props: {
       next.delete(item.threadKey);
       return next;
     });
+  };
+
+  const handleSettleAllDone = () => {
+    if (settlingAll || settleableDoneItems.length < 2) return;
+    const targets = settleableDoneItems;
+    const count = targets.length;
+    void Haptics.selectionAsync();
+    Dialog.alert(
+      gt`Settle ${{ count }} finished threads?`,
+      gt`Moves them to your Settled list. You can reopen them anytime.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        {
+          text: gt`Settle all`,
+          onPress: () => {
+            setSettlingAll(true);
+            setSettlingKeys(
+              (current) => new Set([...current, ...targets.map((item) => item.threadKey)]),
+            );
+            void props
+              .onSettleThreads(targets.map((item) => item.thread))
+              .then((settledCount) => {
+                if (settledCount > 0) {
+                  void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                }
+              })
+              .catch(() => undefined)
+              .finally(() => {
+                setSettlingAll(false);
+                setSettlingKeys((current) => {
+                  const next = new Set(current);
+                  for (const item of targets) next.delete(item.threadKey);
+                  return next;
+                });
+              });
+          },
+        },
+      ],
+    );
   };
 
   const attentionItems =
@@ -394,9 +449,25 @@ export function HomeAttentionDeck(props: {
             <Text className="text-2xs font-harpia-bold uppercase tracking-[0.9px] text-foreground-muted">
               {activeFilter === "done" ? gt`Ready to review` : gt`Needs you`}
             </Text>
-            <RNText style={TABULAR_TIME_STYLE} className="text-2xs text-foreground-muted">
-              {activeFilter === "done" ? pulse.doneCount : totalNeedsYou}
-            </RNText>
+            <View className="flex-row items-center gap-3">
+              {activeFilter === "done" && settleableDoneItems.length >= 2 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Settle all finished threads`}
+                  disabled={settlingAll}
+                  hitSlop={8}
+                  onPress={handleSettleAllDone}
+                  className={cn("active:opacity-65", settlingAll && "opacity-45")}
+                >
+                  <Text className="text-xs font-harpia-semibold text-primary-text">
+                    {gt`Settle all`}
+                  </Text>
+                </Pressable>
+              ) : null}
+              <RNText style={TABULAR_TIME_STYLE} className="text-2xs text-foreground-muted">
+                {activeFilter === "done" ? pulse.doneCount : totalNeedsYou}
+              </RNText>
+            </View>
           </View>
           <View className="overflow-hidden rounded-[20px] border border-border bg-card">
             {attentionItems.map((item, index) => {
@@ -405,10 +476,7 @@ export function HomeAttentionDeck(props: {
               const project = props.projectByKey.get(projectKey) ?? null;
               const projectLabel =
                 props.projectTitleByKey.get(projectKey) ?? project?.title ?? null;
-              const canQuickSettle =
-                (item.kind === "done" || item.kind === "woke") &&
-                props.settlementEnvironmentIds.has(item.thread.environmentId) &&
-                props.canOperateEnvironment(item.thread.environmentId);
+              const canQuickSettle = isSettleable(item);
               const isSettling = settlingKeys.has(item.threadKey);
               const timeLabel = relativeTime(
                 new Date(item.activityTimestampMs).toISOString(),
@@ -473,6 +541,13 @@ export function HomeAttentionDeck(props: {
                           numberOfLines={1}
                         >
                           {item.errorSnippet}
+                        </Text>
+                      ) : item.previewSnippet ? (
+                        <Text
+                          className="text-xs leading-[17px] text-foreground-muted"
+                          numberOfLines={2}
+                        >
+                          {item.previewSnippet}
                         </Text>
                       ) : null}
                     </View>
@@ -663,7 +738,7 @@ export function HomeAttentionDeck(props: {
       {activeFilter === "done" && pulse.doneCount === 0 ? (
         <View className="mx-4 mb-3 rounded-[20px] border border-border-subtle bg-card px-4 py-5">
           <Text className="text-center text-sm text-foreground-muted">
-            {gt`No unseen finished threads.`}
+            {gt`No finished threads waiting for review.`}
           </Text>
         </View>
       ) : null}

@@ -39,6 +39,15 @@ import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
 
+export const NOTIFICATION_SOUND_IDS = [
+  "harpia",
+  "harpia-input",
+  "harpia-completion",
+  "system",
+  "silent",
+] as const;
+export type NotificationSoundId = (typeof NOTIFICATION_SOUND_IDS)[number];
+
 const PREFERENCES_KEY = "harpia.preferences";
 const PREFERENCES_FALLBACK_KEY = "harpia.preferences.fallback";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -152,6 +161,10 @@ export interface Preferences {
   readonly backgroundMonitorEnabled?: boolean;
   /** User dismissed the one-tap Home notification permission prompt. */
   readonly notificationPromptDismissed?: boolean;
+  /** In-app alert sound profile; default "harpia" matches desktop input + completion chimes. */
+  readonly notificationSound?: NotificationSoundId;
+  /** Vibrate on agent alerts; defaults to true. */
+  readonly notificationVibrationEnabled?: boolean;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -280,6 +293,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     localNotificationsEnabled?: boolean;
     backgroundMonitorEnabled?: boolean;
     notificationPromptDismissed?: boolean;
+    notificationSound?: NotificationSoundId;
+    notificationVibrationEnabled?: boolean;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
@@ -384,6 +399,15 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.notificationPromptDismissed === "boolean") {
     preferences.notificationPromptDismissed = parsed.notificationPromptDismissed;
+  }
+  if (
+    typeof parsed.notificationSound === "string" &&
+    (NOTIFICATION_SOUND_IDS as readonly string[]).includes(parsed.notificationSound)
+  ) {
+    preferences.notificationSound = parsed.notificationSound as NotificationSoundId;
+  }
+  if (typeof parsed.notificationVibrationEnabled === "boolean") {
+    preferences.notificationVibrationEnabled = parsed.notificationVibrationEnabled;
   }
   if (
     typeof parsed.themeId === "string" &&

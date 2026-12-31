@@ -628,7 +628,7 @@ export function HomeScreen(props: HomeScreenProps) {
     Platform.OS === "ios"
       ? iosBottomClearance
       : floatingTabsEnabled && workspace
-        ? workspace.bottomClearance
+        ? workspace.bottomClearance + 28
         : Math.max(insets.bottom, 16, (fabTop ?? 0) + 12),
   );
   const listMounted = hasAnyThreads && (Platform.OS !== "android" || threadListV2Items.length > 0);
@@ -1057,6 +1057,7 @@ export function HomeScreen(props: HomeScreenProps) {
           now={now}
           onSelectThread={selectThread}
           onSettleThread={handleSettleThread}
+          onSettleThreads={props.bulkActions.settleThreads}
           sidebarPane={sidebarSurface}
         />
       ) : null}

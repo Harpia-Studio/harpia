@@ -121,6 +121,49 @@ export function shouldDeliverLocalAlertKind(
   return kind !== "completion";
 }
 
+export type AndroidMonitorSyncDecision = "defer" | "stop" | "run";
+
+export function resolveAndroidMonitorSyncDecision(input: {
+  readonly osPermissionGranted: boolean | null;
+  readonly catalogReady: boolean;
+  readonly prefsLoaded: boolean;
+  readonly pendingUserPause?: boolean;
+  readonly localEnabled: boolean;
+  readonly backgroundMonitorEnabled: boolean;
+  readonly uncoveredEnvironmentCount: number;
+}): AndroidMonitorSyncDecision {
+  if (
+    input.osPermissionGranted === null ||
+    !input.catalogReady ||
+    !input.prefsLoaded ||
+    input.pendingUserPause === true
+  ) {
+    return "defer";
+  }
+  return input.osPermissionGranted &&
+    input.localEnabled &&
+    input.backgroundMonitorEnabled &&
+    input.uncoveredEnvironmentCount > 0
+    ? "run"
+    : "stop";
+}
+
+export type InlineReplyDisposition = "send" | "wait" | "drop";
+
+export function resolveInlineReplyDisposition(input: {
+  readonly scopeDenied: boolean;
+  readonly catalogReady: boolean;
+  readonly environmentExists: boolean;
+  readonly hasThread: boolean;
+  readonly shellLiveWithSnapshot: boolean;
+}): InlineReplyDisposition {
+  if (input.scopeDenied) return "drop";
+  if (!input.catalogReady) return "wait";
+  if (!input.environmentExists) return "drop";
+  if (input.shellLiveWithSnapshot && !input.hasThread) return "drop";
+  return "send";
+}
+
 export function encodeLocalThreadPath(environmentId: string, threadId: string): string {
   return `/threads/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`;
 }

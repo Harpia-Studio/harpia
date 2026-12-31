@@ -383,6 +383,10 @@ const config: ExpoConfig = {
       {
         icon: variant.assets.androidNotificationIcon,
         color: variant.assets.androidNotificationColor,
+        sounds: [
+          "./assets/sounds/harpia_notification_input.wav",
+          "./assets/sounds/harpia_notification_completion.wav",
+        ],
         mode: APP_VARIANT === "development" ? "development" : "production",
       },
     ],
