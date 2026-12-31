@@ -1,6 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Schema } from "effect";
-import { DeviceServiceState, EasDeviceHostConfig, SimlockDeviceHostConfig } from "./device.ts";
+import {
+  DeviceServiceState,
+  EasDeviceHostConfig,
+  isManagedParallelDevice,
+  nextParallelDeviceName,
+  parallelDeviceBaseName,
+  SimlockDeviceHostConfig,
+} from "./device.ts";
 import { secretSettingsFields } from "./settings.ts";
 const encodeState = Schema.encodeSync(DeviceServiceState);
 const decodeState = Schema.decodeUnknownSync(DeviceServiceState);
@@ -47,5 +54,62 @@ describe("device state for clients from before Expo hosts", () => {
     const wire = encodeState(state);
     expect(decodeOlderState(wire).hosts.map((host) => host.id)).toEqual(["local"]);
     expect(decodeState(wire).hosts).toEqual(state.hosts);
+  });
+});
+
+describe("parallel managed virtual device naming", () => {
+  it("identifies Harpia-managed parallel devices and excludes physical devices", () => {
+    expect(
+      isManagedParallelDevice({
+        name: "Pixel_9_API_35_harpia_2",
+        platform: "android",
+        physical: false,
+      }),
+    ).toBe(true);
+    expect(
+      isManagedParallelDevice({
+        name: "Pixel_9_API_35",
+        platform: "android",
+        physical: false,
+      }),
+    ).toBe(false);
+    expect(
+      isManagedParallelDevice({
+        name: "Pixel_9_API_35_harpia_2",
+        platform: "android",
+        physical: true,
+      }),
+    ).toBe(false);
+    expect(
+      isManagedParallelDevice({
+        name: "iPhone 17 Pro (Harpia 2)",
+        platform: "ios",
+        physical: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("allocates collision-free sequential parallel names from base or parallel names", () => {
+    expect(parallelDeviceBaseName("Pixel_9_API_35_harpia_2", "android")).toBe("Pixel_9_API_35");
+    expect(parallelDeviceBaseName("iPhone 17 Pro (Harpia 2)", "ios")).toBe("iPhone 17 Pro");
+
+    expect(
+      nextParallelDeviceName(
+        "Pixel_9_API_35",
+        "android",
+        new Set(["Pixel_9_API_35", "pixel_9_api_35_harpia_2"]),
+      ),
+    ).toBe("Pixel_9_API_35_harpia_3");
+    expect(nextParallelDeviceName("Pixel 9 Pro!", "android", new Set())).toBe(
+      "Pixel_9_Pro_harpia_1",
+    );
+    expect(nextParallelDeviceName("Pixel..9", "android", new Set())).toBe("Pixel_9_harpia_1");
+    expect(
+      nextParallelDeviceName(
+        "iPhone 17 Pro (Harpia 2)",
+        "ios",
+        new Set(["iPhone 17 Pro", "iPhone 17 Pro (Harpia 2)"]),
+      ),
+    ).toBe("iPhone 17 Pro (Harpia 3)");
   });
 });

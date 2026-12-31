@@ -131,6 +131,8 @@ const layerDeviceServiceMock = Layer.mock(DeviceService.DeviceService)({
 
   sessionsForThread: (id) => Effect.succeed(id === threadId ? [openSession] : []),
   agentClaims: () => Effect.succeed([]),
+  activeDeviceHolders: () => Effect.succeed([]),
+  allocateForThread: () => Effect.succeed({ device, provisioned: false }),
   locateSession: (input) =>
     Effect.succeed(
       input.threadId === threadId && input.deviceId === openSession.deviceId
@@ -167,7 +169,14 @@ it.effect("registers the device tools and returns the screenshot as image conten
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const names = server.tools.map(({ tool }) => tool.name).toSorted();
-      expect(names).toEqual(["device_close", "device_list", "device_open", "device_screenshot"]);
+      expect(names).toEqual([
+        "device_close",
+        "device_create",
+        "device_list",
+        "device_open",
+        "device_remove",
+        "device_screenshot",
+      ]);
 
       const callWith = (capabilities: ReadonlyArray<McpInvocationContext.McpCapability>) =>
         Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities));
@@ -360,6 +369,16 @@ describe("device targeting across hosts", () => {
         }),
       sessionsForThread: () => Effect.succeed(sessions),
       agentClaims: () => Effect.succeed([]),
+      activeDeviceHolders: () => Effect.succeed([]),
+      allocateForThread: (input) =>
+        Effect.sync(() => {
+          const picked =
+            multiHostState.devices.find(
+              (candidate) =>
+                candidate.hostId === input.hostId && candidate.platform === input.platform,
+            ) ?? device;
+          return { device: picked, provisioned: false };
+        }),
       locateDevice: (input) =>
         Effect.succeed(
           Option.fromUndefinedOr(
@@ -486,7 +505,7 @@ describe("device targeting across hosts", () => {
             expect(released).toEqual([idle, gone]);
             const { quickStart } = result.structuredContent as { quickStart: string };
             expect(quickStart.split("\n")[0]).toBe(
-              "Threads 'Fix login' (thread-running), 'Nightly check' (thread-waking) also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.",
+              "Threads 'Fix login' (thread-running), 'Nightly check' (thread-waking) also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list, call device_open with isolated: true for a dedicated parallel device, or wait for those threads.",
             );
           }),
         {
@@ -650,4 +669,190 @@ describe("device targeting across hosts", () => {
       }),
     ),
   );
+
+  it.effect(
+    "reports active in-use holders in device_list and notes provisioned devices in device_open",
+    () => {
+      const running = ThreadId.make("thread-running");
+      const parallelPixel = {
+        ...localPixel,
+        id: "emulator-5556",
+        name: "Pixel_10_harpia_2",
+        booted: true,
+      };
+      return run(
+        [],
+        ({ call }) =>
+          Effect.gen(function* () {
+            const listed = yield* call("device_list", { hostId: "local" });
+            expect(listed.isError).toBe(false);
+            expect(listed.structuredContent).toMatchObject({
+              inUse: [
+                {
+                  hostId: "local",
+                  deviceId: "Pixel_10",
+                  threadId: running,
+                  threadTitle: "Wave 2 Mobile",
+                },
+              ],
+            });
+
+            const opened = yield* call("device_open", { platform: "android", hostId: "local" });
+            expect(opened.isError).toBe(false);
+            const { quickStart } = opened.structuredContent as { quickStart: string };
+            expect(quickStart).toContain(
+              "Provisioned dedicated parallel device Pixel_10_harpia_2 (emulator-5556)",
+            );
+          }),
+        {
+          state: Effect.succeed({
+            ...multiHostState,
+            devices: [...multiHostState.devices, parallelPixel],
+          }),
+          activeDeviceHolders: () =>
+            Effect.succeed([
+              { hostId: "local", deviceId: DeviceId.make("Pixel_10"), threadId: running },
+            ]),
+          allocateForThread: () => Effect.succeed({ device: parallelPixel, provisioned: true }),
+        },
+        (id) => ({ ...McpToolAccessTestkit.liveThreadShell(id), title: "Wave 2 Mobile" }),
+      );
+    },
+  );
+
+  it.effect("creates virtual devices and blocks removing devices held by active threads", () => {
+    const running = ThreadId.make("thread-running");
+    const removed: Array<{ hostId?: string | undefined; deviceId: string }> = [];
+    const created: Array<{
+      hostId?: string | undefined;
+      platform: string;
+      name?: string | undefined;
+    }> = [];
+    return run(
+      [],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const createdRes = yield* call("device_create", {
+            hostId: "MAC MINI",
+            platform: "android",
+            name: "Pixel_10_E2E",
+          });
+          expect(createdRes.isError).toBe(false);
+          expect(created).toEqual([
+            { hostId: "mac-mini", platform: "android", name: "Pixel_10_E2E" },
+          ]);
+
+          const busyRemove = yield* call("device_remove", {
+            hostId: "local",
+            deviceId: "Pixel_10",
+          });
+          expect(busyRemove.isError).toBe(true);
+          expect(text(busyRemove)).toContain("Cannot remove Pixel 10 (Pixel_10)");
+          expect(text(busyRemove)).toContain("Fix checkout");
+          expect(removed).toEqual([]);
+
+          const freeRemove = yield* call("device_remove", {
+            hostId: "mac-mini",
+            deviceId: "MAC-UDID",
+          });
+          expect(freeRemove.isError).toBe(false);
+          expect(removed).toEqual([{ hostId: "mac-mini", deviceId: "MAC-UDID" }]);
+        }),
+      {
+        create: (input) =>
+          Effect.sync(() => {
+            created.push({ hostId: input.hostId, platform: input.platform, name: input.name });
+            return {
+              ...macPixel,
+              id: DeviceId.make(input.name ?? "Pixel_10_harpia_2"),
+              name: input.name ?? "Pixel_10_harpia_2",
+            };
+          }),
+        remove: (input) =>
+          input.hostId === "local"
+            ? Effect.fail(
+                new DeviceService.DeviceInUseError({
+                  hostId: "local",
+                  deviceId: input.deviceId,
+                  deviceName: "Pixel 10",
+                  holders: [running],
+                }),
+              )
+            : Effect.sync(() => {
+                removed.push({ hostId: input.hostId, deviceId: input.deviceId });
+              }),
+      },
+      (id) => ({ ...McpToolAccessTestkit.liveThreadShell(id), title: "Fix checkout" }),
+    );
+  });
+
+  it.effect("surfaces active holders when parallel device auto-provisioning hits its limit", () => {
+    const running = ThreadId.make("thread-running");
+    return run(
+      [],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const result = yield* call("device_open", {
+            deviceId: "Pixel_10",
+            hostId: "local",
+            isolated: true,
+          });
+          expect(result.isError).toBe(true);
+          expect(text(result)).toContain("parallel managed device limit (2)");
+          expect(text(result)).toContain("'Mobile E2E' (thread-running)");
+        }),
+      {
+        allocateForThread: () =>
+          Effect.fail(
+            new DeviceService.DeviceParallelLimitError({
+              hostId: "local",
+              hostLabel: "This machine",
+              platform: "android",
+              limit: 2,
+              holders: [running],
+            }),
+          ),
+      },
+      (id) => ({ ...McpToolAccessTestkit.liveThreadShell(id), title: "Mobile E2E" }),
+    );
+  });
+
+  it.effect("blocks device_create and device_remove when agent device access is disabled", () => {
+    let createdCount = 0;
+    let removedCount = 0;
+    return run(
+      [],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const createdRes = yield* call("device_create", {
+            hostId: "local",
+            platform: "android",
+          });
+          expect(createdRes.isError).toBe(true);
+          expect(text(createdRes)).toContain("Agent device access requires enabled device support");
+
+          const removedRes = yield* call("device_remove", {
+            hostId: "local",
+            deviceId: "Pixel_10",
+          });
+          expect(removedRes.isError).toBe(true);
+          expect(text(removedRes)).toContain("Agent device access requires enabled device support");
+
+          expect(createdCount).toBe(0);
+          expect(removedCount).toBe(0);
+        }),
+      {
+        agentReadinessIfSupported: () => Effect.succeed(null),
+        create: () =>
+          Effect.sync(() => {
+            createdCount += 1;
+            return localPixel;
+          }),
+        remove: () =>
+          Effect.sync(() => {
+            removedCount += 1;
+          }),
+      },
+    );
+  });
 });

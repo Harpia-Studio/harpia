@@ -642,6 +642,8 @@ const HARPIA_MCP_TOOLS: Readonly<Record<string, HarpiaMcpToolDefinition>> = {
     "device",
   ),
   device_close: tool(["Close", "Closing", "Closed", "a device"], "device", "device"),
+  device_create: tool(["Create", "Creating", "Created", "a virtual device"], "device", "device"),
+  device_remove: tool(["Remove", "Removing", "Removed", "a virtual device"], "device", "device"),
   run_scheduled_task_now: tool(
     ["Run", "Running", "Requested a run of", "a scheduled task"],
     "schedule-run",

@@ -26,6 +26,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -2203,5 +2204,534 @@ describe("Android boot and stream readiness", () => {
         reason: "launch_failed",
       });
     }),
+  );
+
+  it.effect(
+    "serializes concurrent Android /api/devices/boot port allocations on the same host",
+    () =>
+      Effect.gen(function* () {
+        const avdTwo = { ...avd, id: "Pixel_9_harpia_2", name: "Pixel_9_harpia_2" };
+        const firstBootInFlight = yield* Deferred.make<void>();
+        const releaseFirstBoot = yield* Deferred.make<void>();
+        let concurrentBoots = 0;
+        let maxConcurrentBoots = 0;
+        let nextPort = 5554;
+        const operations = makeOps(
+          HttpClient.make((request) =>
+            Effect.gen(function* () {
+              const pathname = new URL(request.url).pathname;
+              if (pathname === "/api/devices/boot") {
+                concurrentBoots++;
+                maxConcurrentBoots = Math.max(maxConcurrentBoots, concurrentBoots);
+                const assignedPort = nextPort;
+                nextPort += 2;
+                if (assignedPort === 5554) {
+                  yield* Deferred.succeed(firstBootInFlight, undefined);
+                  yield* Deferred.await(releaseFirstBoot);
+                }
+                concurrentBoots--;
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({ ok: true, serial: `emulator-${assignedPort}` }),
+                );
+              }
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({ ok: true, status: "streaming" }),
+              );
+            }),
+          ),
+          () => Effect.succeed({ code: 0, stdout: "1\n", stderr: "" }),
+        );
+
+        const first = yield* Effect.forkChild(operations.boot(avd));
+        yield* Deferred.await(firstBootInFlight);
+        const second = yield* Effect.forkChild(operations.boot(avdTwo));
+        yield* Effect.yieldNow;
+        expect(maxConcurrentBoots).toBe(1);
+
+        yield* Deferred.succeed(releaseFirstBoot, undefined);
+        const serials = yield* Effect.all([Fiber.join(first), Fiber.join(second)]);
+        expect(serials).toEqual(["emulator-5554", "emulator-5556"]);
+        expect(maxConcurrentBoots).toBe(1);
+      }),
+  );
+});
+
+describe("parallel device provisioning and allocation", () => {
+  const makeProvisioningService = Effect.fn("makeProvisioningService")(function* (
+    initialDevices: ReadonlyArray<Omit<DeviceSummary, "hostId">>,
+    maxParallelManagedDevices = 4,
+  ) {
+    let devices = [...initialDevices];
+    const createdNames: Array<string> = [];
+    const removedIds: Array<{ id: string; booted: boolean }> = [];
+    let nextPort = 5554;
+    const ready: DeviceHost.DeviceHostReady = {
+      nodePath: process.execPath,
+      hub: { origin: "http://device.test" },
+      devices: {
+        list: Effect.sync(() => ({ devices: [...devices], detail: undefined })),
+        boot: (device) =>
+          Effect.sync(() => {
+            const serial =
+              device.platform === "android" ? `emulator-${(nextPort += 2) - 2}` : device.id;
+            devices = devices.map((entry) =>
+              entry.id === device.id ? { ...entry, id: serial, booted: true } : entry,
+            );
+            return serial;
+          }),
+        attach: () => Effect.void,
+        shutdown: (device) =>
+          Effect.sync(() => {
+            devices = devices.map((entry) =>
+              entry.id === device.id
+                ? {
+                    ...entry,
+                    id: entry.platform === "android" ? entry.name : entry.id,
+                    booted: false,
+                  }
+                : entry,
+            );
+          }),
+        screenshot: () => Effect.succeed(minimalPng),
+        create: (input) =>
+          Effect.sync(() => {
+            createdNames.push(input.name);
+            const created = {
+              id: input.platform === "ios" ? `SIM-${createdNames.length}` : input.name,
+              name: input.name,
+              platform: input.platform,
+              version: input.platform === "ios" ? "iOS 26.0" : "Android API 35",
+              booted: false,
+              physical: false,
+            };
+            devices.push(created);
+            return created;
+          }),
+        remove: (device) =>
+          Effect.sync(() => {
+            removedIds.push({ id: device.id, booted: device.booted });
+            devices = devices.filter((entry) => entry.id !== device.id);
+          }),
+      },
+      run: () => Effect.succeed({ code: 0, stdout: " V....D libx264 H.264\n", stderr: "" }),
+      helpers: { serveSimAxSettings: null, serveSimCli: null },
+    };
+    const host: DeviceHost.DeviceHost["Service"] = {
+      id: LOCAL_DEVICE_HOST_ID,
+      label: "This machine",
+      summary: Effect.succeed({
+        id: LOCAL_DEVICE_HOST_ID,
+        label: "This machine",
+        kind: "local",
+        platforms: [
+          { platform: "ios", available: true },
+          { platform: "android", available: true },
+        ],
+        hubInstalled: true,
+        agentDeviceInstalled: true,
+      }),
+      platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+      ensureReady: () => Effect.succeed(ready),
+      ensureAgentReady: () => Effect.succeed({ ...ready, agentDevice: null }),
+      current: Effect.succeed(ready),
+      stopAgent: Effect.void,
+      stop: Effect.void,
+    };
+    const service = yield* DeviceService.makeWithHosts(new Map([[host.id, host]])).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettings.layerTest({
+            enableDeviceSupport: true,
+            enableAgentDeviceAccess: true,
+            maxParallelManagedDevices,
+          }),
+          NodeCrypto.layer,
+        ),
+      ),
+    );
+    return { service, createdNames, removedIds };
+  });
+
+  it.effect(
+    "skips busy devices, reuses idle ones, and auto-provisions distinct parallel slots concurrently",
+    () =>
+      Effect.gen(function* () {
+        const { service, createdNames } = yield* makeProvisioningService([
+          {
+            id: "Pixel_9_API_35",
+            name: "Pixel_9_API_35",
+            platform: "android",
+            version: "Android API 35",
+            booted: false,
+            physical: false,
+          },
+        ]);
+        const threadA = ThreadId.make("thread-a");
+        const threadB = ThreadId.make("thread-b");
+        const threadC = ThreadId.make("thread-c");
+        const activeThreads = new Set<ThreadId>([threadA, threadB, threadC]);
+        const isThreadActive = (id: ThreadId) => Effect.sync(() => activeThreads.has(id));
+
+        const scopeA = yield* Scope.make();
+        const allocA = yield* service
+          .allocateForThread({
+            threadId: threadA,
+            hostId: LOCAL_DEVICE_HOST_ID,
+            platform: "android",
+            isThreadActive,
+          })
+          .pipe(Effect.provideService(Scope.Scope, scopeA));
+        expect(allocA).toMatchObject({ device: { name: "Pixel_9_API_35" }, provisioned: false });
+
+        // While thread A still holds its in-flight reservation, thread B gets a new parallel AVD.
+        const scopeB = yield* Scope.make();
+        const allocB = yield* service
+          .allocateForThread({
+            threadId: threadB,
+            hostId: LOCAL_DEVICE_HOST_ID,
+            platform: "android",
+            isThreadActive,
+          })
+          .pipe(Effect.provideService(Scope.Scope, scopeB));
+        expect(allocB).toMatchObject({
+          device: { name: "Pixel_9_API_35_harpia_2" },
+          provisioned: true,
+        });
+        expect(createdNames).toEqual(["Pixel_9_API_35_harpia_2"]);
+
+        // Both open their reserved devices and release their temporary reservations.
+        const sessionA = yield* service.open({
+          threadId: threadA,
+          hostId: LOCAL_DEVICE_HOST_ID,
+          deviceId: allocA.device.id,
+          platform: "android",
+        });
+        yield* Scope.close(scopeA, Exit.void);
+        const sessionB = yield* service.open({
+          threadId: threadB,
+          hostId: LOCAL_DEVICE_HOST_ID,
+          deviceId: allocB.device.id,
+          platform: "android",
+        });
+        yield* Scope.close(scopeB, Exit.void);
+        expect(sessionA.deviceId).toBe("emulator-5554");
+        expect(sessionB.deviceId).toBe("emulator-5556");
+
+        // Once thread B becomes idle, thread C settles B's idle claim and reuses B's warm parallel device.
+        activeThreads.delete(threadB);
+        const allocC = yield* Effect.scoped(
+          service.allocateForThread({
+            threadId: threadC,
+            hostId: LOCAL_DEVICE_HOST_ID,
+            platform: "android",
+            isThreadActive,
+          }),
+        );
+        expect(allocC).toMatchObject({
+          device: { id: "emulator-5556", name: "Pixel_9_API_35_harpia_2" },
+          provisioned: false,
+        });
+        expect(createdNames).toEqual(["Pixel_9_API_35_harpia_2"]);
+      }),
+  );
+
+  it.effect("enforces maxParallelManagedDevices and supports explicit create and remove", () =>
+    Effect.gen(function* () {
+      const { service, removedIds } = yield* makeProvisioningService(
+        [
+          {
+            id: "emulator-5554",
+            name: "Pixel_9_API_35",
+            platform: "android",
+            version: "Android 15.0",
+            booted: true,
+            physical: false,
+          },
+          {
+            id: "emulator-5556",
+            name: "Pixel_9_API_35_harpia_2",
+            platform: "android",
+            version: "Android 15.0",
+            booted: true,
+            physical: false,
+          },
+        ],
+        1,
+      );
+      const threadA = ThreadId.make("thread-a");
+      const threadB = ThreadId.make("thread-b");
+      const threadC = ThreadId.make("thread-c");
+      yield* service.open({
+        threadId: threadA,
+        hostId: LOCAL_DEVICE_HOST_ID,
+        deviceId: DeviceId.make("emulator-5554"),
+        platform: "android",
+      });
+      yield* service.open({
+        threadId: threadB,
+        hostId: LOCAL_DEVICE_HOST_ID,
+        deviceId: DeviceId.make("emulator-5556"),
+        platform: "android",
+      });
+
+      const limitError = yield* Effect.scoped(
+        service.allocateForThread({
+          threadId: threadC,
+          hostId: LOCAL_DEVICE_HOST_ID,
+          platform: "android",
+          isThreadActive: () => Effect.succeed(true),
+        }),
+      ).pipe(Effect.flip);
+      expect(limitError).toMatchObject({
+        _tag: "DeviceParallelLimitError",
+        limit: 1,
+      });
+
+      const manual = yield* service.create({
+        hostId: LOCAL_DEVICE_HOST_ID,
+        platform: "android",
+        name: "Pixel_9_Custom",
+        boot: false,
+      });
+      expect(manual.name).toBe("Pixel_9_Custom");
+      expect(manual.booted).toBe(false);
+
+      yield* service.remove({
+        hostId: LOCAL_DEVICE_HOST_ID,
+        deviceId: manual.id,
+        platform: "android",
+      });
+      expect(removedIds).toEqual([{ id: "Pixel_9_Custom", booted: false }]);
+
+      // Removing a device while another active thread holds it is rejected atomically.
+      const inUseError = yield* service
+        .remove(
+          {
+            hostId: LOCAL_DEVICE_HOST_ID,
+            deviceId: DeviceId.make("emulator-5554"),
+            platform: "android",
+          },
+          { threadId: threadC, isThreadActive: () => Effect.succeed(true) },
+        )
+        .pipe(Effect.flip);
+      expect(inUseError).toMatchObject({
+        _tag: "DeviceInUseError",
+        deviceId: "emulator-5554",
+      });
+
+      // Idle UI-opened panel sessions (without an agent claim) stay intact when another thread allocates.
+      const allocWhenIdleUiOpen = yield* Effect.scoped(
+        service.allocateForThread({
+          threadId: threadC,
+          hostId: LOCAL_DEVICE_HOST_ID,
+          platform: "android",
+          isThreadActive: () => Effect.succeed(false),
+        }),
+      );
+      expect(allocWhenIdleUiOpen.device.id).toBe("emulator-5554");
+      expect((yield* service.sessionsForThread(threadA)).map((s) => s.deviceId)).toEqual([
+        "emulator-5554",
+      ]);
+    }),
+  );
+
+  it.effect(
+    "holds a non-leaking reservation across create(boot: true) and keeps EAS catalog hosts non-exclusive mid-boot",
+    () =>
+      Effect.gen(function* () {
+        const bootStarted = yield* Deferred.make<void>();
+        const releaseBoot = yield* Deferred.make<void>();
+        const devices: Array<Omit<DeviceSummary, "hostId">> = [];
+        const ready: DeviceHost.DeviceHostReady = {
+          nodePath: process.execPath,
+          hub: { origin: "http://device.test" },
+          devices: {
+            list: Effect.sync(() => ({ devices: [...devices], detail: undefined })),
+            boot: (device) =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(bootStarted, undefined);
+                yield* Deferred.await(releaseBoot);
+                const serial = "emulator-5558";
+                for (let i = 0; i < devices.length; i += 1) {
+                  if (devices[i]?.id === device.id) {
+                    devices[i] = { ...devices[i]!, id: serial, booted: true };
+                  }
+                }
+                return serial;
+              }),
+            attach: () => Effect.void,
+            shutdown: () => Effect.void,
+            screenshot: () => Effect.succeed(minimalPng),
+            create: (input) =>
+              Effect.sync(() => {
+                const created = {
+                  id: input.name,
+                  name: input.name,
+                  platform: input.platform,
+                  version: "Android API 35",
+                  booted: false,
+                  physical: false,
+                };
+                devices.push(created);
+                return created;
+              }),
+            remove: () => Effect.void,
+          },
+          run: () => Effect.succeed({ code: 0, stdout: " V....D libx264 H.264\n", stderr: "" }),
+          helpers: { serveSimAxSettings: null, serveSimCli: null },
+        };
+        const localHost: DeviceHost.DeviceHost["Service"] = {
+          id: LOCAL_DEVICE_HOST_ID,
+          label: "This machine",
+          summary: Effect.succeed({
+            id: LOCAL_DEVICE_HOST_ID,
+            label: "This machine",
+            kind: "local",
+            platforms: [{ platform: "android", available: true }],
+            hubInstalled: true,
+            agentDeviceInstalled: true,
+          }),
+          platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+          ensureReady: () => Effect.succeed(ready),
+          ensureAgentReady: () => Effect.succeed({ ...ready, agentDevice: null }),
+          current: Effect.succeed(ready),
+          stopAgent: Effect.void,
+          stop: Effect.void,
+        };
+        const easBootStarted = yield* Deferred.make<void>();
+        const releaseEasBoot = yield* Deferred.make<void>();
+        const easCatalog = {
+          id: "eas:ios-26",
+          name: "iPhone 17 Pro",
+          platform: "ios" as const,
+          version: "iOS 26.0",
+          booted: false,
+          physical: false,
+        };
+        const easReady: DeviceHost.DeviceHostReady = {
+          nodePath: process.execPath,
+          hub: { origin: "http://eas.test" },
+          devices: {
+            list: Effect.succeed({ devices: [easCatalog], detail: undefined }),
+            boot: () =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(easBootStarted, undefined);
+                yield* Deferred.await(releaseEasBoot);
+                return "eas:ios-26";
+              }),
+            attach: () => Effect.void,
+            shutdown: () => Effect.void,
+            screenshot: () => Effect.succeed(minimalPng),
+          },
+          run: () => Effect.succeed({ code: 0, stdout: "", stderr: "" }),
+          helpers: { serveSimAxSettings: null, serveSimCli: null },
+        };
+        const easHost: DeviceHost.DeviceHost["Service"] = {
+          id: "eas",
+          label: "EAS Cloud",
+          summary: Effect.succeed({
+            id: "eas",
+            label: "EAS Cloud",
+            kind: "eas",
+            platforms: [{ platform: "ios", available: true }],
+            hubInstalled: true,
+            agentDeviceInstalled: true,
+          }),
+          platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+          ensureReady: () => Effect.succeed(easReady),
+          ensureAgentReady: () => Effect.succeed({ ...easReady, agentDevice: null }),
+          current: Effect.succeed(easReady),
+          stopAgent: Effect.void,
+          stop: Effect.void,
+        };
+
+        const service = yield* DeviceService.makeWithHosts(
+          new Map([
+            [localHost.id, localHost],
+            [easHost.id, easHost],
+          ]),
+        ).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              ServerSettings.layerTest({
+                enableDeviceSupport: true,
+                enableAgentDeviceAccess: true,
+                maxParallelManagedDevices: 4,
+              }),
+              NodeCrypto.layer,
+            ),
+          ),
+        );
+
+        // Create with boot: true blocks concurrent remove and does not leak internal reservation ids.
+        const creating = yield* Effect.forkChild(
+          service.create({
+            hostId: LOCAL_DEVICE_HOST_ID,
+            platform: "android",
+            name: "Pixel_9_BootLock",
+            boot: true,
+          }),
+        );
+        yield* Deferred.await(bootStarted);
+        expect(
+          yield* service.activeDeviceHolders({
+            threadId: ThreadId.make("thread-observer"),
+            hostId: LOCAL_DEVICE_HOST_ID,
+            isThreadActive: () => Effect.succeed(true),
+          }),
+        ).toEqual([]);
+        const busyDuringBoot = yield* service
+          .remove({
+            hostId: LOCAL_DEVICE_HOST_ID,
+            deviceId: DeviceId.make("Pixel_9_BootLock"),
+            platform: "android",
+          })
+          .pipe(Effect.flip);
+        expect(busyDuringBoot).toMatchObject({
+          _tag: "DeviceOperationError",
+          operation: "remove",
+          reason: "device_busy",
+        });
+        const openDuringBoot = yield* service
+          .open({
+            threadId: ThreadId.make("thread-observer"),
+            hostId: LOCAL_DEVICE_HOST_ID,
+            deviceId: DeviceId.make("Pixel_9_BootLock"),
+            platform: "android",
+          })
+          .pipe(Effect.flip);
+        expect(openDuringBoot).toMatchObject({
+          _tag: "DeviceOperationError",
+          operation: "open",
+          reason: "device_busy",
+        });
+        yield* Deferred.succeed(releaseBoot, undefined);
+        const created = yield* Fiber.join(creating);
+        expect(created).toMatchObject({ id: "emulator-5558", booted: true });
+
+        // EAS catalog device stays concurrently allocatable while another thread is mid-boot.
+        const openingEas = yield* Effect.forkChild(
+          service.open({
+            threadId: ThreadId.make("thread-eas-1"),
+            hostId: "eas",
+            deviceId: DeviceId.make("eas:ios-26"),
+            platform: "ios",
+          }),
+        );
+        yield* Deferred.await(easBootStarted);
+        const allocEas = yield* Effect.scoped(
+          service.allocateForThread({
+            threadId: ThreadId.make("thread-eas-2"),
+            hostId: "eas",
+            platform: "ios",
+            isThreadActive: () => Effect.succeed(true),
+          }),
+        );
+        expect(allocEas).toMatchObject({ device: { id: "eas:ios-26" }, provisioned: false });
+        yield* Deferred.succeed(releaseEasBoot, undefined);
+        yield* Fiber.join(openingEas);
+      }),
   );
 });

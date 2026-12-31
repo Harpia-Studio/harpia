@@ -193,7 +193,13 @@ const deviceHostEnvironment = (
     ([key]) => key.toUpperCase() === "SYSTEMROOT",
   )?.[1];
   const prepend = [
-    ...(sdkRoot ? [path.join(sdkRoot, "platform-tools"), path.join(sdkRoot, "emulator")] : []),
+    ...(sdkRoot
+      ? [
+          path.join(sdkRoot, "platform-tools"),
+          path.join(sdkRoot, "emulator"),
+          path.join(sdkRoot, "cmdline-tools", "latest", "bin"),
+        ]
+      : []),
     ...(hostPlatform === "win32" && systemRoot
       ? [path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0")]
       : []),
@@ -290,6 +296,8 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     Effect.map((sdk) => deviceHostEnvironment(environment, sdk.root, hostPlatform, path)),
   );
   const startLock = yield* Semaphore.make(1);
+  const androidBootLock = yield* Semaphore.make(1);
+  const pendingCreatedDevices = new Map<string, DeviceHost.HostDevice>();
   const runningRef = yield* Ref.make<RunningHost | null>(null);
   const restartDelayRef = yield* Ref.make(0);
   const hostId = LOCAL_DEVICE_HOST_ID;
@@ -976,6 +984,9 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       token: running.hub.token,
       http: httpClient,
       run,
+      nodePath: running.hub.nodePath,
+      androidBootLock,
+      pendingCreatedDevices,
       platformAvailable: (platform) =>
         platformAvailability(platform).pipe(Effect.map((availability) => availability.available)),
       avdsAvailable: currentSdk.pipe(Effect.map((sdk) => sdk.emulator)),
@@ -1003,6 +1014,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
 
   const stop: DeviceHost.DeviceHost["Service"]["stop"] = startLock.withPermits(1)(
     Effect.gen(function* () {
+      pendingCreatedDevices.clear();
       const running = yield* Ref.getAndSet(runningRef, null);
       // Hub cleanup waits for its exit unbounded; it must not strand the detached agent daemon.
       yield* Effect.all(

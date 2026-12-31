@@ -1,10 +1,13 @@
 import {
   OrchestratorMcpFailure,
   DeviceToolCloseInput,
+  DeviceToolCreateInput,
+  DeviceToolCreateResult,
   DeviceToolError,
   DeviceToolListResult,
   DeviceToolOpenInput,
   DeviceToolOpenResult,
+  DeviceToolRemoveInput,
   DeviceToolScreenshotResult,
   DeviceToolTargetInput,
 } from "@harpia/contracts";
@@ -29,7 +32,7 @@ const DeviceToolFailure = Schema.Union([DeviceToolError, OrchestratorMcpFailure]
 
 const DeviceListTool = Tool.make("device_list", {
   description:
-    "List iOS Simulators and Android Emulators on every device host, what each host can run, and what is open in this thread's Device panel. Call before `device_open` when you do not know a device id.",
+    "List iOS Simulators and Android Emulators on every device host, what each host can run, what is open in this thread's Device panel, and which devices are currently in use by other active threads. Call before `device_open` when you do not know a device id.",
   // An empty struct serializes as `anyOf [object, array]`, which some
   // providers reject and then drop every tool on the server with it.
   parameters: Schema.Struct({
@@ -50,7 +53,7 @@ const DeviceListTool = Tool.make("device_list", {
 
 const DeviceOpenTool = Tool.make("device_open", {
   description:
-    "Open a simulator or emulator for this thread. Pass `deviceId` and `hostId` from `device_list`. Boots it if needed and shows it in the user's Device panel. Returns the `agent-device` CLI call pinned to that device. Drive the device with that CLI.",
+    "Open a simulator or emulator for this thread. Pass `deviceId` and `hostId` from `device_list`, or pass `platform` (with optional `isolated: true`) to automatically pick a free device or create a dedicated parallel emulator/simulator when all existing ones are busy with other active threads. Boots it if needed, shows it in the user's Device panel, and returns the bound `agent-device` CLI command.",
   parameters: DeviceToolOpenInput,
   success: DeviceToolOpenResult,
   failure: DeviceToolFailure,
@@ -100,7 +103,43 @@ const DeviceCloseTool = Tool.make("device_close", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-export const DeviceStandardToolkit = Toolkit.make(DeviceListTool, DeviceOpenTool, DeviceCloseTool);
+const DeviceCreateTool = Tool.make("device_create", {
+  description:
+    "Create a new iOS Simulator or Android Emulator on a local or SSH device host (reusing installed runtimes/system images). Useful for creating dedicated parallel devices without running avdmanager or simctl manually.",
+  parameters: DeviceToolCreateInput,
+  success: DeviceToolCreateResult,
+  failure: DeviceToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Create virtual device")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const DeviceRemoveTool = Tool.make("device_remove", {
+  description:
+    "Delete a virtual iOS Simulator or Android Emulator from a local or SSH device host (shutting it down first if booted). Refuses to delete physical devices or devices actively in use by another running thread.",
+  parameters: DeviceToolRemoveInput,
+  success: Schema.Record(Schema.String, Schema.Never),
+  failure: DeviceToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Remove virtual device")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const DeviceStandardToolkit = Toolkit.make(
+  DeviceListTool,
+  DeviceOpenTool,
+  DeviceCloseTool,
+  DeviceCreateTool,
+  DeviceRemoveTool,
+);
 
 export const DeviceScreenshotToolkit = Toolkit.make(DeviceScreenshotTool);
 
@@ -109,4 +148,6 @@ export const DeviceToolkit = Toolkit.make(
   DeviceOpenTool,
   DeviceScreenshotTool,
   DeviceCloseTool,
+  DeviceCreateTool,
+  DeviceRemoveTool,
 );

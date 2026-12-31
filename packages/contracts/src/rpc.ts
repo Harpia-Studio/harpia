@@ -521,10 +521,15 @@ import {
   DeviceActionInput,
   DeviceCloseInput,
   DeviceConfigureInput,
+  DeviceCreateInput,
+  DeviceCreateOptions,
+  DeviceCreateOptionsInput,
   DeviceDetail,
   DeviceDetailInput,
   DeviceError,
   DeviceListInput,
+  DeviceRemoveInput,
+  DeviceSummary,
   SshDeviceHostConfig,
   DeviceEasAccount,
   DeviceEasAccountError,
@@ -861,6 +866,9 @@ export const WS_METHODS = {
   deviceOpen: "device.open",
   deviceClose: "device.close",
   deviceShutdown: "device.shutdown",
+  deviceCreateOptions: "device.createOptions",
+  deviceCreate: "device.create",
+  deviceRemove: "device.remove",
   deviceDetail: "device.detail",
   deviceAction: "device.action",
 
@@ -3517,6 +3525,23 @@ const WsDeviceShutdownRpc = Rpc.make(WS_METHODS.deviceShutdown, {
   error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
 });
 
+const WsDeviceCreateOptionsRpc = Rpc.make(WS_METHODS.deviceCreateOptions, {
+  payload: DeviceCreateOptionsInput,
+  success: DeviceCreateOptions,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
+const WsDeviceCreateRpc = Rpc.make(WS_METHODS.deviceCreate, {
+  payload: DeviceCreateInput,
+  success: DeviceSummary,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
+const WsDeviceRemoveRpc = Rpc.make(WS_METHODS.deviceRemove, {
+  payload: DeviceRemoveInput,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
 const WsDeviceDetailRpc = Rpc.make(WS_METHODS.deviceDetail, {
   payload: DeviceDetailInput,
   success: DeviceDetail,
@@ -4307,6 +4332,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceOpenRpc,
   WsDeviceCloseRpc,
   WsDeviceShutdownRpc,
+  WsDeviceCreateOptionsRpc,
+  WsDeviceCreateRpc,
+  WsDeviceRemoveRpc,
   WsDeviceDetailRpc,
   WsDeviceActionRpc,
   WsSubscribeDeviceStateRpc,

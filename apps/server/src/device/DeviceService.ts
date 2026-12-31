@@ -2,6 +2,9 @@ import {
   type DeviceActionInput,
   type DeviceCloseInput,
   type DeviceConfigureInput,
+  type DeviceCreateInput,
+  type DeviceCreateOptions,
+  type DeviceCreateOptionsInput,
   type DeviceDetail,
   type DeviceDetailInput,
   type DeviceError,
@@ -11,8 +14,9 @@ import {
   DeviceNotFoundError,
   DeviceOperationError,
   type DeviceOpenInput,
-  type DevicePlatform,
+  DevicePlatform,
   DevicePlatformUnavailableError,
+  type DeviceRemoveInput,
   type DeviceServiceState,
   type DeviceSession,
   type DeviceShutdownInput,
@@ -28,9 +32,11 @@ import {
   type SimlockDeviceHostConfig,
   type SshDeviceHostConfig,
   type DeviceHostSummary,
+  isManagedParallelDevice,
   LOCAL_DEVICE_HOST_ID,
   LOCAL_DEVICE_HOST_LABEL,
-  type ThreadId,
+  nextParallelDeviceName,
+  ThreadId,
 } from "@harpia/contracts";
 import { extractPng } from "@harpia/shared/png";
 import { SshCommandError } from "@harpia/ssh/errors";
@@ -72,6 +78,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { isLocalSshDeviceHost, remoteSshDeviceHosts } from "./localSshDeviceHost.ts";
 
 import { readDeviceDetail, runDeviceAction } from "./DeviceActions.ts";
+import { unsupportedProvisioning } from "./DeviceProvisioning.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as SecretResolver from "@harpia/secret-provider-core/server/SecretResolver";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
@@ -188,6 +195,51 @@ export class DeviceListFailedError extends Schema.TaggedError<DeviceListFailedEr
 
 export const isDeviceListFailedError = Schema.is(DeviceListFailedError);
 
+export class DeviceParallelLimitError extends Schema.TaggedError<DeviceParallelLimitError>()(
+  "DeviceParallelLimitError",
+  {
+    hostId: DeviceHostId,
+    hostLabel: Schema.optional(Schema.String),
+    platform: DevicePlatform,
+    /** Null when the host does not support local/SSH parallel provisioning (e.g. cloud/pool hosts). */
+    limit: Schema.NullOr(Schema.Int),
+    holders: Schema.Array(ThreadId),
+  },
+) {
+  override get message(): string {
+    const where = hostName({ id: this.hostId, label: this.hostLabel });
+    if (this.limit === null) {
+      return `All ${this.platform} devices on ${where} are currently in use by other active threads, and this host does not support automatic parallel device provisioning. Wait for another thread to finish or choose another host.`;
+    }
+    if (this.limit === 0) {
+      return `All ${this.platform} devices on ${where} are currently in use by other active threads, and automatic parallel device creation is disabled (maxParallelManagedDevices = 0). Raise the limit in Settings > Devices or create a device explicitly with device_create.`;
+    }
+    return `All ${this.platform} devices on ${where} are currently in use by other active threads, and the parallel managed device limit (${this.limit}) has been reached. Raise the limit in Settings > Devices, wait for another thread to finish, or remove an unused parallel device.`;
+  }
+}
+
+export class DeviceInUseError extends Schema.TaggedError<DeviceInUseError>()("DeviceInUseError", {
+  hostId: DeviceHostId,
+  deviceId: DeviceId,
+  deviceName: Schema.String,
+  holders: Schema.Array(ThreadId),
+}) {
+  override get message(): string {
+    return `Device ${this.deviceName} (${this.deviceId}) is actively in use by another thread.`;
+  }
+}
+
+export interface DeviceAllocation {
+  readonly device: DeviceSummary;
+  readonly provisioned: boolean;
+}
+
+export interface DeviceActiveHolder {
+  readonly hostId: DeviceHostId;
+  readonly deviceId: DeviceId;
+  readonly threadId: ThreadId;
+}
+
 export class DeviceService extends Context.Service<
   DeviceService,
   {
@@ -244,6 +296,31 @@ export class DeviceService extends Context.Service<
     ) => Effect.Effect<DeviceSession, DeviceError>;
     readonly close: (input: DeviceCloseInput) => Effect.Effect<void, DeviceError>;
     readonly shutdown: (input: DeviceShutdownInput) => Effect.Effect<void, DeviceError>;
+    readonly createOptions: (
+      input: DeviceCreateOptionsInput,
+    ) => Effect.Effect<DeviceCreateOptions, DeviceError>;
+    readonly create: (input: DeviceCreateInput) => Effect.Effect<DeviceSummary, DeviceError>;
+    readonly remove: (
+      input: DeviceRemoveInput,
+      guard?: {
+        readonly threadId: ThreadId;
+        readonly isThreadActive: (holderThreadId: ThreadId) => Effect.Effect<boolean>;
+      },
+    ) => Effect.Effect<void, DeviceError | DeviceInUseError>;
+    readonly allocateForThread: (input: {
+      readonly threadId: ThreadId;
+      readonly hostId: DeviceHostId;
+      readonly platform: DevicePlatform;
+      readonly preferredDeviceId?: DeviceId | undefined;
+      readonly sourceDeviceId?: DeviceId | undefined;
+      readonly allowProvision?: boolean | undefined;
+      readonly isThreadActive: (holderThreadId: ThreadId) => Effect.Effect<boolean>;
+    }) => Effect.Effect<DeviceAllocation, DeviceError | DeviceParallelLimitError, Scope.Scope>;
+    readonly activeDeviceHolders: (input: {
+      readonly threadId: ThreadId;
+      readonly hostId?: DeviceHostId | undefined;
+      readonly isThreadActive: (holderThreadId: ThreadId) => Effect.Effect<boolean>;
+    }) => Effect.Effect<ReadonlyArray<DeviceActiveHolder>>;
     readonly detail: (input: DeviceDetailInput) => Effect.Effect<DeviceDetail, DeviceError>;
     readonly action: (input: DeviceActionInput) => Effect.Effect<DeviceDetail, DeviceError>;
     readonly screenshot: (input: {
@@ -354,11 +431,14 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const settings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
   const lifecycleLock = yield* Semaphore.make(1);
+  const allocationLock = yield* Semaphore.make(1);
+  const createLock = yield* Semaphore.make(1);
   const readDeviceSettings = settings.getSettings.pipe(
     Effect.map((value) => ({
       enabled: value.enableDeviceSupport,
       agentAccessEnabled: value.enableAgentDeviceAccess,
       onboardingCompleted: value.deviceOnboardingCompleted,
+      maxParallelManagedDevices: value.maxParallelManagedDevices,
     })),
     Effect.mapError(
       (cause) =>
@@ -366,6 +446,27 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     ),
   );
   const initialSettings = yield* readDeviceSettings;
+
+  interface DeviceReservation {
+    readonly token: symbol;
+    readonly kind: "allocate" | "create" | "remove";
+    readonly threadId?: ThreadId | undefined;
+    readonly hostId: DeviceHostId;
+    readonly deviceId: DeviceId;
+    readonly deviceName: string;
+    readonly platform: DevicePlatform;
+  }
+  const reservations = new Set<DeviceReservation>();
+  const reservationMatchesDevice = (
+    reservation: DeviceReservation,
+    device: Pick<DeviceSummary, "hostId" | "id" | "name" | "platform" | "physical">,
+  ) =>
+    reservation.hostId === device.hostId &&
+    (reservation.deviceId === device.id ||
+      (!device.physical &&
+        device.platform === "android" &&
+        reservation.platform === "android" &&
+        reservation.deviceName === device.name));
 
   const statePubSub = yield* PubSub.unbounded<DeviceServiceState>();
   const initialHosts = yield* Effect.forEach(hosts.values(), (host) => host.summary);
@@ -377,6 +478,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       supportsToolInspection: true,
       supportsEasHosts: true,
       supportsSimlockHosts: true,
+      supportsDeviceProvisioning: true,
       hosts: initialHosts,
       hostStatus: initialSettings.enabled ? "idle" : "disabled",
       hostStatuses: {},
@@ -971,6 +1073,19 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       if (!device) {
         return yield* missingAfterRefresh(state, host.id, input.deviceId, input.platform);
       }
+      if (
+        [...reservations].some(
+          (reservation) =>
+            (reservation.kind === "create" || reservation.kind === "remove") &&
+            reservationMatchesDevice(reservation, device),
+        )
+      ) {
+        return yield* new DeviceOperationError({
+          operation: "open",
+          reason: "device_busy",
+          cause: device.id,
+        });
+      }
       // Hosts that route their own streams never encode emulator video with serve-emu's ffmpeg.
       if (device.platform === "android" && !device.physical && !ready.upstream) {
         // Resolve the override on the device host the way its hub does.
@@ -999,85 +1114,116 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           });
         }
       }
-      if (!device.booted && input.boot !== false) {
-        const booting = { ...device, threadId: input.threadId };
-        yield* publish((current) => ({
-          ...current,
-          bootingDevices: [
-            ...(current.bootingDevices ?? []).filter(
-              (entry) => entry.hostId !== booting.hostId || entry.id !== booting.id,
-            ),
-            booting,
-          ],
-        }));
-        const bootedId = yield* ready.devices.boot(device, context).pipe(
-          Effect.ensuring(
-            publish((current) => ({
-              ...current,
-              bootingDevices: (current.bootingDevices ?? []).filter(
-                (entry) => entry.hostId !== booting.hostId || entry.id !== booting.id,
+      let bootingEntry: (DeviceSummary & { readonly threadId: ThreadId }) | undefined;
+      const clearBooting = (current: DeviceServiceState) =>
+        bootingEntry
+          ? (current.bootingDevices ?? []).filter((entry) => entry !== bootingEntry)
+          : current.bootingDevices;
+
+      let activeDevice = device;
+      return yield* Effect.gen(function* () {
+        if (!activeDevice.booted && input.boot !== false) {
+          const nextBooting: DeviceSummary & { readonly threadId: ThreadId } = {
+            ...activeDevice,
+            threadId: input.threadId,
+          };
+          bootingEntry = nextBooting;
+          yield* publish((current) => ({
+            ...current,
+            bootingDevices: [
+              ...(current.bootingDevices ?? []).filter(
+                (entry) =>
+                  entry.threadId !== nextBooting.threadId ||
+                  entry.hostId !== nextBooting.hostId ||
+                  entry.id !== nextBooting.id,
               ),
-            })),
-          ),
-        );
-        state = yield* refresh(ready);
-        const bootedPlatform = device.platform;
-        const status = state.hostStatuses[host.id];
-        // Retained entries predate the boot, so only a complete listing confirms the booted device.
-        device = status?.incompletePlatforms?.includes(bootedPlatform)
-          ? undefined
-          : bootedPlatform === "android" && status?.androidDiscoveryIncomplete === true
-            ? findDevice(state, host.id, bootedId)
-            : (findDevice(state, host.id, bootedId) ?? findDevice(state, host.id, device.id));
-        if (!device) {
-          return yield* missingAfterRefresh(state, host.id, bootedId, bootedPlatform);
+              nextBooting,
+            ],
+          }));
+          const bootedId = yield* ready.devices.boot(activeDevice, context);
+          state = yield* refresh(ready);
+          const bootedPlatform = activeDevice.platform;
+          const status = state.hostStatuses[host.id];
+          // Retained entries predate the boot, so only a complete listing confirms the booted device.
+          const refreshedDevice = status?.incompletePlatforms?.includes(bootedPlatform)
+            ? undefined
+            : bootedPlatform === "android" && status?.androidDiscoveryIncomplete === true
+              ? findDevice(state, host.id, bootedId)
+              : (findDevice(state, host.id, bootedId) ??
+                findDevice(state, host.id, activeDevice.id));
+          if (!refreshedDevice) {
+            return yield* missingAfterRefresh(state, host.id, bootedId, bootedPlatform);
+          }
+          activeDevice = refreshedDevice;
+        } else if (activeDevice.booted) {
+          yield* ready.devices.attach(activeDevice);
         }
-      } else if (device.booted) {
-        yield* ready.devices.attach(device);
-      }
-      if (hosts.get(host.id) !== host)
-        return yield* new DeviceHostUnavailableError({
-          hostId: host.id,
-          hostLabel: host.label,
-          reason: "Host configuration changed. Retry the operation.",
-        });
-      const openedAt = DateTime.formatIso(yield* DateTime.now);
-      const session: DeviceSession = {
-        threadId: input.threadId,
-        hostId: host.id,
-        deviceId: device.id,
-        ...(device.id === input.deviceId ? {} : { openedAs: input.deviceId }),
-        platform: device.platform,
-        openedAt,
-      };
-      yield* lifecycleLock.withPermit(
-        Effect.gen(function* () {
-          if (!(yield* readDeviceSettings).enabled)
-            return yield* new DeviceHostUnavailableError({
-              hostId: host.id,
-              hostLabel: host.label,
-              reason: "Device support was turned off while the device was opening.",
-            });
-          yield* publish((current) => {
-            const replaced = current.sessions.find(
-              (existing) =>
-                existing.threadId === session.threadId &&
-                existing.hostId === session.hostId &&
-                existing.deviceId === session.deviceId,
-            );
-            // Reopening by the booted id keeps the id the device was first opened as.
-            const openedAs = session.openedAs ?? replaced?.openedAs;
-            return {
-              ...current,
-              sessions: [
-                ...current.sessions.filter((existing) => existing !== replaced),
-                openedAs === undefined ? session : { ...session, openedAs },
-              ],
-            };
+        if (hosts.get(host.id) !== host)
+          return yield* new DeviceHostUnavailableError({
+            hostId: host.id,
+            hostLabel: host.label,
+            reason: "Host configuration changed. Retry the operation.",
           });
-        }),
+        const openedAt = DateTime.formatIso(yield* DateTime.now);
+        const session: DeviceSession = {
+          threadId: input.threadId,
+          hostId: host.id,
+          deviceId: activeDevice.id,
+          ...(activeDevice.id === input.deviceId ? {} : { openedAs: input.deviceId }),
+          platform: activeDevice.platform,
+          openedAt,
+        };
+        yield* lifecycleLock.withPermit(
+          Effect.gen(function* () {
+            if (!(yield* readDeviceSettings).enabled)
+              return yield* new DeviceHostUnavailableError({
+                hostId: host.id,
+                hostLabel: host.label,
+                reason: "Device support was turned off while the device was opening.",
+              });
+            if (
+              [...reservations].some(
+                (reservation) =>
+                  reservation.kind === "remove" &&
+                  reservationMatchesDevice(reservation, activeDevice),
+              )
+            ) {
+              return yield* new DeviceOperationError({
+                operation: "open",
+                reason: "device_busy",
+                cause: activeDevice.id,
+              });
+            }
+            yield* publish((current) => {
+              const replaced = current.sessions.find(
+                (existing) =>
+                  existing.threadId === session.threadId &&
+                  existing.hostId === session.hostId &&
+                  existing.deviceId === session.deviceId,
+              );
+              // Reopening by the booted id keeps the id the device was first opened as.
+              const openedAs = session.openedAs ?? replaced?.openedAs;
+              return {
+                ...current,
+                bootingDevices: clearBooting(current),
+                sessions: [
+                  ...current.sessions.filter((existing) => existing !== replaced),
+                  openedAs === undefined ? session : { ...session, openedAs },
+                ],
+              };
+            });
+          }),
+        );
+        return session;
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) && bootingEntry
+            ? publish((current) => ({ ...current, bootingDevices: clearBooting(current) })).pipe(
+                Effect.asVoid,
+              )
+            : Effect.void,
+        ),
       );
-      return session;
     },
   );
 
@@ -1191,6 +1337,556 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       yield* refreshAfterShutdown(ready);
     },
   );
+
+  const createOptions: DeviceService["Service"]["createOptions"] = Effect.fn(
+    "DeviceService.createOptions",
+  )(function* (input) {
+    const host = yield* resolveHost(input.hostId);
+    const ready = yield* readiness(host.id);
+    if (!ready.devices.createOptions) {
+      return { hostId: host.id, ios: { runtimes: [] }, android: { runtimes: [] } };
+    }
+    const options = yield* ready.devices.createOptions;
+    return { hostId: host.id, ...options };
+  });
+
+  const createDeviceOnDisk = Effect.fn("DeviceService.createDeviceOnDisk")(function* (
+    ready: DeviceReadiness,
+    input: DeviceCreateInput,
+  ) {
+    if (!ready.devices.create) {
+      return yield* unsupportedProvisioning("create", input.platform);
+    }
+    const state = yield* refresh(ready);
+    const platformDevices = state.devices.filter(
+      (device) => device.hostId === ready.hostId && device.platform === input.platform,
+    );
+    let sourceDevice: DeviceSummary | undefined;
+    if (input.sourceDeviceId !== undefined) {
+      const candidate = findDeviceOrBootedAvd(
+        state,
+        ready.hostId,
+        input.sourceDeviceId,
+        input.platform,
+      );
+      sourceDevice = candidate?.platform === input.platform ? candidate : undefined;
+      if (!sourceDevice) {
+        return yield* new DeviceNotFoundError({
+          hostId: ready.hostId,
+          deviceId: input.sourceDeviceId,
+        });
+      }
+      if (sourceDevice.physical) {
+        return yield* unsupportedProvisioning("create", input.platform);
+      }
+    } else if (!input.runtime && !input.deviceType) {
+      const virtualDevices = platformDevices.filter((device) => !device.physical);
+      sourceDevice =
+        virtualDevices.find((device) => !isManagedParallelDevice(device)) ?? virtualDevices[0];
+    }
+    const existingNames = new Set(
+      platformDevices.flatMap((device) =>
+        device.platform === "android" && !device.booted ? [device.name, device.id] : [device.name],
+      ),
+    );
+    let name: string;
+    if (input.name !== undefined) {
+      const taken = new Set([...existingNames].map((entry) => entry.toLowerCase()));
+      if (taken.has(input.name.toLowerCase())) {
+        return yield* new DeviceOperationError({
+          operation: "create",
+          reason: "name_conflict",
+          cause: input.name,
+        });
+      }
+      name = input.name;
+    } else {
+      const baseName = sourceDevice?.name ?? (input.platform === "android" ? "Android" : "iPhone");
+      name = nextParallelDeviceName(baseName, input.platform, existingNames);
+    }
+    const created = yield* ready.devices.create({
+      platform: input.platform,
+      name,
+      runtime: input.runtime,
+      deviceType: input.deviceType,
+      sourceDeviceId: sourceDevice?.id,
+      sourceDeviceName: sourceDevice?.name,
+    });
+    const afterCreate = yield* refresh(ready);
+    const listed =
+      findDevice(afterCreate, ready.hostId, DeviceId.make(created.id)) ??
+      ({ ...created, hostId: ready.hostId } satisfies DeviceSummary);
+    return listed;
+  });
+
+  const create: DeviceService["Service"]["create"] = Effect.fn("DeviceService.create")(
+    function* (input) {
+      const host = yield* resolveHost(input.hostId);
+      yield* ensurePlatform(host, input.platform);
+      const ready = yield* readiness(host.id);
+      if (input.boot === false) {
+        return yield* createLock.withPermit(createDeviceOnDisk(ready, input));
+      }
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const created = yield* allocationLock.withPermit(
+            createLock.withPermit(
+              Effect.gen(function* () {
+                const device = yield* createDeviceOnDisk(ready, input);
+                // Hold a create reservation before releasing `allocationLock` / `createLock` so
+                // concurrent `allocateForThread` / `open` / `remove` cannot claim or delete it mid-boot.
+                const reservation: DeviceReservation = {
+                  token: Symbol("device-create-boot"),
+                  kind: "create",
+                  hostId: device.hostId,
+                  deviceId: device.id,
+                  deviceName: device.name,
+                  platform: device.platform,
+                };
+                yield* Effect.acquireRelease(
+                  Effect.sync(() => {
+                    reservations.add(reservation);
+                  }),
+                  () =>
+                    Effect.sync(() => {
+                      reservations.delete(reservation);
+                    }),
+                );
+                return device;
+              }),
+            ),
+          );
+          const bootedId = yield* ready.devices.boot(created);
+          const afterBoot = yield* refresh(ready);
+          return (
+            findDevice(afterBoot, ready.hostId, DeviceId.make(bootedId)) ??
+            findDevice(afterBoot, ready.hostId, created.id) ?? {
+              ...created,
+              id: DeviceId.make(bootedId),
+              booted: true,
+            }
+          );
+        }),
+      );
+    },
+  );
+
+  const hasAgentClaim = (session: DeviceSession) =>
+    agentDeviceSession(session.threadId, session.hostId, session.deviceId).pipe(
+      Effect.provideService(Digest.Digest, digest),
+      Effect.map((name) => boundLaunchers.has(name) && !hostSessionLaunchers.has(name)),
+    );
+
+  const remove: DeviceService["Service"]["remove"] = Effect.fn("DeviceService.remove")(
+    function* (input, guard) {
+      const host = yield* resolveHost(input.hostId);
+      const ready = yield* readiness(host.id);
+      if (!ready.devices.remove) {
+        return yield* unsupportedProvisioning("remove", input.platform);
+      }
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { device, ending } = yield* allocationLock.withPermit(
+            Effect.gen(function* () {
+              let state = yield* refresh(ready);
+              const candidate = findDeviceOrBootedAvd(
+                state,
+                host.id,
+                input.deviceId,
+                input.platform,
+              );
+              const device = candidate?.platform === input.platform ? candidate : undefined;
+              if (!device) {
+                return yield* new DeviceNotFoundError({
+                  hostId: host.id,
+                  deviceId: input.deviceId,
+                });
+              }
+              if (device.physical) {
+                return yield* unsupportedProvisioning("remove", input.platform);
+              }
+              const reserved = [...reservations].some((reservation) =>
+                reservationMatchesDevice(reservation, device),
+              );
+              const booting = (state.bootingDevices ?? []).some(
+                (entry) =>
+                  entry.hostId === host.id &&
+                  (entry.id === device.id ||
+                    (device.platform === "android" && entry.name === device.name)),
+              );
+              if (reserved || booting) {
+                return yield* new DeviceOperationError({
+                  operation: "remove",
+                  reason: "device_busy",
+                  cause: device.id,
+                });
+              }
+              if (guard) {
+                const activeHolders: Array<ThreadId> = [];
+                for (const session of state.sessions) {
+                  if (
+                    session.threadId === guard.threadId ||
+                    session.hostId !== host.id ||
+                    session.deviceId !== device.id
+                  ) {
+                    continue;
+                  }
+                  const active = yield* guard.isThreadActive(session.threadId);
+                  if (active) {
+                    activeHolders.push(session.threadId);
+                    continue;
+                  }
+                  if (yield* hasAgentClaim(session)) {
+                    const released = yield* releaseIdleClaim(
+                      session,
+                      guard
+                        .isThreadActive(session.threadId)
+                        .pipe(Effect.map((running) => !running)),
+                    ).pipe(Effect.orElseSucceed(() => false));
+                    if (!released) activeHolders.push(session.threadId);
+                  }
+                }
+                if (activeHolders.length > 0) {
+                  return yield* new DeviceInUseError({
+                    hostId: host.id,
+                    deviceId: device.id,
+                    deviceName: device.name,
+                    holders: [...new Set(activeHolders)],
+                  });
+                }
+                state = (yield* SynchronizedRef.get(stateRef)).state;
+              }
+              const removalReservation: DeviceReservation = {
+                token: Symbol("device-removal"),
+                kind: "remove",
+                hostId: host.id,
+                deviceId: device.id,
+                deviceName: device.name,
+                platform: device.platform,
+              };
+              yield* Effect.acquireRelease(
+                Effect.sync(() => {
+                  reservations.add(removalReservation);
+                }),
+                () =>
+                  Effect.sync(() => {
+                    reservations.delete(removalReservation);
+                  }),
+              );
+              const ending = state.sessions.filter(
+                (session) => session.hostId === host.id && session.deviceId === device.id,
+              );
+              return { device, ending };
+            }),
+          );
+          for (const session of ending) {
+            if (ready.releaseAgentSession) {
+              const name = yield* agentDeviceSession(
+                session.threadId,
+                session.hostId,
+                session.deviceId,
+              ).pipe(Effect.provideService(Digest.Digest, digest));
+              yield* ready.releaseAgentSession(name, session.deviceId).pipe(Effect.ignore);
+            }
+          }
+          yield* releaseLaunchers(ending);
+          yield* lifecycleLock.withPermit(
+            publish((current) => ({
+              ...current,
+              sessions: current.sessions.filter(
+                (session) => !(session.hostId === host.id && session.deviceId === device.id),
+              ),
+            })),
+          );
+          yield* ready.devices.remove!({
+            id: device.id,
+            name: device.name,
+            platform: device.platform,
+            booted: device.booted,
+          });
+          yield* refreshAfterShutdown(ready);
+        }),
+      );
+    },
+  );
+
+  const activeDeviceHolders: DeviceService["Service"]["activeDeviceHolders"] = Effect.fn(
+    "DeviceService.activeDeviceHolders",
+  )(function* (input) {
+    const { state } = yield* SynchronizedRef.get(stateRef);
+    const activeByThread = new Map<ThreadId, boolean>();
+    const checkActive = (holderThreadId: ThreadId) => {
+      const cached = activeByThread.get(holderThreadId);
+      if (cached !== undefined) return Effect.succeed(cached);
+      return input.isThreadActive(holderThreadId).pipe(
+        Effect.tap((active) =>
+          Effect.sync(() => {
+            activeByThread.set(holderThreadId, active);
+          }),
+        ),
+      );
+    };
+    const seen = new Set<string>();
+    const holders: Array<DeviceActiveHolder> = [];
+    const addHolder = (hostId: DeviceHostId, deviceId: DeviceId, threadId: ThreadId) => {
+      const entryKey = `${hostId}\u0000${deviceId}\u0000${threadId}`;
+      if (seen.has(entryKey)) return;
+      seen.add(entryKey);
+      holders.push({ hostId, deviceId, threadId });
+    };
+    for (const session of state.sessions) {
+      if (session.threadId === input.threadId) continue;
+      if (input.hostId !== undefined && session.hostId !== input.hostId) continue;
+      if (yield* checkActive(session.threadId)) {
+        addHolder(session.hostId, session.deviceId, session.threadId);
+      }
+    }
+    for (const reservation of reservations) {
+      if (reservation.kind !== "allocate" || reservation.threadId === undefined) continue;
+      if (reservation.threadId === input.threadId) continue;
+      if (input.hostId !== undefined && reservation.hostId !== input.hostId) continue;
+      const matchingDevice = state.devices.find((device) =>
+        reservationMatchesDevice(reservation, device),
+      );
+      addHolder(
+        reservation.hostId,
+        matchingDevice?.id ?? reservation.deviceId,
+        reservation.threadId,
+      );
+    }
+    const dedicatedHostIds = new Set(
+      state.hosts
+        .filter((host) => host.kind === "local" || host.kind === "ssh")
+        .map((host) => host.id),
+    );
+    for (const booting of state.bootingDevices ?? []) {
+      if (booting.threadId === input.threadId) continue;
+      if (!dedicatedHostIds.has(booting.hostId)) continue;
+      if (input.hostId !== undefined && booting.hostId !== input.hostId) continue;
+      const matchingDevice = state.devices.find(
+        (device) =>
+          device.hostId === booting.hostId &&
+          (device.id === booting.id ||
+            (!device.physical && device.platform === "android" && device.name === booting.name)),
+      );
+      addHolder(booting.hostId, matchingDevice?.id ?? booting.id, booting.threadId);
+    }
+    return holders;
+  });
+
+  const allocateForThread: DeviceService["Service"]["allocateForThread"] = Effect.fn(
+    "DeviceService.allocateForThread",
+  )(function* (input) {
+    const host = yield* resolveHost(input.hostId);
+    yield* ensurePlatform(host, input.platform);
+    const ready = yield* readiness(host.id);
+    const hostSummary = yield* host.summary;
+    const supportsDedicatedLease = hostSummary.kind === "local" || hostSummary.kind === "ssh";
+    return yield* allocationLock.withPermit(
+      Effect.gen(function* () {
+        let state = yield* refresh(ready);
+        const candidates = state.devices.filter(
+          (device) => device.hostId === host.id && device.platform === input.platform,
+        );
+        // Settle idle agent claims on candidates so finished threads never trigger extra emulator
+        // spawns, while leaving human-opened Device panel sessions in idle threads intact.
+        const busyByDeviceId = new Map<string, Set<ThreadId>>();
+        const blockedByOperation = new Set<string>();
+        const recordBusy = (deviceId: string, threadId: ThreadId) => {
+          const set = busyByDeviceId.get(deviceId) ?? new Set<ThreadId>();
+          set.add(threadId);
+          busyByDeviceId.set(deviceId, set);
+        };
+        const isUnavailable = (deviceId: string) =>
+          busyByDeviceId.has(deviceId) || blockedByOperation.has(deviceId);
+        for (const session of state.sessions) {
+          if (session.threadId === input.threadId || session.hostId !== host.id) continue;
+          if (!candidates.some((device) => device.id === session.deviceId)) continue;
+          const active = yield* input.isThreadActive(session.threadId);
+          if (active) {
+            recordBusy(session.deviceId, session.threadId);
+            continue;
+          }
+          if (yield* hasAgentClaim(session)) {
+            const released = yield* releaseIdleClaim(
+              session,
+              input.isThreadActive(session.threadId).pipe(Effect.map((running) => !running)),
+            ).pipe(Effect.orElseSucceed(() => false));
+            if (!released) {
+              recordBusy(session.deviceId, session.threadId);
+            }
+          }
+        }
+        state = (yield* SynchronizedRef.get(stateRef)).state;
+        const freshCandidates = state.devices.filter(
+          (device) => device.hostId === host.id && device.platform === input.platform,
+        );
+        for (const reservation of reservations) {
+          if (reservation.hostId !== host.id) continue;
+          if (reservation.kind === "allocate" && reservation.threadId === input.threadId) continue;
+          for (const device of freshCandidates) {
+            if (reservationMatchesDevice(reservation, device)) {
+              if (reservation.kind === "allocate" && reservation.threadId !== undefined) {
+                recordBusy(device.id, reservation.threadId);
+              } else {
+                // In-flight `create` / `remove` reservations block all threads, including the same thread.
+                blockedByOperation.add(device.id);
+              }
+            }
+          }
+        }
+        // Cloud/pool hosts (Expo, Simlock) share one catalog device id across concurrent starts,
+        // so only local/SSH hosts treat another thread's in-flight boot as occupying the device.
+        if (supportsDedicatedLease) {
+          for (const booting of state.bootingDevices ?? []) {
+            if (booting.threadId === input.threadId || booting.hostId !== host.id) continue;
+            for (const device of freshCandidates) {
+              if (
+                device.id === booting.id ||
+                (!device.physical && device.platform === "android" && device.name === booting.name)
+              ) {
+                recordBusy(device.id, booting.threadId);
+              }
+            }
+          }
+        }
+
+        const reserve = (device: DeviceSummary, provisioned: boolean) => {
+          if (!supportsDedicatedLease) {
+            return Effect.succeed({ device, provisioned } satisfies DeviceAllocation);
+          }
+          const reservation: DeviceReservation = {
+            token: Symbol("device-reservation"),
+            kind: "allocate",
+            threadId: input.threadId,
+            hostId: device.hostId,
+            deviceId: device.id,
+            deviceName: device.name,
+            platform: device.platform,
+          };
+          return Effect.acquireRelease(
+            Effect.sync(() => {
+              reservations.add(reservation);
+              return { device, provisioned } satisfies DeviceAllocation;
+            }),
+            () =>
+              Effect.sync(() => {
+                reservations.delete(reservation);
+              }),
+          );
+        };
+
+        // 0. If the caller named a preferred device (with `isolated: true`) and it is free, claim it.
+        const preferredDevice =
+          input.preferredDeviceId === undefined
+            ? undefined
+            : findDeviceOrBootedAvd(state, host.id, input.preferredDeviceId, input.platform);
+        if (
+          preferredDevice &&
+          preferredDevice.platform === input.platform &&
+          !isUnavailable(preferredDevice.id)
+        ) {
+          return yield* reserve(preferredDevice, false);
+        }
+
+        // 1. Prefer a device this thread already has open (unless it is shared with another active thread).
+        const ownSession = state.sessions.find(
+          (session) =>
+            session.threadId === input.threadId &&
+            session.hostId === host.id &&
+            session.platform === input.platform &&
+            !isUnavailable(session.deviceId),
+        );
+        if (ownSession) {
+          const ownDevice = freshCandidates.find((device) => device.id === ownSession.deviceId);
+          if (ownDevice) return yield* reserve(ownDevice, false);
+        }
+
+        const virtualCandidates = freshCandidates.filter((device) => !device.physical);
+        const freeVirtual = virtualCandidates.filter((device) => !isUnavailable(device.id));
+        if (freeVirtual.length > 0) {
+          // 2. Prefer an already-booted free virtual device, then a stopped non-managed base device,
+          // then an existing Harpia parallel pool slot for fast reuse.
+          const picked =
+            freeVirtual.find((device) => device.booted) ??
+            freeVirtual.find((device) => !isManagedParallelDevice(device)) ??
+            freeVirtual[0]!;
+          return yield* reserve(picked, false);
+        }
+
+        // 3. On physical-only setups (no virtual devices on this platform), use a free connected phone.
+        const freePhysical = freshCandidates.filter(
+          (device) => device.physical && !isUnavailable(device.id),
+        );
+        if (
+          virtualCandidates.length === 0 &&
+          input.sourceDeviceId === undefined &&
+          freePhysical.length > 0
+        ) {
+          return yield* reserve(freePhysical[0]!, false);
+        }
+
+        // 4. If no virtual device is free and provisioning is supported & enabled, create a parallel slot.
+        const canProvision = input.allowProvision !== false && ready.devices.create !== undefined;
+        const holderThreads = [...new Set([...busyByDeviceId.values()].flatMap((set) => [...set]))];
+        if (canProvision) {
+          const { maxParallelManagedDevices } = yield* readDeviceSettings;
+          const managedCount = virtualCandidates.filter((device) =>
+            isManagedParallelDevice(device),
+          ).length;
+          if (maxParallelManagedDevices === 0 || managedCount >= maxParallelManagedDevices) {
+            if (freshCandidates.length === 0) {
+              return yield* new DeviceNotFoundError({
+                hostId: host.id,
+                deviceId: DeviceId.make(input.platform),
+              });
+            }
+            return yield* new DeviceParallelLimitError({
+              hostId: host.id,
+              hostLabel: host.label,
+              platform: input.platform,
+              limit: maxParallelManagedDevices,
+              holders: holderThreads,
+            });
+          }
+          const preferredVirtualSourceId =
+            preferredDevice &&
+            !preferredDevice.physical &&
+            preferredDevice.platform === input.platform
+              ? preferredDevice.id
+              : undefined;
+          const created = yield* createLock.withPermit(
+            createDeviceOnDisk(ready, {
+              hostId: host.id,
+              platform: input.platform,
+              sourceDeviceId: input.sourceDeviceId ?? preferredVirtualSourceId,
+              boot: false,
+            }),
+          );
+          return yield* reserve(created, true);
+        }
+
+        // 5. Fallback for non-provisioning hosts: pick any free physical device if present.
+        if (freePhysical.length > 0) {
+          return yield* reserve(freePhysical[0]!, false);
+        }
+
+        if (freshCandidates.length === 0) {
+          return yield* new DeviceNotFoundError({
+            hostId: host.id,
+            deviceId: DeviceId.make(input.platform),
+          });
+        }
+        return yield* new DeviceParallelLimitError({
+          hostId: host.id,
+          hostLabel: host.label,
+          platform: input.platform,
+          limit: null,
+          holders: holderThreads,
+        });
+      }),
+    );
+  });
 
   const screenshot: DeviceService["Service"]["screenshot"] = Effect.fn("DeviceService.screenshot")(
     function* (input) {
@@ -1512,6 +2208,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       open,
       close,
       shutdown,
+      createOptions,
+      create,
+      remove,
+      allocateForThread,
+      activeDeviceHolders,
       detail,
       action,
       screenshot,

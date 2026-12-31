@@ -270,6 +270,8 @@ const deviceServiceStateFields = {
   supportsEasHosts: Schema.optional(Schema.Boolean),
   /** Servers from before Simlock hosts ignore `simlockDeviceHosts`. */
   supportsSimlockHosts: Schema.optional(Schema.Boolean),
+  /** Servers from before parallel device provisioning do not handle `device.create` / `device.remove`. */
+  supportsDeviceProvisioning: Schema.optional(Schema.Boolean),
   hostStatus: DeviceHostStatus,
   hostStatusDetail: Schema.optional(Schema.String),
   hostStatuses: DeviceHostStatuses,
@@ -369,6 +371,100 @@ export const DeviceShutdownInput = Schema.Struct({
   platform: DevicePlatform,
 });
 export type DeviceShutdownInput = typeof DeviceShutdownInput.Type;
+
+export const ANDROID_AVD_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
+
+const ANDROID_PARALLEL_SUFFIX = /_harpia_(\d+)$/;
+const IOS_PARALLEL_SUFFIX = / \(Harpia (\d+)\)$/;
+
+export const DeviceCreateOptionModel = Schema.Struct({
+  value: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  supported: Schema.Boolean,
+});
+export type DeviceCreateOptionModel = typeof DeviceCreateOptionModel.Type;
+
+export const DeviceCreateOptionRuntime = Schema.Struct({
+  value: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  models: Schema.Array(DeviceCreateOptionModel),
+});
+export type DeviceCreateOptionRuntime = typeof DeviceCreateOptionRuntime.Type;
+
+export const DeviceCreateOptions = Schema.Struct({
+  hostId: DeviceHostId,
+  ios: Schema.Struct({ runtimes: Schema.Array(DeviceCreateOptionRuntime) }),
+  android: Schema.Struct({ runtimes: Schema.Array(DeviceCreateOptionRuntime) }),
+});
+export type DeviceCreateOptions = typeof DeviceCreateOptions.Type;
+
+export const DeviceCreateOptionsInput = Schema.Struct({
+  hostId: Schema.optional(DeviceHostId),
+});
+export type DeviceCreateOptionsInput = typeof DeviceCreateOptionsInput.Type;
+
+export const DeviceCreateInput = Schema.Struct({
+  hostId: Schema.optional(DeviceHostId),
+  platform: DevicePlatform,
+  /** Optional custom name. Omit to generate a Harpia parallel slot name. */
+  name: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+  /** Optional existing virtual device to match runtime and hardware profile from. */
+  sourceDeviceId: Schema.optional(DeviceId),
+  /** Optional runtime (iOS runtime identifier or Android system-image package). */
+  runtime: Schema.optional(TrimmedNonEmptyString),
+  /** Optional device model (iOS device type identifier or Android device profile id). */
+  deviceType: Schema.optional(TrimmedNonEmptyString),
+  /** Boot the newly created device immediately. Defaults to true. */
+  boot: Schema.optional(Schema.Boolean),
+});
+export type DeviceCreateInput = typeof DeviceCreateInput.Type;
+
+export const DeviceRemoveInput = Schema.Struct({
+  hostId: Schema.optional(DeviceHostId),
+  deviceId: DeviceId,
+  platform: DevicePlatform,
+});
+export type DeviceRemoveInput = typeof DeviceRemoveInput.Type;
+
+export function isManagedParallelDevice(
+  device: Pick<DeviceSummary, "name" | "platform" | "physical">,
+): boolean {
+  if (device.physical) return false;
+  return device.platform === "android"
+    ? ANDROID_PARALLEL_SUFFIX.test(device.name)
+    : IOS_PARALLEL_SUFFIX.test(device.name);
+}
+
+export function parallelDeviceBaseName(name: string, platform: DevicePlatform): string {
+  const stripped =
+    platform === "android"
+      ? name.replace(ANDROID_PARALLEL_SUFFIX, "")
+      : name.replace(IOS_PARALLEL_SUFFIX, "");
+  return stripped.trim() || (platform === "android" ? "Android" : "Simulator");
+}
+
+export function nextParallelDeviceName(
+  baseName: string,
+  platform: DevicePlatform,
+  existingNames: ReadonlySet<string>,
+): string {
+  const taken = new Set([...existingNames].map((entry) => entry.toLowerCase()));
+  const rawBase = parallelDeviceBaseName(baseName, platform);
+  const base =
+    platform === "android"
+      ? rawBase
+          .replace(/[^A-Za-z0-9._-]+/g, "_")
+          .replace(/\.{2,}/g, "_")
+          .replace(/^[._-]+|[._-]+$/g, "")
+          .slice(0, 96) || "Android"
+      : rawBase.slice(0, 96);
+  const start = taken.has(base.toLowerCase()) ? 2 : 1;
+  for (let index = start; ; index++) {
+    const candidate =
+      platform === "android" ? `${base}_harpia_${index}` : `${base} (Harpia ${index})`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+}
 
 export const DeviceAppearance = Schema.Literals(["light", "dark"]);
 export type DeviceAppearance = typeof DeviceAppearance.Type;
@@ -591,6 +687,13 @@ export class DeviceOperationError extends Schema.TaggedError<DeviceOperationErro
       "settings_failed",
       "hub_rejected",
       "package_manager_missing",
+      "invalid_name",
+      "name_conflict",
+      "runtime_missing",
+      "runtime_not_found",
+      "device_type_not_found",
+      "emulator_tooling_missing",
+      "device_busy",
     ]),
     exitCode: Schema.optional(Schema.Number),
     cause: Schema.Defect(),
@@ -605,6 +708,17 @@ export class DeviceOperationError extends Schema.TaggedError<DeviceOperationErro
       hub_rejected: "The device hub could not complete the request.",
       package_manager_missing:
         "Device support needs npm, which is not on the Harpia server's PATH. Install npm (it comes with Node.js from nodejs.org), restart Harpia, then retry.",
+      invalid_name:
+        "Invalid virtual device name. Start with a letter or number and use only letters, numbers, dots, underscores, or hyphens.",
+      name_conflict: "A virtual device with that name already exists on this host.",
+      runtime_missing:
+        "No compatible runtime or Android system image is installed on this host. Install one in Xcode or Android Studio's SDK Manager.",
+      runtime_not_found:
+        "The requested runtime or Android system image is not installed on this host.",
+      device_type_not_found: "The requested device profile is not available on this host.",
+      emulator_tooling_missing:
+        "Android Emulator tooling is missing on this host. Install it in Android Studio's SDK Manager.",
+      device_busy: "This device is currently starting or reserved by another thread.",
     }[this.reason];
     return `Device ${this.operation} failed: ${explanation}`;
   }
@@ -635,18 +749,27 @@ export const DeviceError = Schema.Union([
 ]);
 export type DeviceError = typeof DeviceError.Type;
 
+export const DeviceToolInUseEntry = Schema.Struct({
+  hostId: DeviceHostId,
+  deviceId: DeviceId,
+  threadId: ThreadId,
+  threadTitle: Schema.optional(Schema.String),
+});
+export type DeviceToolInUseEntry = typeof DeviceToolInUseEntry.Type;
+
 export const DeviceToolListResult = Schema.Struct({
   hostStatuses: DeviceHostStatuses,
   hosts: Schema.Array(DeviceHostSummary),
   devices: Schema.Array(DeviceSummary),
   open: Schema.Array(Schema.Struct({ hostId: DeviceHostId, deviceId: DeviceId })),
+  inUse: Schema.optional(Schema.Array(DeviceToolInUseEntry)),
 });
 export type DeviceToolListResult = typeof DeviceToolListResult.Type;
 
 export const DeviceToolOpenInput = Schema.Struct({
   deviceId: Schema.optional(
     DeviceId.annotate({
-      description: "Device id from `device_list`. Default: the booted or last used device.",
+      description: "Device id from `device_list`. Default: a free booted or stopped device.",
     }),
   ),
   platform: Schema.optional(
@@ -657,8 +780,63 @@ export const DeviceToolOpenInput = Schema.Struct({
   hostId: Schema.optional(
     DeviceHostId.annotate({ description: "Host from `device_list`. Default local." }),
   ),
+  isolated: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Require an exclusive virtual device not actively used by another thread; creates a parallel instance if all existing ones are busy.",
+    }),
+  ),
+  sourceDeviceId: Schema.optional(
+    DeviceId.annotate({
+      description: "Existing virtual device to match when provisioning a parallel instance.",
+    }),
+  ),
 });
 export type DeviceToolOpenInput = typeof DeviceToolOpenInput.Type;
+
+export const DeviceToolCreateInput = Schema.Struct({
+  hostId: Schema.optional(
+    DeviceHostId.annotate({ description: "Host from `device_list`. Default local." }),
+  ),
+  platform: DevicePlatform,
+  name: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(128)).annotate({
+      description: "Optional name. Omit to assign a Harpia parallel slot name.",
+    }),
+  ),
+  sourceDeviceId: Schema.optional(
+    DeviceId.annotate({
+      description: "Existing virtual device to match runtime and hardware profile from.",
+    }),
+  ),
+  runtime: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description: "Optional runtime (iOS runtime id or Android system-image package).",
+    }),
+  ),
+  deviceType: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description: "Optional model id (iOS device type or Android device profile).",
+    }),
+  ),
+  boot: Schema.optional(
+    Schema.Boolean.annotate({ description: "Boot the created device immediately. Default true." }),
+  ),
+});
+export type DeviceToolCreateInput = typeof DeviceToolCreateInput.Type;
+
+export const DeviceToolCreateResult = Schema.Struct({
+  device: DeviceSummary,
+});
+export type DeviceToolCreateResult = typeof DeviceToolCreateResult.Type;
+
+export const DeviceToolRemoveInput = Schema.Struct({
+  deviceId: DeviceId.annotate({
+    description: "Virtual device id from `device_list` to remove.",
+  }),
+  hostId: Schema.optional(DeviceHostId),
+});
+export type DeviceToolRemoveInput = typeof DeviceToolRemoveInput.Type;
 
 export const DeviceToolOpenResult = Schema.Struct({
   device: DeviceSummary,

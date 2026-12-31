@@ -22,6 +22,8 @@ const mocks = vi.hoisted(() => ({
   close: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   list: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   shutdown: vi.fn<(request: unknown) => Promise<CommandResult>>(),
+  create: vi.fn<(request: unknown) => Promise<CommandResult>>(),
+  remove: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   openDevice: vi.fn(),
   closeSurface: vi.fn(),
 }));
@@ -67,8 +69,26 @@ let currentState = deviceState;
 vi.mock("~/state/device", async () => {
   const Effect = await import("effect/Effect");
   const { AsyncResult, Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  const createCmd = Object.assign("create", { permissionAtom: () => allowed });
+  const removeCmd = Object.assign("remove", { permissionAtom: () => allowed });
   return {
-    deviceEnvironment: { list: "list", open: "open", close: "close", shutdown: "shutdown" },
+    deviceEnvironment: {
+      list: "list",
+      open: "open",
+      close: "close",
+      shutdown: "shutdown",
+      create: createCmd,
+      remove: removeCmd,
+    },
+    deviceCreateOptionsQuery: () =>
+      Atom.make(
+        AsyncResult.success({
+          hostId: "local",
+          ios: { runtimes: [] },
+          android: { runtimes: [] },
+        }),
+      ),
     deviceHostProbeAtom: Atom.family((environmentId: string) =>
       Atom.make(() => Effect.promise(() => mocks.list({ environmentId, input: {} }))),
     ),
@@ -77,16 +97,22 @@ vi.mock("~/state/device", async () => {
   };
 });
 vi.mock("~/state/use-atom-command", () => ({
-  useAtomCommand: (command: string) =>
-    command === "open"
+  useAtomCommand: (command: unknown) => {
+    const key = String(command);
+    return key === "open"
       ? mocks.open
-      : command === "close"
+      : key === "close"
         ? mocks.close
-        : command === "list"
+        : key === "list"
           ? mocks.list
-          : command === "shutdown"
+          : key === "shutdown"
             ? mocks.shutdown
-            : () => Promise.resolve({ _tag: "Success", value: {} }),
+            : key === "create"
+              ? mocks.create
+              : key === "remove"
+                ? mocks.remove
+                : () => Promise.resolve({ _tag: "Success", value: {} });
+  },
 }));
 vi.mock("~/state/query", () => ({ formatEnvironmentQueryError: () => "Device failed" }));
 vi.mock("~/rightPanelStore", () => ({
@@ -244,6 +270,83 @@ describe("DevicePanel stopping devices", () => {
     await screen.getByRole("button", { name: "Stop all devices" }).click();
     await vi.waitFor(() =>
       expect(mocks.shutdown.mock.calls).toEqual([shutdownOf(runningPhone), shutdownOf(tablet)]),
+    );
+  });
+
+  it("shows occupancy and supports creating and deleting parallel devices", async () => {
+    setup();
+    const baseAndroid = {
+      hostId: "local",
+      id: "emulator-5554",
+      name: "Pixel_9_API_35",
+      platform: "android" as const,
+      version: "Android 15.0",
+      booted: true,
+      physical: false,
+    };
+    const parallelAndroid = {
+      hostId: "local",
+      id: "Pixel_9_API_35_harpia_2",
+      name: "Pixel_9_API_35_harpia_2",
+      platform: "android" as const,
+      version: "Android API 35",
+      booted: false,
+      physical: false,
+    };
+    currentState = {
+      ...deviceState,
+      supportsDeviceProvisioning: true,
+      devices: [baseAndroid, parallelAndroid],
+      sessions: [
+        {
+          threadId: ThreadId.make("thread-2"),
+          hostId: "local",
+          deviceId: "emulator-5554",
+          platform: "android",
+          openedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    };
+    const createdCopy = {
+      ...parallelAndroid,
+      id: "Pixel_9_API_35_harpia_3",
+      name: "Pixel_9_API_35_harpia_3",
+    };
+    mocks.create.mockResolvedValue({ _tag: "Success", value: createdCopy as never });
+    mocks.open.mockResolvedValue({
+      _tag: "Success",
+      value: { hostId: "local", deviceId: "emulator-5558" },
+    });
+    mocks.remove.mockResolvedValue({ _tag: "Success", value: {} as never });
+
+    await using screen = await render(devicePanel(threadA), { container });
+
+    await expect.element(screen.getByText("In use")).toBeInTheDocument();
+    await expect.element(screen.getByText("Parallel")).toBeInTheDocument();
+
+    await screen.getByRole("button", { name: "Create parallel copy of Pixel_9_API_35" }).click();
+    await vi.waitFor(() =>
+      expect(mocks.create).toHaveBeenCalledWith({
+        environmentId: threadA.environmentId,
+        input: {
+          hostId: "local",
+          platform: "android",
+          sourceDeviceId: "emulator-5554",
+          boot: false,
+        },
+      }),
+    );
+
+    await screen.getByRole("button", { name: "Delete Pixel_9_API_35_harpia_2" }).click();
+    await vi.waitFor(() =>
+      expect(mocks.remove).toHaveBeenCalledWith({
+        environmentId: threadA.environmentId,
+        input: {
+          hostId: "local",
+          deviceId: "Pixel_9_API_35_harpia_2",
+          platform: "android",
+        },
+      }),
     );
   });
 });

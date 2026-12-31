@@ -1,13 +1,24 @@
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
-import type {
-  DevicePlatform,
-  DeviceServiceState,
-  DeviceSummary,
-  ScopedThreadRef,
+import {
+  isManagedParallelDevice,
+  type DevicePlatform,
+  type DeviceServiceState,
+  type DeviceSummary,
+  type ScopedThreadRef,
 } from "@harpia/contracts";
-import { ArrowUpRight, CircleAlert, Play, Smartphone, Square, X } from "lucide-react";
-import { useAtomMount } from "@effect/atom-react";
-import { T, useGT, Var } from "gt-react";
+import {
+  ArrowUpRight,
+  CircleAlert,
+  CopyPlus,
+  Play,
+  Plus,
+  Smartphone,
+  Square,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { part, plural, T, useGT, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
@@ -17,6 +28,7 @@ import {
   useRightPanelStore,
   type RightPanelSurface,
 } from "~/rightPanelStore";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { DiscoveryList } from "~/components/ui/discovery-list";
 import { Dialog } from "~/components/ui/dialog";
@@ -34,6 +46,7 @@ import {
 } from "~/state/device";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { CreateDeviceDialog } from "./CreateDeviceDialog";
 import { DeviceLoadingView } from "./DeviceLoadingView";
 import {
   DeviceSetup,
@@ -62,6 +75,10 @@ export function DevicePanel(props: {
   const open = useAtomCommand(deviceEnvironment.open);
   const close = useAtomCommand(deviceEnvironment.close);
   const shutdown = useAtomCommand(deviceEnvironment.shutdown, { reportFailure: false });
+  const create = useAtomCommand(deviceEnvironment.create, { reportFailure: false });
+  const remove = useAtomCommand(deviceEnvironment.remove, { reportFailure: false });
+  const canCreate = useAtomValue(deviceEnvironment.create.permissionAtom(environmentId));
+  const canRemove = useAtomValue(deviceEnvironment.remove.permissionAtom(environmentId));
   // The panel stays mounted across thread switches, so an in-flight open or
   // power-off is tagged with the thread it belongs to and only shown there.
   const scope = `${environmentId}\u0000${threadId}`;
@@ -73,6 +90,10 @@ export function DevicePanel(props: {
   const pendingDevice = operation?.scope === scope ? operation.pending : null;
   const operationError = operation?.scope === scope ? operation.error : null;
   const pendingDeviceKey = pendingDevice ? deviceKey(pendingDevice) : null;
+  const [createDialogScope, setCreateDialogScope] = useState<string | null>(null);
+  const createDialogOpen = createDialogScope === scope;
+  const [duplicatingKey, setDuplicatingKey] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(() => new Set());
   // Power-offs act on the environment, not the thread, so they outlive thread switches.
   const [stopping, setStopping] = useState<ReadonlySet<string>>(() => new Set());
   const [stopErrors, setStopErrors] = useState<Readonly<Record<string, string>>>({});
@@ -86,6 +107,43 @@ export function DevicePanel(props: {
     });
   const stoppingKey = (device: DeviceSummary) => `${environmentId}\u0000${deviceKey(device)}`;
   const isStopping = (device: DeviceSummary) => stopping.has(stoppingKey(device));
+  const isRemoving = (device: DeviceSummary) => removing.has(stoppingKey(device));
+  const isProvisionableHost = (hostId: string) => {
+    const host = state.hosts.find((candidate) => candidate.id === hostId);
+    return host?.kind === "local" || host?.kind === "ssh";
+  };
+  const provisionableHosts = state.hosts.filter(
+    (host) =>
+      (host.kind === "local" || host.kind === "ssh") &&
+      host.platforms.some((platform) => platform.available),
+  );
+  const supportsProvisioning = state.supportsDeviceProvisioning === true;
+  const otherBootingThreadIds = (device: DeviceSummary) => {
+    if (!isProvisionableHost(device.hostId)) return [];
+    return (state.bootingDevices ?? [])
+      .filter(
+        (entry) =>
+          entry.threadId !== threadId &&
+          entry.hostId === device.hostId &&
+          (entry.id === device.id ||
+            (!device.physical && device.platform === "android" && entry.name === device.name)),
+      )
+      .map((entry) => entry.threadId);
+  };
+  const otherThreadCount = (device: DeviceSummary) => {
+    const bootingThreads = otherBootingThreadIds(device);
+    const sessionThreads = device.booted
+      ? state.sessions
+          .filter(
+            (session) =>
+              session.hostId === device.hostId &&
+              session.deviceId === device.id &&
+              session.threadId !== threadId,
+          )
+          .map((session) => session.threadId)
+      : [];
+    return new Set([...bootingThreads, ...sessionThreads]).size;
+  };
 
   const hostDisabled = state.hostStatus === "disabled";
 
@@ -125,9 +183,7 @@ export function DevicePanel(props: {
       );
   };
 
-  const selectDevice = async (value: string) => {
-    const device = state.devices.find((candidate) => deviceKey(candidate) === value);
-    if (!device) return;
+  const openDeviceEntry = async (device: DeviceSummary) => {
     const settleOperation = startOperation(device);
     // The new session's snapshot arrives before `open` resolves; the picker reveals it below.
     const untrack = trackUserDeviceOpen(environmentId, threadId, {
@@ -168,6 +224,49 @@ export function DevicePanel(props: {
       }
       settleOperation(null);
     }
+  };
+
+  const selectDevice = async (value: string) => {
+    const device = state.devices.find((candidate) => deviceKey(candidate) === value);
+    if (!device) return;
+    await openDeviceEntry(device);
+  };
+
+  const duplicateDevice = async (device: DeviceSummary) => {
+    const key = stoppingKey(device);
+    setDuplicatingKey(key);
+    setStopError(undefined);
+    const created = await create({
+      environmentId,
+      input: {
+        hostId: device.hostId,
+        platform: device.platform,
+        sourceDeviceId: device.id,
+        boot: false,
+      },
+    }).finally(() => setDuplicatingKey((current) => (current === key ? null : current)));
+    if (created._tag === "Failure") {
+      setStopError(formatEnvironmentQueryError(created.cause));
+      return;
+    }
+    await openDeviceEntry(created.value);
+  };
+
+  const removeDevice = async (device: DeviceSummary) => {
+    const key = stoppingKey(device);
+    setStopError(undefined);
+    setRemoving((current) => new Set([...current, key]));
+    const result = await remove({
+      environmentId,
+      input: { hostId: device.hostId, deviceId: device.id, platform: device.platform },
+    }).finally(() =>
+      setRemoving((current) => {
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      }),
+    );
+    if (result._tag === "Failure") setStopError(formatEnvironmentQueryError(result.cause));
   };
 
   const stopDevices = async (devices: readonly DeviceSummary[]) => {
@@ -389,74 +488,155 @@ export function DevicePanel(props: {
                           </h3>
                         </div>
                         <DiscoveryList>
-                          {group.devices.map((device) => (
-                            <div
-                              key={deviceKey(device)}
-                              className="flex items-center gap-3 px-3 py-3"
-                            >
-                              <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border/60">
-                                <Smartphone className="size-4" />
-                              </span>
-                              <div className="flex min-w-0 flex-1 flex-col">
-                                <span className="truncate text-sm font-medium text-foreground">
-                                  {device.name}
-                                </span>
-                                <span className="flex min-w-0 gap-1 text-xs text-muted-foreground">
-                                  <span className="truncate">
-                                    {state.hosts.find((host) => host.id === device.hostId)?.label}
-                                  </span>
-                                  <span className="shrink-0">
-                                    {`· ${device.version} ${device.physical ? `· ${gt({ context: "physical device, not a simulator" })`Physical`} ` : ""}· ${device.booted ? gt({ context: "device state" })`Running` : gt({ context: "device state" })`Stopped`}`}
-                                  </span>
-                                </span>
-                              </div>
-                              {device.booted && !device.physical ? (
-                                <Tooltip>
-                                  <TooltipTrigger
-                                    render={
-                                      <Button
-                                        variant="outline"
-                                        size="icon-sm"
-                                        disabled={
-                                          isStopping(device) ||
-                                          pendingDeviceKey === deviceKey(device)
-                                        }
-                                        aria-label={gt`Stop ${{ name: device.name }}`}
-                                        onClick={() => void stopDevices([device])}
-                                      />
-                                    }
-                                  >
-                                    {isStopping(device) ? <Spinner size="xs" /> : <Square />}
-                                  </TooltipTrigger>
-                                  <TooltipPopup>
-                                    {gt({ context: "verb, powers off a running device" })`Stop`}
-                                  </TooltipPopup>
-                                </Tooltip>
-                              ) : null}
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={pendingDeviceKey !== null || isStopping(device)}
-                                aria-label={
-                                  device.booted
-                                    ? gt`Open ${{ name: device.name }}`
-                                    : gt`Start ${{ name: device.name }}`
-                                }
-                                onClick={() => void selectDevice(deviceKey(device))}
+                          {group.devices.map((device) => {
+                            const inUseCount = otherThreadCount(device);
+                            const managedParallel = isManagedParallelDevice(device);
+                            const rowProvisionable =
+                              supportsProvisioning &&
+                              !device.physical &&
+                              isProvisionableHost(device.hostId);
+                            const rowKey = stoppingKey(device);
+                            const rowBusy =
+                              pendingDeviceKey !== null ||
+                              duplicatingKey !== null ||
+                              isStopping(device) ||
+                              isRemoving(device);
+                            return (
+                              <div
+                                key={deviceKey(device)}
+                                className="flex items-center gap-3 px-3 py-3"
                               >
-                                {pendingDeviceKey === deviceKey(device) ? (
-                                  <Spinner size="xs" />
-                                ) : device.booted ? (
-                                  <ArrowUpRight />
-                                ) : (
-                                  <Play />
-                                )}
-                                {device.booted
-                                  ? gt({ context: "verb, opens a running device" })`Open`
-                                  : gt({ context: "verb, boots a device" })`Start`}
-                              </Button>
-                            </div>
-                          ))}
+                                <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border/60">
+                                  <Smartphone className="size-4" />
+                                </span>
+                                <div className="flex min-w-0 flex-1 flex-col">
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    <span className="truncate text-sm font-medium text-foreground">
+                                      {device.name}
+                                    </span>
+                                    {managedParallel ? (
+                                      <Badge variant="secondary" size="sm">
+                                        {gt({
+                                          context: "Harpia-managed parallel device",
+                                        })`Parallel`}
+                                      </Badge>
+                                    ) : null}
+                                    {inUseCount > 0 ? (
+                                      <Badge variant="warning" size="sm">
+                                        {inUseCount === 1
+                                          ? gt({
+                                              context: "device occupied by another thread",
+                                            })`In use`
+                                          : gt`${plural({ count: inUseCount }, { one: part`In use · ${{ count: inUseCount }} thread`, other: part`In use · ${{ count: inUseCount }} threads` })}`}
+                                      </Badge>
+                                    ) : null}
+                                  </div>
+                                  <span className="flex min-w-0 gap-1 text-xs text-muted-foreground">
+                                    <span className="truncate">
+                                      {state.hosts.find((host) => host.id === device.hostId)?.label}
+                                    </span>
+                                    <span className="shrink-0">
+                                      {`· ${device.version} ${device.physical ? `· ${gt({ context: "physical device, not a simulator" })`Physical`} ` : ""}· ${device.booted ? gt({ context: "device state" })`Running` : gt({ context: "device state" })`Stopped`}`}
+                                    </span>
+                                  </span>
+                                </div>
+                                {rowProvisionable && canCreate ? (
+                                  <Tooltip>
+                                    <TooltipTrigger
+                                      render={
+                                        <Button
+                                          variant="outline"
+                                          size="icon-sm"
+                                          disabled={rowBusy}
+                                          aria-label={gt`Create parallel copy of ${{ name: device.name }}`}
+                                          onClick={() => void duplicateDevice(device)}
+                                        />
+                                      }
+                                    >
+                                      {duplicatingKey === rowKey ? (
+                                        <Spinner size="xs" />
+                                      ) : (
+                                        <CopyPlus />
+                                      )}
+                                    </TooltipTrigger>
+                                    <TooltipPopup>
+                                      <T>Create parallel copy</T>
+                                    </TooltipPopup>
+                                  </Tooltip>
+                                ) : null}
+                                {rowProvisionable && managedParallel && canRemove ? (
+                                  <Tooltip>
+                                    <TooltipTrigger
+                                      render={
+                                        <Button
+                                          variant="outline"
+                                          size="icon-sm"
+                                          disabled={rowBusy || inUseCount > 0}
+                                          aria-label={gt`Delete ${{ name: device.name }}`}
+                                          onClick={() => void removeDevice(device)}
+                                        />
+                                      }
+                                    >
+                                      {isRemoving(device) ? <Spinner size="xs" /> : <Trash2 />}
+                                    </TooltipTrigger>
+                                    <TooltipPopup>
+                                      {inUseCount > 0 ? (
+                                        <T>In use by another thread</T>
+                                      ) : (
+                                        <T>Delete parallel device</T>
+                                      )}
+                                    </TooltipPopup>
+                                  </Tooltip>
+                                ) : null}
+                                {device.booted && !device.physical ? (
+                                  <Tooltip>
+                                    <TooltipTrigger
+                                      render={
+                                        <Button
+                                          variant="outline"
+                                          size="icon-sm"
+                                          disabled={
+                                            isStopping(device) ||
+                                            isRemoving(device) ||
+                                            pendingDeviceKey === deviceKey(device)
+                                          }
+                                          aria-label={gt`Stop ${{ name: device.name }}`}
+                                          onClick={() => void stopDevices([device])}
+                                        />
+                                      }
+                                    >
+                                      {isStopping(device) ? <Spinner size="xs" /> : <Square />}
+                                    </TooltipTrigger>
+                                    <TooltipPopup>
+                                      {gt({ context: "verb, powers off a running device" })`Stop`}
+                                    </TooltipPopup>
+                                  </Tooltip>
+                                ) : null}
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={rowBusy}
+                                  aria-label={
+                                    device.booted
+                                      ? gt`Open ${{ name: device.name }}`
+                                      : gt`Start ${{ name: device.name }}`
+                                  }
+                                  onClick={() => void selectDevice(deviceKey(device))}
+                                >
+                                  {pendingDeviceKey === deviceKey(device) ? (
+                                    <Spinner size="xs" />
+                                  ) : device.booted ? (
+                                    <ArrowUpRight />
+                                  ) : (
+                                    <Play />
+                                  )}
+                                  {device.booted
+                                    ? gt({ context: "verb, opens a running device" })`Open`
+                                    : gt({ context: "verb, boots a device" })`Start`}
+                                </Button>
+                              </div>
+                            );
+                          })}
                         </DiscoveryList>
                       </section>
                     ))}
@@ -487,6 +667,17 @@ export function DevicePanel(props: {
                     >
                       <T>Refresh devices</T>
                     </Button>
+                    {supportsProvisioning && canCreate && provisionableHosts.length > 0 ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={pendingDeviceKey !== null || duplicatingKey !== null}
+                        onClick={() => setCreateDialogScope(scope)}
+                      >
+                        <Plus />
+                        <T>New device</T>
+                      </Button>
+                    ) : null}
                     {stoppable.length > 0 ? (
                       <Button
                         variant="outline"
@@ -506,6 +697,14 @@ export function DevicePanel(props: {
           )}
         </div>
       </div>
+      <CreateDeviceDialog
+        dialogKey={scope}
+        environmentId={environmentId}
+        hosts={provisionableHosts}
+        open={createDialogOpen}
+        onOpenChange={(open) => setCreateDialogScope(open ? scope : null)}
+        onCreated={(device) => void openDeviceEntry(device)}
+      />
     </PreviewPanelShell>
   );
 }

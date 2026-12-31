@@ -224,6 +224,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Creating a frozen telemetry scope writes persistent scope state; local export writes to disk.
   [WS_METHODS.serverTelemetryCreateScope]: AuthSettingsWriteScope,
   [WS_METHODS.serverTelemetryExportAtelLocal]: AuthFilesystemWriteScope,
+  [WS_METHODS.deviceCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.deviceRemove]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
